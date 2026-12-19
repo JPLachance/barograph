@@ -30,6 +30,9 @@ what should change". Read this before turning its flags into advice. Each flag's
 - **From session files**, cost is known per model and session only. The split by
   source (main, subagent) comes from tokens (`token_share`), and there is no skill,
   plugin or MCP attribution, API latency or time to first token.
+- **Output per request is not difficulty.** Most requests in a tool loop end in a
+  short tool call, so a few hundred output tokens per request is normal even for
+  hard work: don't recommend a smaller model from that number alone.
 - **Sessions** are labelled by the first 8 characters of their id, projects by their
   folder name. They stay in the conversation: never put them in an issue or post.
 - **Coverage.** `hours_covered` below the window means usage was turned on inside
@@ -49,10 +52,12 @@ All are counters (read with `increase()`) unless named otherwise. Prefix
 | `api_request_seconds`, `api_ttft_seconds` / `tool_seconds` | histograms (`_bucket`, `le`) by model / by tool |
 | `tool_calls_total` | tool, outcome (ok, error) |
 | `tool_result_bytes_total`, `tool_input_bytes_total` | tool |
+| `tool_decisions_total` | tool, decision (accept, reject), source (config, user, ...) |
 | `prompts_total`, `sessions_total` | (none), start_type |
 | `compactions_total`, `compaction_tokens_total` | trigger (auto, manual), phase (before, after) |
 | `subagent_runs_total`, `subagent_tool_uses_total`, `subagent_seconds_total` | agent |
 | `collector_info` (gauge) | source, version |
+| `series_folded_total` | (none): samples counted under `_other` past the series caps |
 
 Hour by hour, for example spend per model:
 `python3 -I <this skill's folder>/scripts/query.py 'sum by (model) (increase(barograph_claude_cost_usd_total[1h]))' --range 48h --step 1h`.
@@ -81,6 +86,8 @@ many images, a Claude Code upgrade, and any pause longer than the cache lifetime
   5 min otherwise; subagents get 5 min. `promptCacheTtl` / `subagentPromptCacheTtl`
   (`"5m"` or `"1h"`, Claude Code 2.1.242+) choose it. 1 h writes cost more, so it pays
   only for sessions left idle between 5 and 60 minutes.
+- Every new session, and every `claude -p` run, builds its cache from the top: a
+  script that runs many one-shot prompts pays that cache write each time.
 - `/usage` shows a "Prompt cache (main)" line naming the likely cause of the last miss.
 
 ### context
@@ -147,8 +154,9 @@ Check its `cache_hit_rate` and project, then apply the context and background le
 
 ### tool errors
 
-Each failed call is a round trip that re-sends the context. Look for a missing
-command, a permission rule or a hook that keeps refusing the same call.
+Each failed or refused call is a round trip that re-sends the context. Look for a
+missing command, or a deny rule, permission mode or hook that keeps refusing the
+same call; an allow rule in `/permissions` stops repeated prompts for a safe one.
 
 ### api, collector
 

@@ -139,7 +139,8 @@ def build(hours, top):
         mtok = sum(t.values()) / 1e6
         return {"tokens_total": int(sum(t.values())), "cache_hit_rate": num(hit_rate(t), 3),
                 "usd_per_million_tokens": num(ratio(model_spend.get(m), mtok), 3),
-                "context_tokens_per_request": int(ratio(sum(t.get(x, 0) for x in CONTEXT), model_requests.get(m)) or 0)}
+                "context_tokens_per_request": int(ratio(sum(t.get(x, 0) for x in CONTEXT), model_requests.get(m)) or 0),
+                "output_tokens_per_request": int(ratio(t.get("output", 0), model_requests.get(m)) or 0)}
     rep["by_model"] = ranked(model_spend, spend, top, model_extra, "model")
     # From session files, cost is known per model only, so the split by source
     # (main, subagent, ...) comes from tokens: token_share is the comparable figure.
@@ -164,7 +165,7 @@ def build(hours, top):
     rep["by_speed"] = ranked(q.inc(COST, ("speed",)), spend, top, name="speed")
 
     # --- Skills, MCP servers, plugins (cost of the requests they were active in) ---------
-    for key, label in (("skills", "skill"), ("mcp_servers", "mcp_server"), ("plugins", "plugin")):
+    for key, label in (("skills", "skill"), ("mcp_servers", "mcp_server"), ("mcp_tools", "mcp_tool"), ("plugins", "plugin")):
         rep[key] = ranked({k: v for k, v in q.inc(COST, (label,)).items() if k not in NONE}, spend, top, name=label)
 
     # --- Projects and sessions ------------------------------------------------------------
@@ -196,14 +197,18 @@ def build(hours, top):
         d = per_tool.setdefault(tool, {"calls": 0, "errors": 0})
         d["calls"] += v
         d["errors"] += v if outcome == "error" else 0
+    rejected = q.inc(P + "tool_decisions_total", ("tool",), 'decision="reject"')
+    for tool, v in rejected.items():
+        per_tool.setdefault(tool, {"calls": 0, "errors": 0})
     result_b = q.inc(P + "tool_result_bytes_total", ("tool",))
     input_b = q.inc(P + "tool_input_bytes_total", ("tool",))
     p95 = q.quantile(P + "tool_seconds", 0.95, ("tool",))
     all_result = sum(result_b.values())
     rep["tools"] = []
-    for tool, d in sorted(per_tool.items(), key=lambda kv: -result_b.get(kv[0], 0))[:top]:
+    for tool, d in sorted(per_tool.items(), key=lambda kv: (-result_b.get(kv[0], 0), -rejected.get(kv[0], 0)))[:top]:
         rep["tools"].append({
             "tool": tool, "calls": int(d["calls"]), "error_rate": num(ratio(d["errors"], d["calls"]), 3),
+            "rejected": int(rejected.get(tool, 0)),   # refused by a permission rule, mode or prompt
             "p95_s": num(p95.get(tool), 2), "result_kb": num(result_b.get(tool, 0) / 1024, 1),
             "result_share": num(ratio(result_b.get(tool, 0), all_result), 3),
             "result_kb_per_call": num(ratio(result_b.get(tool, 0) / 1024, d["calls"]), 1),
@@ -240,6 +245,9 @@ def build(hours, top):
                      "prompts": int(hourly_prompts.get(t, 0))}
                     for t, v in sorted(hourly_cost.items(), key=lambda kv: -kv[1])[:5] if v > 0],
     }
+    # Names past barograph-usage's caps (2,000 series per metric, 200 new sessions a
+    # day) are counted under "_other": the rankings above can't name them.
+    rep["collector"]["samples_folded"] = int(q.inc(P + "series_folded_total"))
     rep["flags"] = flags(rep)
     return rep
 
@@ -292,6 +300,8 @@ def flags(r):
                 % (x["tool"], x["result_kb_per_call"] or 0, (x["result_share"] or 0) * 100))
         if x["calls"] >= 10 and (x["error_rate"] or 0) > 0.25:
             add("low", "tool errors", "%s failed %.0f%% of %d calls" % (x["tool"], x["error_rate"] * 100, x["calls"]))
+        if x["rejected"] >= 10:
+            add("low", "tool errors", "%s was refused %d times by a permission rule, mode or prompt" % (x["tool"], x["rejected"]))
     auto = r["compactions"].get("auto", {}).get("count", 0)
     if auto >= 3:
         add("medium", "context", "%d automatic compactions: sessions run into the context limit" % auto)
@@ -305,6 +315,8 @@ def flags(r):
             % (h["spend_in_hours_without_prompts_usd"], h["share_without_prompts"] * 100))
     if (r["api"].get("error_rate") or 0) > 0.05:
         add("low", "api", "%.0f%% of API requests failed after retries" % (r["api"]["error_rate"] * 100))
+    if col.get("samples_folded"):
+        add("info", "collector", "Some names went past barograph-usage's series caps and are counted under _other")
     if col.get("source") == "sessions":
         add("info", "collector", "Read from session files: cost is split by model and session only (use token_share for "
             "sources), and there is no skill, plugin or MCP attribution, API latency or tool input size")
@@ -339,7 +351,7 @@ def to_markdown(r):
     out += ["", "## collector"] + ["- %s: %s" % (k, fmt(v)) for k, v in r["collector"].items()]
     out += ["", "## totals"] + ["- %s: %s" % (k, ", ".join("%s=%s" % (a, fmt(b)) for a, b in v.items())
                                               if isinstance(v, dict) else fmt(v)) for k, v in r["totals"].items()]
-    for key in ("by_model", "by_source", "by_effort", "by_speed", "skills", "mcp_servers", "plugins",
+    for key in ("by_model", "by_source", "by_effort", "by_speed", "skills", "mcp_servers", "mcp_tools", "plugins",
                 "projects", "sessions", "tools"):
         out += ["", "## " + key] + table(r[key])
     sa = r["subagents"]

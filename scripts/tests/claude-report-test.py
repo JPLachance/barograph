@@ -126,11 +126,15 @@ class Report(unittest.TestCase):
         a.update(inc("tool_calls_total", [({"tool": "Bash", "outcome": "ok"}, 20.0),
                                          ({"tool": "Bash", "outcome": "error"}, 20.0)], ("tool", "outcome")))
         a.update(inc("tool_result_bytes_total", [({"tool": "Bash"}, 40 * 30 * 1024.0)], ("tool",)))
+        a["sum by (tool) (increase(%stool_decisions_total{decision=\"reject\"}[%s]))" % (P, W)] = [
+            ({"tool": "WebFetch"}, 12.0)]
         r = run(a)
         self.assertEqual(r["tools"][0]["result_kb_per_call"], 30.0)
         self.assertEqual(r["tools"][0]["error_rate"], 0.5)
         topics = {f["topic"] for f in r["flags"]}
         self.assertTrue({"tool output", "tool errors"} <= topics)
+        self.assertEqual([t["rejected"] for t in r["tools"]], [0, 12])
+        self.assertTrue(any("WebFetch was refused 12 times" in f["finding"] for f in r["flags"]))
 
     def test_main_rejects_out_of_range_windows(self):
         for argv in (["--hours", "0"], ["--top", "1000"]):
