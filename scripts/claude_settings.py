@@ -274,7 +274,10 @@ def file_state(path):
 
 def write_settings(claude_dir, data, expect):
     """Replaces settings.json with data, unless it changed since `expect`
-    (file_state): another writer's endpoint or keys are never overwritten."""
+    (file_state), so another writer's endpoint or keys are not overwritten. A write
+    that lands between this last check and the rename (well under a millisecond)
+    can still be lost: POSIX has no compare-and-swap rename, and Claude Code and
+    other tools take no lock on the file (THREAT-MODEL.md, O9)."""
     path = settings_path(claude_dir)
     tmp = "%s.barograph-%d.tmp" % (path, os.getpid())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
