@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # the patterns are literal source text, $ included
+# Fails if a security measure disappears from the configuration or the scripts.
+# Static and fast (no services needed): run by the pre-commit hook and by CI.
+# Each check names the threat it guards against; see docs/security/.
+#
+# Usage: scripts/tests/security-invariants.sh [repo-root]
+# If a check fails because you changed a measure on purpose, update the check
+# in the same commit and explain why in the commit message.
+set -uo pipefail
+root="${1:-$(cd "$(dirname "$0")/../.." && pwd)}"
+cd "$root" || exit 2
+
+failures=0
+bad()  { printf '  \033[31m✘\033[0m %s\n' "$*"; failures=$((failures + 1)); }
+# require <file> <fixed-string> <why>: the file must contain the string.
+require() { if ! grep -qF -- "$2" "$1" 2>/dev/null; then bad "$1: missing '$2' ($3)"; fi; }
+# forbid <file> <extended-regex> <why>: no line of the file may match.
+forbid() {
+  local hits; hits="$(grep -nE -- "$2" "$1" 2>/dev/null | grep -v '^[0-9]*:[[:space:]]*#')"
+  if [[ -n "$hits" ]]; then bad "$1: must not match '$2' ($3)"; fi
+}
+# ini <file> <section> <key>: the value of key in [section], comments ignored.
+ini() {
+  awk -v sec="[$2]" -v key="$3" '
+    /^[[:space:]]*[;#]/ { next }
+    /^\[/ { in_sec = ($0 == sec); next }
+    in_sec { split($0, kv, "="); k = kv[1]; gsub(/[[:space:]]/, "", k)
+             if (k == key) { v = substr($0, index($0, "=") + 1); gsub(/^[[:space:]]+|[[:space:]]+$/, "", v); print v; exit } }' "$1"
+}
+expect_ini() {   # <file> <section> <key> <value> <why>
+  local got; got="$(ini "$1" "$2" "$3")"
+  [[ "$got" == "$4" ]] || bad "$1: [$2] $3 must be '$4', is '${got:-unset}' ($5)"
+}
+
+# --- Grafana -----------------------------------------------------------------
+G=config/grafana/grafana.ini
+expect_ini $G server http_addr 127.0.0.1 "reachable from the network"
+expect_ini $G server enforce_domain true "DNS rebinding: web pages could read dashboards"
+expect_ini $G auth disable_login_form true "login form exposes the admin account"
+expect_ini $G auth.basic enabled false "admin:admin works over the API"
+expect_ini $G security disable_initial_admin_creation true "new installs get admin:admin"
+expect_ini $G auth.anonymous org_role Editor "anonymous role must never be raised to Admin"
+expect_ini $G users allow_sign_up false "anyone can create accounts"
+expect_ini $G snapshots enabled false "snapshots can publish data"
+expect_ini $G snapshots external_enabled false "one click publishes data to snapshots.raintank.io"
+expect_ini $G public_dashboards enabled false "dashboards can be made public"
+expect_ini $G cloud_migration enabled false "data can be migrated to Grafana Cloud"
+expect_ini $G plugins plugin_admin_enabled false "plugins (code that runs as you) installable from the UI"
+expect_ini $G plugins preinstall_auto_update false "plugins update themselves from the internet"
+expect_ini $G security content_security_policy true "no CSP: injected script can exfiltrate"
+expect_ini $G security cookie_samesite strict "cross-site requests carry the session"
+expect_ini $G analytics reporting_enabled false "telemetry leaves the Mac"
+expect_ini $G analytics check_for_updates false "Grafana calls home"
+expect_ini $G metrics enabled false "Grafana's /metrics (exact version, activity) open to every local account and, through DNS rebinding, to web pages"
+csp="$(ini $G security content_security_policy_template)"
+[[ "$csp" == *"frame-ancestors 'none'"* ]] || bad "$G: CSP must forbid framing (clickjacking)"
+[[ "$csp" != *"grafana.com"* && "$csp" != *"img-src *"* ]] || bad "$G: CSP must not allow third-party hosts or images from anywhere (exfiltration)"
+[[ "$(ini $G security data_source_proxy_whitelist)" == "127.0.0.1:"* ]] || bad "$G: data_source_proxy_whitelist must pin VictoriaMetrics (SSRF)"
+
+DS=config/grafana/provisioning/datasources/victoriametrics.yaml
+require $DS "basicAuth: true" "Grafana cannot reach VictoriaMetrics once it requires a password"
+require $DS 'basicAuthPassword: ${BAROGRAPH_VM_PASSWORD}' "the password must come from the environment, not the repository"
+require $DS "editable: false" "the data source can be pointed elsewhere from the UI"
+require $DS "url: http://127.0.0.1:" "the data source must stay on this Mac"
+
+# --- Telegraf ----------------------------------------------------------------
+T=config/telegraf.conf
+require $T 'password = "${BAROGRAPH_VM_PASSWORD}"' "Telegraf cannot write once VictoriaMetrics requires a password"
+require $T 'urls = ["http://127.0.0.1:' "metrics must stay on this Mac"
+
+# --- VictoriaMetrics (scripts/common.sh: vm_args) -----------------------------
+C=scripts/common.sh
+require $C '"-httpListenAddr=127.0.0.1:' "reachable from the network"
+require $C '"-http.disableCORS"' "any web page can read the API (Access-Control-Allow-Origin: *)"
+require $C '"-httpAuth.username=$VM_USER"' "no password: web pages and other accounts read, forge and delete history"
+require $C '"-httpAuth.password=file://$VM_PASSWORD_FILE"' "the password must be read from a file, never argv"
+for k in delete snapshot forceMerge pprof flags metrics search.resetCache reload config; do
+  grep -qE "for k in .*\b${k//./\\.}\b" $C || bad "$C: -${k}AuthKey is no longer set (admin endpoint open to password holders)"
+done
+require $C '"-storage.maxHourlySeries=' "a flood of process names can fill the disk"
+require $C 'openssl rand -hex 24' "secrets must be random"
+require $C 'shopt -u patsub_replacement' "bash 5.2+ silently breaks xml_escape: root plist injection"
+require $C 'secret_value_ok' "secret files must be checked by content (symlink/swap attacks on the root installer)"
+require $C 'vm_curl() { local_curl --netrc-file' "curl must read the password from a file, never argv"
+require $C "local_curl() { curl --noproxy '*' \"\$@\"; }" "a proxy from the environment receives the VictoriaMetrics password"
+
+# --- Install / uninstall scripts -----------------------------------------------
+I=scripts/install.sh
+require $I 'umask 077' "recorded history and secrets readable by other accounts"
+require $I 'validate_settings' "unvalidated settings reach plists"
+require $I '"$BREW/opt/telegraf/bin/telegraf" --strict-env-handling' "Telegraf may substitute environment values into non-string settings"
+# No launcher, test or documented command may opt out of strict handling (with both flags, Telegraf won't start).
+while IFS= read -r f; do
+  forbid "$f" 'non-strict-env-handling' "Telegraf may substitute environment values into non-string settings"
+done < <(find scripts config .github .githooks README.md -type f \
+           ! -path scripts/tests/security-invariants.sh ! -path scripts/tests/mutation-test.sh 2>/dev/null)
+require $I 'ensure_secrets' "VictoriaMetrics has no password"
+require $I '<key>GF_METRICS_BASIC_AUTH_PASSWORD</key><string>\$__file{' "on-demand mode opens Grafana's /metrics with no password, or puts the password in the plist"
+require scripts/common.sh '"$GRAFANA_METRICS_PASSWORD_FILE"; do' "Grafana's /metrics password is never created"
+require scripts/grafana-idle.sh '--netrc-file "$BAROGRAPH_VAR/secrets/grafana.netrc"' "grafana-idle.sh cannot read /metrics, so on-demand Grafana never stops"
+require scripts/doctor.sh "grep -q '^grafana_' <<<\"\$gmetrics\"" "doctor no longer checks that Grafana's /metrics is closed"
+require $I 'chmod 600 "$path"' "plists holding the password are readable"
+require $I '--push-password-file "$VM_PASSWORD_FILE"' "the exporter cannot authenticate"
+require $I 'reset-admin-password --password-from-stdin' "existing installs keep admin:admin"
+require $I 'chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"' "folders from older installs stay world-readable"
+require $I 'secret_file_ok "$VM_PASSWORD_FILE" || new_vm_password=1' "a new data folder silently leaves the root exporter with a stale password"
+require $I 'elif [[ -n "$new_vm_password" ]]; then' "a new data folder silently leaves the root exporter with a stale password"
+require scripts/doctor.sh 'max(timestamp(barograph_exporter_running_as_root) and barograph_exporter_running_as_root == 1)' "doctor reports a root exporter with a stale password as authenticated"
+
+R=scripts/install-root-exporter.sh
+require $R 'validate_settings' "unvalidated values written into a root plist (XML injection)"
+require $R 'unset BAROGRAPH_VAR' "root takes paths from the sudo environment"
+require $R 'secret_file_ok "$VM_PASSWORD_FILE"' "root copies whatever the password path points to"
+require $R 'root_owned_chain "$ROOT_EXPORTER_BIN"' "root runs a binary in a folder another account controls"
+require $R '-perm -g+w -o -perm -o+w' "root runs code from a checkout other accounts can write"
+require $R 'folders_safe_up_to "$script_dir" ""' "another account renames the checkout's folders and swaps the scripts root runs"
+require $R 'folders_safe_up_to "$built_dir" "$checkout"' "another account swaps the build output root installs"
+require $R 'chmod 0600 "$ROOT_VM_PASSWORD_FILE"' "the root password copy is readable"
+require $R '$(xml_escape "$BAROGRAPH_INTERVAL")' "unescaped values in the root plist"
+
+U=scripts/uninstall.sh
+require $U 'if target="$(safe_to_purge "$d")"; then purge_dir "$target"' "--purge can delete outside the home folder"
+require $U 'sudo -u "$SUDO_USER" rm -rf' "under sudo, --purge deletes a user-chosen path with root's rights"
+require $C '"$real" == "$home"/?*' "--purge can delete the home folder itself (BAROGRAPH_VAR=~/)"
+require $C '[[ -f "$real/$BAROGRAPH_MARKER"' "--purge can delete a folder barograph did not create (BAROGRAPH_LOGS=~/Library/Logs)"
+require $C 'path_setting_ok "$value"' "paths.env can set any value"
+require $U 'unset BAROGRAPH_VAR BAROGRAPH_LOGS' "as root, --purge deletes paths from the environment"
+require $U 'if $purge && $root_only; then' "--root-only --purge exits 0 and silently keeps the recorded data"
+
+for f in scripts/*.sh scripts/barograph; do
+  forbid "$f" 'open[[:space:]].*BAROGRAPH_VM_PORT' "a browser logged in to VictoriaMetrics lets any web page write fake metrics (CSRF)"
+done
+require .githooks/pre-commit 'cd "$snapshot" && shellcheck' "the hook lints the working tree, not what is committed"
+# The hook only reads the staged files: it no longer runs the exporter's tests or
+# common-test.sh (they execute the staged code; CI and local-ci.sh run them).
+forbid .githooks/pre-commit '^[^#]*(swift test|common-test\.sh)' "the hook runs staged code on commit (a branch from someone else runs its code)"
+H=.githooks/pre-commit
+require $H '"$trusted/security-invariants.sh" "$snapshot"' "a staged branch replaces the tests the hook runs (code execution on commit)"
+require $H 'cmp -s "$trusted/$t" "$snapshot/scripts/tests/$t"' "staged changes to the hook's tests are trusted without review"
+forbid $H '^[[:space:]]*run [^#]*"\$snapshot/scripts/tests/' "the hook runs test programs from the staged files"
+require scripts/install-hooks.sh 'git show "$spec$f"' "the hook is installed from the working tree, which any branch can change"
+forbid README.md 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree"
+for f in README.md AGENTS.md .githooks/pre-commit; do
+  require "$f" 'git show main:scripts/install-hooks.sh | bash -s' "the documented setup runs the branch's installer, before anything is checked"
+  forbid "$f" '(^|[` ])scripts/install-hooks\.sh( |`|"|$)' "the documented setup runs the branch's installer, before anything is checked"
+done
+
+forbid scripts/grafana-idle.sh 'source "\$state"|\. "\$state"' "the state file must be parsed, never executed"
+
+# --- Root never trusts what the user's account controls ---------------------
+# Scripts run with sudo: a fixed interpreter and PATH, never the caller's.
+for f in scripts/*.sh scripts/barograph; do
+  grep -q 'EUID -eq 0' "$f" || continue
+  [[ "$(head -n 1 "$f")" == "#!/bin/bash" ]] || bad "$f: runs as root, so its interpreter must be /bin/bash, not found through PATH"
+  require "$f" 'PATH=/usr/bin:/bin:/usr/sbin:/sbin' "root runs programs found through a PATH the user's account controls"
+done
+# ACLs: mode bits do not show them; both checks must read them.
+require $C 'acl="$(/bin/ls -lde -- "$p" 2>/dev/null | acl_writers | head -n 1)"' "root_owned_chain ignores ACLs: another account can replace what root runs"
+require $R 'acl="$(/bin/ls -lde -- "$1" 2>/dev/null | acl_writers "$SUDO_USER" | head -n 1)"' "the checkout checks ignore ACLs: another account can change the code root runs"
+require $R 'acl_writers "$SUDO_USER")" ]] ||' "the checkout file scan ignores ACLs"
+require $R 'chmod -N "$(dirname "$ROOT_EXPORTER_BIN")" "$ROOT_EXPORTER_BIN"' "an ACL left on the root install lets another account replace it"
+require $R 'chmod -N "$ROOT_EXPORTER_PLIST"' "an ACL left on the launchd plist lets another account change what root runs"
+require $R 'root_owned_chain "$(dirname "$ROOT_EXPORTER_PLIST")"' "the launchd plist folder is not checked"
+require $R 'rm -f "$ROOT_EXPORTER_BIN" "$ROOT_VM_PASSWORD_FILE" "$ROOT_EXPORTER_PLIST"' "root rewrites files another account may hold open"
+require $R 'chmod -N "$(dirname "$ROOT_EXPORTER_BIN")" "$ROOT_DATA_DIR"' "new root files inherit an ACL from their folder"
+require $R '[[ -z "$others_acl" ]] || die' "an ACL on the LaunchDaemons folder reaches the plist root writes"
+require scripts/install-hooks.sh 'git rev-parse --path-format=absolute --git-common-dir' "installed from a worktree, the hook disappears with it for every checkout"
+acl_fn() { awk '/^acl_writers\(\)/,/^}/' "$1"; }
+[[ -n "$(acl_fn $C)" && "$(acl_fn $C)" == "$(acl_fn $R)" ]] || bad "$R: its copy of acl_writers differs from common.sh's"
+
+# --- Secrets never on a command line (ps shows argv to every account) --------
+for f in scripts/*.sh scripts/barograph; do
+  forbid "$f" 'curl[^#]*[[:space:]](-u|--user)[[:space:]]' "passwords on argv are visible in ps"
+  forbid "$f" '--push-password[[:space:]]' "passwords on argv are visible in ps"
+  # Requests to this Mac's services: through local_curl or vm_curl, never via a proxy.
+  [[ "$f" == scripts/sbom.sh ]] && continue   # downloads from GitHub, no secret
+  hits="$(grep -nE '(^|[^_[:alnum:]-])curl[[:space:]]' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v -- "--noproxy '\*'")"
+  [[ -z "$hits" ]] || bad "$f: curl without --noproxy (use local_curl): a proxy from the environment sees the request"
+done
+HR=skills/barograph-health/scripts/health_report.py
+require $HR 'urllib.request.ProxyHandler({})' "the health report sends the VictoriaMetrics password through a proxy from the environment"
+forbid $HR 'urlopen\(' "the health report must use NO_PROXY_OPENER (no proxy)"
+require $HR 'self.base = "http://127.0.0.1:%d" % int(port)' "the password can be sent to a host other than this Mac"
+
+# --- Exporter ------------------------------------------------------------------
+P=exporter/Package.swift
+forbid $P '\.package\(' "third-party Swift dependencies are not allowed (supply chain)"
+[[ ! -e exporter/Package.resolved ]] || bad "exporter/Package.resolved exists: third-party dependencies are not allowed"
+M=exporter/Sources/barograph-exporter/main.swift
+require $M 'if let problem = validatePushURL(options.pushURL, allowRemote: options.allowRemotePush) {' "metrics can be pushed off the Mac"
+require $M 'delegate: NoRedirects()' "a redirect can carry the password and history elsewhere"
+require $M 'readSecretFile(path)' "password file read without permission checks"
+require $M 'O_RDONLY | O_NOFOLLOW' "the password file can be swapped for a symlink between the checks and the read"
+require $M 'fstat(fd, &st)' "the password file is checked by path, then read by path (swap in between)"
+forbid $M 'hasSuffix\("\.localhost"\)' "*.localhost may go to DNS on macOS: metrics and the password leave the Mac"
+require $M 'connectionProxyDictionary = [:]' "metrics can go through a system proxy"
+require exporter/Sources/barograph-exporter/ProcessCollector.swift 'Self.maxProcessKeys' "unbounded series from attacker-chosen process names"
+require exporter/Sources/barograph-exporter/ProcessCollector.swift 'let kept = min(live.count, Self.maxScannedPids)' "a flood of processes makes the root exporter's work and memory unbounded"
+require exporter/Sources/barograph-exporter/ProcessCollector.swift 'return (Array(live.suffix(kept))' "a flood of new processes pushes the real ones out of the scan"
+require exporter/Sources/barograph-exporter/ProcessCollector.swift 'listed.firstIndex(of: 0).map { listed[...$0] }' "a flood of zombie processes pushes the real ones out of the scan"
+require exporter/Sources/barograph-exporter/ProcessCollector.swift 'admission.admit(' "fresh process names every sample exhaust VictoriaMetrics' hourly series limit"
+require exporter/Sources/barograph-exporter/KeyAdmission.swift '} else if tokens >= 1 {' "new process names are admitted without a rate limit"
+require exporter/Sources/barograph-exporter/PowerMetricsCollector.swift 'buffer.count > 16 << 20' "unbounded memory as root"
+
+# --- CI and repository -----------------------------------------------------------
+for wf in .github/workflows/*.yml; do
+  [[ -f "$wf" ]] || continue
+  grep -qE '^permissions:' "$wf" || bad "$wf: no top-level permissions: (token defaults to write)"
+  while IFS= read -r line; do
+    ref="${line#*uses:}"; ref="${ref%%#*}"; ref="$(tr -d '[:space:]' <<<"$ref")"
+    [[ "$ref" == ./* || "$ref" =~ @[0-9a-f]{40}$ ]] || bad "$wf: '$ref' is not pinned to a full commit SHA"
+  done < <(grep -E '^[[:space:]-]*uses:' "$wf")
+  n_checkout="$(grep -c 'uses: actions/checkout@' "$wf")"
+  n_persist="$(grep -c 'persist-credentials: false' "$wf")"
+  (( n_persist >= n_checkout )) || bad "$wf: every checkout needs persist-credentials: false"
+  forbid "$wf" 'pull_request_target' "runs untrusted PR code with secrets"
+  if grep -qE '^[[:space:]]*pull_request:?' "$wf"; then
+    forbid "$wf" 'security-events:[[:space:]]*write' "a pull request's code runs with a token that can write code-scanning results"
+  fi
+done
+RW=.github/workflows/release.yml
+require $RW 'git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main' "any pushed tag publishes a release (tags cannot be protected on GitHub Free)"
+require scripts/sbom_audit.py 'return name == root or name.startswith(root + "/")' "a reviewed prefix approves unrelated packages that start the same"
+require .gitignore '.claude-security/' "private security notes could be committed"
+[[ -f SECURITY.md ]] || bad "SECURITY.md is missing (vulnerability reporting)"
+
+if (( failures )); then
+  printf '\n%d security invariant(s) broken. If intended, update scripts/tests/security-invariants.sh in the same commit.\n' "$failures"
+  exit 1
+fi
+echo "security invariants: all hold"

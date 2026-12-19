@@ -1,0 +1,256 @@
+#!/usr/bin/env bash
+# Installs and starts the barograph stack as per-user launchd agents:
+#   VictoriaMetrics (storage), Telegraf (system metrics),
+#   barograph-exporter (macOS + per-process metrics), Grafana (UI).
+# Safe to re-run: it rebuilds, rewrites the agents and restarts them.
+set -euo pipefail
+# shellcheck source=common.sh
+source "$(dirname "$0")/common.sh"
+
+[[ "$(uname -s)" == "Darwin" ]] || die "barograph only runs on macOS."
+command -v brew >/dev/null || die "Homebrew is required: https://brew.sh"
+command -v swift >/dev/null || die "Swift is required: run 'xcode-select --install'."
+[[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+validate_settings
+
+BREW="$(brew --prefix)"
+
+say "Installing VictoriaMetrics, Telegraf and Grafana (Homebrew)"
+for formula in victoriametrics telegraf grafana; do
+  brew list --formula "$formula" >/dev/null 2>&1 || brew install "$formula"
+done
+
+say "Building barograph-exporter"
+(cd "$BAROGRAPH_HOME/exporter" && swift build -c release 2>&1 | grep -Ev 'ld: warning: search path' | tail -3)
+
+# From here on, everything barograph writes (metrics, secrets, plists, logs) is
+# private to you. Set after `brew install`, which must keep its own permissions.
+umask 077
+# Mark the folders barograph creates (or finds empty), so that `uninstall --purge`
+# deletes them and never a folder a setting merely points at.
+for d in "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"; do
+  if [[ ! -e "$d" ]] || [[ -d "$d" && -z "$(ls -A "$d")" ]]; then
+    mkdir -p "$d" && : > "$d/$BAROGRAPH_MARKER"
+  fi
+done
+mkdir -p "$BAROGRAPH_VAR"/{bin,victoriametrics,grafana} "$BAROGRAPH_LOGS" "$AGENTS_DIR"
+# Remember where the folders are for every later command (status, doctor,
+# uninstall, the root installer); install.env lives inside BAROGRAPH_VAR.
+mkdir -p "$(dirname "$BAROGRAPH_PATHS_FILE")"
+rm -f "$BAROGRAPH_PATHS_FILE"
+printf 'BAROGRAPH_VAR=%s\nBAROGRAPH_LOGS=%s\n' "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS" > "$BAROGRAPH_PATHS_FILE"
+# Also tighten folders created by older versions (they used the default umask).
+chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"
+install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-exporter" "$BAROGRAPH_VAR/bin/barograph-exporter"
+# The root exporter keeps its own copy of the password (see ensure_secrets).
+# A data folder without a valid password (a new BAROGRAPH_VAR, for one) gets a new
+# one, which that copy no longer matches: remember it for the check below.
+new_vm_password=""
+secret_file_ok "$VM_PASSWORD_FILE" || new_vm_password=1
+ensure_secrets
+
+cat > "$BAROGRAPH_VAR/install.env" <<EOF
+BAROGRAPH_HOST=$BAROGRAPH_HOST
+BAROGRAPH_VM_PORT=$BAROGRAPH_VM_PORT
+BAROGRAPH_GRAFANA_PORT=$BAROGRAPH_GRAFANA_PORT
+BAROGRAPH_RETENTION=$BAROGRAPH_RETENTION
+BAROGRAPH_INTERVAL=$BAROGRAPH_INTERVAL
+BAROGRAPH_GRAFANA_MODE=$BAROGRAPH_GRAFANA_MODE
+BAROGRAPH_GRAFANA_IDLE_MINUTES=$BAROGRAPH_GRAFANA_IDLE_MINUTES
+EOF
+
+# write_plist <service> <log-name> <program> [args...]; environment comes from ENV_PAIRS.
+# Optional per-call settings (reset after each call):
+#   PLIST_ON_DEMAND=1       not started at login, not restarted when it exits
+#   PLIST_START_INTERVAL=N  run every N seconds (a periodic job, not a daemon)
+#   PLIST_VM_PASSWORD=1     pass the VictoriaMetrics password in the environment
+#                           (for Telegraf and Grafana, which cannot read it from a file)
+#   PLIST_GRAFANA_METRICS=1 turn on Grafana's /metrics behind a password that
+#                           Grafana reads from its file (on-demand mode only)
+write_plist() {
+  local service="$1" logname="$2"; shift 2
+  local label="$LABEL_PREFIX.$service" path="$AGENTS_DIR/$LABEL_PREFIX.$service.plist"
+  {
+    echo '<?xml version="1.0" encoding="UTF-8"?>'
+    echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+    echo '<plist version="1.0"><dict>'
+    echo "  <key>Label</key><string>$label</string>"
+    echo '  <key>ProgramArguments</key><array>'
+    local a; for a in "$@"; do echo "    <string>$(xml_escape "$a")</string>"; done
+    echo '  </array>'
+    echo '  <key>EnvironmentVariables</key><dict>'
+    local kv; for kv in "${ENV_PAIRS[@]}"; do
+      echo "    <key>${kv%%=*}</key><string>$(xml_escape "${kv#*=}")</string>"
+    done
+    if [[ -n "${PLIST_VM_PASSWORD:-}" ]]; then
+      echo "    <key>BAROGRAPH_VM_PASSWORD</key><string>$(<"$VM_PASSWORD_FILE")</string>"
+    fi
+    if [[ -n "${PLIST_GRAFANA_METRICS:-}" ]]; then
+      echo '    <key>GF_METRICS_ENABLED</key><string>true</string>'
+      echo "    <key>GF_METRICS_BASIC_AUTH_USERNAME</key><string>$GRAFANA_METRICS_USER</string>"
+      echo "    <key>GF_METRICS_BASIC_AUTH_PASSWORD</key><string>\$__file{$(xml_escape "$GRAFANA_METRICS_PASSWORD_FILE")}</string>"
+    fi
+    echo '  </dict>'
+    echo "  <key>WorkingDirectory</key><string>$(xml_escape "$BAROGRAPH_VAR")</string>"
+    if [[ -n "${PLIST_START_INTERVAL:-}" ]]; then
+      echo "  <key>StartInterval</key><integer>$PLIST_START_INTERVAL</integer>"
+      echo '  <key>ProcessType</key><string>Background</string>'
+    elif [[ -n "${PLIST_ON_DEMAND:-}" ]]; then
+      echo '  <key>RunAtLoad</key><false/>'
+      echo '  <key>KeepAlive</key><false/>'
+    else
+      echo '  <key>RunAtLoad</key><true/>'
+      echo '  <key>KeepAlive</key><true/>'
+      echo '  <key>ThrottleInterval</key><integer>10</integer>'
+    fi
+    echo "  <key>StandardOutPath</key><string>$(xml_escape "$BAROGRAPH_LOGS/$logname.log")</string>"
+    echo "  <key>StandardErrorPath</key><string>$(xml_escape "$BAROGRAPH_LOGS/$logname.log")</string>"
+    echo '</dict></plist>'
+  } > "$path"
+  chmod 600 "$path"
+  plutil -lint -s "$path" || die "generated an invalid plist: $path"
+  PLIST_ON_DEMAND="" PLIST_START_INTERVAL="" PLIST_VM_PASSWORD="" PLIST_GRAFANA_METRICS=""
+}
+
+ENV_PAIRS=(
+  "HOME=$HOME"
+  "PATH=$BREW/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  "BAROGRAPH_HOME=$BAROGRAPH_HOME"
+  "BAROGRAPH_VAR=$BAROGRAPH_VAR"
+  "BAROGRAPH_HOST=$BAROGRAPH_HOST"
+  "BAROGRAPH_URL=$BAROGRAPH_URL"
+  "BAROGRAPH_VM_PORT=$BAROGRAPH_VM_PORT"
+  "BAROGRAPH_GRAFANA_PORT=$BAROGRAPH_GRAFANA_PORT"
+  "BAROGRAPH_GRAFANA_IDLE_MINUTES=$BAROGRAPH_GRAFANA_IDLE_MINUTES"
+)
+
+say "Writing launchd agents to $AGENTS_DIR"
+vm_args
+write_plist victoriametrics victoriametrics "$BREW/opt/victoriametrics/bin/victoria-metrics" "${VM_ARGS[@]}"
+
+PLIST_VM_PASSWORD=1
+# Strict handling only substitutes environment variables into string settings.
+write_plist telegraf telegraf \
+  "$BREW/opt/telegraf/bin/telegraf" --strict-env-handling --config "$BAROGRAPH_HOME/config/telegraf.conf"
+
+# Grafana's /metrics is off (grafana.ini). Only on-demand mode needs it, for
+# grafana-idle.sh, and there it requires a password nothing else holds.
+if [[ "$BAROGRAPH_GRAFANA_MODE" == on-demand ]]; then
+  # Grafana expands $__file{...} and $__env{...} in its settings: a folder name
+  # with $, { or } would break the password setting and stop Grafana starting.
+  [[ "$GRAFANA_METRICS_PASSWORD_FILE" != *[\$\{\}]* ]] ||
+    die "on-demand mode needs a BAROGRAPH_VAR without \$, { or }: $BAROGRAPH_VAR"
+  PLIST_ON_DEMAND=1
+  PLIST_GRAFANA_METRICS=1
+fi
+PLIST_VM_PASSWORD=1
+write_plist grafana grafana \
+  "$BREW/opt/grafana/bin/grafana" server \
+  --config "$BAROGRAPH_HOME/config/grafana/grafana.ini" \
+  --homepath "$BREW/opt/grafana/share/grafana"
+
+if [[ "$BAROGRAPH_GRAFANA_MODE" == on-demand ]]; then
+  # Stops Grafana after BAROGRAPH_GRAFANA_IDLE_MINUTES without dashboard activity.
+  PLIST_START_INTERVAL=60
+  write_plist grafana-idle grafana-idle "$BAROGRAPH_HOME/scripts/grafana-idle.sh"
+else
+  launchctl bootout "gui/$(id -u)/$LABEL_PREFIX.grafana-idle" 2>/dev/null || true
+  rm -f "$AGENTS_DIR/$LABEL_PREFIX.grafana-idle.plist"
+fi
+
+if [[ -f "$ROOT_EXPORTER_PLIST" ]]; then
+  say "Root exporter is installed; skipping the per-user exporter"
+  if ! grep -q "127.0.0.1:$BAROGRAPH_VM_PORT/" "$ROOT_EXPORTER_PLIST"; then
+    warn "the root exporter sends to another VictoriaMetrics port; update it with: sudo $BAROGRAPH_HOME/scripts/install-root-exporter.sh"
+  fi
+  if ! grep -q -- "--push-password-file" "$ROOT_EXPORTER_PLIST"; then
+    warn "VictoriaMetrics now requires a password and the root exporter has none: it records NOTHING until you run: sudo $BAROGRAPH_HOME/scripts/install-root-exporter.sh"
+  elif [[ -n "$new_vm_password" ]]; then
+    warn "this install created a new VictoriaMetrics password in $BAROGRAPH_SECRETS and the root exporter still sends the old one: it records NOTHING until you run: sudo $BAROGRAPH_HOME/scripts/install-root-exporter.sh"
+  fi
+  if ! cmp -s "$BAROGRAPH_VAR/bin/barograph-exporter" "$ROOT_EXPORTER_BIN"; then
+    warn "the root exporter runs an older build; update it with: sudo $BAROGRAPH_HOME/scripts/install-root-exporter.sh"
+  fi
+  launchctl bootout "gui/$(id -u)/$LABEL_PREFIX.exporter" 2>/dev/null || true
+  rm -f "$AGENTS_DIR/$LABEL_PREFIX.exporter.plist"
+  SERVICES=(victoriametrics telegraf grafana)
+else
+  write_plist exporter exporter \
+    "$BAROGRAPH_VAR/bin/barograph-exporter" \
+    --interval "$BAROGRAPH_INTERVAL" \
+    --push-url "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus" \
+    --push-password-file "$VM_PASSWORD_FILE"
+  SERVICES=(victoriametrics telegraf grafana exporter)
+fi
+[[ "$BAROGRAPH_GRAFANA_MODE" == on-demand ]] && SERVICES+=(grafana-idle)
+
+say "(Re)starting services"
+domain="gui/$(id -u)"
+for s in "${SERVICES[@]}"; do
+  launchctl bootout "$domain/$LABEL_PREFIX.$s" 2>/dev/null || true
+done
+
+# Grafana creates an admin account with the password "admin" on first start.
+# barograph disables it (no login form, no HTTP basic auth, no initial admin on new
+# installs); for installs that already have it, also give it a random password
+# that nobody is told. Done once, while Grafana is stopped.
+if [[ -f "$BAROGRAPH_VAR/grafana/grafana.db" && ! -f "$BAROGRAPH_SECRETS/.grafana-admin-locked" ]]; then
+  for _ in $(seq 1 20); do launchctl print "$domain/$LABEL_PREFIX.grafana" >/dev/null 2>&1 || break; sleep 0.5; done
+  if openssl rand -hex 24 | env BAROGRAPH_HOME="$BAROGRAPH_HOME" BAROGRAPH_VAR="$BAROGRAPH_VAR" BAROGRAPH_HOST="$BAROGRAPH_HOST" \
+       BAROGRAPH_URL="$BAROGRAPH_URL" BAROGRAPH_GRAFANA_PORT="$BAROGRAPH_GRAFANA_PORT" BAROGRAPH_VM_PORT="$BAROGRAPH_VM_PORT" \
+       "$BREW/opt/grafana/bin/grafana" cli --homepath "$BREW/opt/grafana/share/grafana" \
+       --config "$BAROGRAPH_HOME/config/grafana/grafana.ini" admin reset-admin-password --password-from-stdin >/dev/null 2>&1; then
+    : > "$BAROGRAPH_SECRETS/.grafana-admin-locked"
+  else
+    warn "could not randomize Grafana's admin password (it stays unusable: login and basic auth are off)"
+  fi
+elif [[ ! -f "$BAROGRAPH_VAR/grafana/grafana.db" ]]; then
+  : > "$BAROGRAPH_SECRETS/.grafana-admin-locked"   # new install: Grafana never creates the admin account
+fi
+for s in "${SERVICES[@]}"; do
+  # bootout is asynchronous; retry briefly while the old instance goes away.
+  for _ in 1 2 3 4 5; do
+    launchctl bootstrap "$domain" "$AGENTS_DIR/$LABEL_PREFIX.$s.plist" 2>/dev/null && break
+    sleep 1
+  done
+done
+
+# The `barograph` command, on PATH via Homebrew's bin. Never replace someone else's file.
+link="$BREW/bin/barograph"
+if [[ ! -e "$link" && ! -L "$link" ]] || [[ -L "$link" && "$(readlink "$link")" == */scripts/barograph ]]; then
+  ln -sfn "$BAROGRAPH_HOME/scripts/barograph" "$link"
+else
+  warn "$link already exists and is not barograph; skipping the barograph command"
+fi
+
+say "Waiting for the services to answer"
+for _ in $(seq 1 30); do
+  if local_curl -fsS "http://127.0.0.1:$BAROGRAPH_VM_PORT/health" >/dev/null 2>&1; then
+    [[ "$BAROGRAPH_GRAFANA_MODE" == on-demand ]] && break
+    local_curl -fsS "http://127.0.0.1:$BAROGRAPH_GRAFANA_PORT/api/health" >/dev/null 2>&1 && break
+  fi
+  sleep 1
+done
+
+"$BAROGRAPH_HOME/scripts/status.sh" || true
+
+cat <<EOF
+
+Command:          barograph  (open | stop | status | logs | help)
+Grafana:          $BAROGRAPH_URL$(
+  [[ "$BAROGRAPH_GRAFANA_MODE" == on-demand ]] &&
+    printf '  (on demand: open it with: barograph; it stops after %s idle minutes)' "$BAROGRAPH_GRAFANA_IDLE_MINUTES")
+VictoriaMetrics:  127.0.0.1:$BAROGRAPH_VM_PORT  (password protected; query it in Grafana's Explore view)
+Data:             $BAROGRAPH_VAR  (retention $BAROGRAPH_RETENTION)
+Logs:             $BAROGRAPH_LOGS
+
+EOF
+if [[ ! -f "$ROOT_EXPORTER_PLIST" ]]; then
+  cat <<EOF
+Optional: to collect metrics for root/system processes too (kernel_task,
+WindowServer, mds, ...) and CPU/GPU/ANE power from powermetrics, run:
+
+  sudo "$BAROGRAPH_HOME/scripts/install-root-exporter.sh"
+
+EOF
+fi

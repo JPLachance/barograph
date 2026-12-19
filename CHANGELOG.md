@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes to barograph are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0.0, a minor
+version may change metric names, settings or command-line options; each such
+change is listed under **Changed**.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-19
+
+First public release.
+
+### Added
+
+- A native Swift exporter that records per-process CPU, physical footprint,
+  disk I/O, energy, wakeups, page-ins, threads and instance counts, per process
+  and per `.app`, plus memory pressure, swap, disk, GPU, battery, power and
+  thermal state, as macOS itself reports them.
+- An optional root exporter (`sudo scripts/install-root-exporter.sh`) for every
+  process on the Mac and `powermetrics` CPU, GPU and Neural Engine power.
+- A local stack: VictoriaMetrics (30-day retention), Telegraf and Grafana from
+  Homebrew, every service bound to `127.0.0.1`, started at login.
+- Two Grafana dashboards, *macOS Overview* and *macOS Process Explorer*, at
+  <http://mac.localhost:13000>.
+- The `barograph` command: `status`, `doctor`, `logs`, `stop`, `install`,
+  `uninstall` and `help`.
+- A memory-limited mode for Macs with 16 GB or less:
+  `BAROGRAPH_GRAFANA_MODE=on-demand` and `BAROGRAPH_INTERVAL=30`.
+- `barograph doctor`, which probes a running install the way an attacker would.
+- `scripts/uninstall.sh`, with `--purge` to delete recorded data and
+  `--root-only` to remove only the root exporter.
+- The `barograph-health` agent skill, which answers questions about a Mac's
+  health and barograph' own overhead from the recorded metrics.
+- Security invariants with a mutation test, an end-to-end security test,
+  a threat model, CycloneDX SBOMs and a reviewed license audit.
+- Release binaries with signed SLSA build provenance and an SBOM attestation.
+
+### Changed
+
+- `scripts/uninstall.sh --root-only --purge` now exits with status 2 and changes
+  nothing. Before, `--purge` was silently ignored with `--root-only`, so no data
+  was deleted although the command asked for it. To remove everything, root
+  exporter included, run `sudo scripts/uninstall.sh --purge`.
+
+### Security
+
+- Grafana's own `/metrics` endpoint is off. It showed Grafana's exact version
+  and when you use the dashboards to every local account, and to web pages
+  through DNS rebinding. In on-demand mode it stays on for the idle check, behind
+  a password. `barograph doctor` checks it. Run `barograph install` to apply.
+
+[Unreleased]: https://github.com/JPLachance/barograph/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/JPLachance/barograph/releases/tag/v0.1.0

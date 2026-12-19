@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: general-48h-health
+expected_outcome: |
+  A verdict, a table of healthy areas backed by numbers, ranked recommendations with evidence and exact fixes, and a short list of misleading readings ruled out. States the recorded coverage honestly.

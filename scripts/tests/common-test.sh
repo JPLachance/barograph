@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2030,SC2031  # hostile inputs are literal on purpose; HOME is changed in a subshell on purpose
+# Behaviour tests for the security helpers in scripts/common.sh: setting
+# validation, saved folder locations, secret creation and checking, and the purge guard.
+# Runs in a temporary HOME; touches nothing of yours. Works on macOS and Linux.
+#
+# Usage: scripts/tests/common-test.sh [repo-root]
+set -uo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+# The scripts under test: this repository's, or those of [repo-root] (the
+# pre-commit hook passes the staged snapshot, and runs this file from its own copy).
+scripts="$(cd "${1:-$here/../..}/scripts" && pwd)" || exit 2
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+failures=0
+check() {   # <description> <command...>: the command must succeed
+  local d="$1"; shift
+  if "$@" >/dev/null 2>&1; then :; else echo "  ✘ $d"; failures=$((failures + 1)); fi
+}
+refuse() {  # <description> <command...>: the command must fail
+  local d="$1"; shift
+  if "$@" >/dev/null 2>&1; then echo "  ✘ $d"; failures=$((failures + 1)); fi
+}
+# GNU stat first: on Linux, `stat -f` means "file system status" and succeeds with the wrong answer.
+mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+
+# validate_settings, in a clean environment with one variable set.
+settings() { env -i HOME="$tmp/home" PATH="$PATH" "$@" bash -c "source '$scripts/common.sh'; validate_settings"; }
+
+check  "defaults are valid"                     settings
+check  "BAROGRAPH_HOST=127.0.0.1 is valid"          settings BAROGRAPH_HOST=127.0.0.1
+check  "BAROGRAPH_RETENTION=1y is valid"            settings BAROGRAPH_RETENTION=1y
+# Values earlier versions accepted keep working after an upgrade.
+for ok in 'dev.mac.localhost' 'Mac.localhost' 'a-b.c.localhost' 'my_mac.localhost' 'localhost'; do
+  check "BAROGRAPH_HOST='$ok' is valid"             settings "BAROGRAPH_HOST=$ok"
+done
+for ok in '1' '2.5' '3600' '3600.0' '30'; do
+  check "BAROGRAPH_INTERVAL='$ok' is valid"         settings "BAROGRAPH_INTERVAL=$ok"
+done
+[[ "$(env -i HOME="$tmp/home" PATH="$PATH" BAROGRAPH_HOST=Mac.LocalHost bash -c "source '$scripts/common.sh'; echo \$BAROGRAPH_URL")" == http://mac.localhost:* ]] ||
+  { echo "  ✘ BAROGRAPH_HOST is not lowercased (Grafana's enforce_domain would redirect)"; failures=$((failures + 1)); }
+for bad in '10</string><string>/bin/sh' '0' '3601' '3600.5' '0.5' '.5' '1.' '1.2345' '010' '10 ' '1e3' '-5' '$(id)'; do
+  refuse "BAROGRAPH_INTERVAL='$bad' is refused"     settings "BAROGRAPH_INTERVAL=$bad"
+done
+for bad in '80' '1024' '65536' '018428' '18428</string>' '18428;id'; do
+  refuse "BAROGRAPH_VM_PORT='$bad' is refused"      settings "BAROGRAPH_VM_PORT=$bad"
+done
+refuse "equal ports are refused"                 settings BAROGRAPH_VM_PORT=13000 BAROGRAPH_GRAFANA_PORT=13000
+for bad in 'evil.com' 'mac.localhost.evil.com' 'a b.localhost' $'mac.localhost\nX' 'MAC.localhost<x>' '0.0.0.0' \
+           '.localhost' 'a..localhost' '-a.localhost' 'a-.localhost' 'evil.com.localhost:1' "$(printf 'a%.0s' {1..64}).localhost"; do
+  refuse "BAROGRAPH_HOST='$bad' is refused"         settings "BAROGRAPH_HOST=$bad"
+done
+for bad in '30d;id' '30d -httpListenAddr=0.0.0.0:1' 'forever'; do
+  refuse "BAROGRAPH_RETENTION='$bad' is refused"    settings "BAROGRAPH_RETENTION=$bad"
+done
+# VictoriaMetrics refuses to start with less than a day (a launchd crash loop).
+for bad in '1h' '12h' '23h'; do
+  refuse "BAROGRAPH_RETENTION='$bad' (under a day) is refused" settings "BAROGRAPH_RETENTION=$bad"
+done
+for ok in '24h' '48h' '1d' '30d' '12w' '6'; do
+  check "BAROGRAPH_RETENTION='$ok' is valid"        settings "BAROGRAPH_RETENTION=$ok"
+done
+refuse "a relative BAROGRAPH_VAR is refused"        settings BAROGRAPH_VAR=relative/barograph
+refuse "a relative BAROGRAPH_LOGS is refused"       settings BAROGRAPH_LOGS=logs
+refuse "BAROGRAPH_VAR with a newline is refused"    settings $'BAROGRAPH_VAR=/tmp/a\nBAROGRAPH_HOST=evil'
+refuse "BAROGRAPH_GRAFANA_MODE=sometimes is refused" settings BAROGRAPH_GRAFANA_MODE=sometimes
+refuse "BAROGRAPH_GRAFANA_IDLE_MINUTES=0 is refused" settings BAROGRAPH_GRAFANA_IDLE_MINUTES=0
+
+# install.env is read with an allow-list, never executed.
+mkdir -p "$tmp/home/Library/Application Support/barograph"
+printf 'PATH=/evil\nBAROGRAPH_VM_PORT=$(touch %s/pwned)\nBASH_ENV=/evil\n' "$tmp" > "$tmp/home/Library/Application Support/barograph/install.env"
+env -i HOME="$tmp/home" PATH="$PATH" bash -c "source '$scripts/common.sh'; [[ \$PATH != /evil ]]" >/dev/null 2>&1 ||
+  { echo "  ✘ install.env overrides variables outside the allow-list"; failures=$((failures + 1)); }
+[[ ! -e "$tmp/pwned" ]] || { echo "  ✘ install.env content was executed"; failures=$((failures + 1)); }
+refuse "a command substitution in install.env fails validation" \
+  env -i HOME="$tmp/home" PATH="$PATH" bash -c "source '$scripts/common.sh'; validate_settings"
+rm -f "$tmp/home/Library/Application Support/barograph/install.env"
+
+# freshness_limit: three intervals, at least a minute; never evaluates a hostile value.
+fresh() { env -i HOME="$tmp/home" PATH="$PATH" BAROGRAPH_INTERVAL="$1" bash -c "source '$scripts/common.sh'; freshness_limit"; }
+for pair in '10:60' '1:60' '2.5:60' '20:60' '30:90' '120:360' '120.5:363' '3600:10800' '3600.0:10800' \
+            'garbage:60' 'a[$(touch '"$tmp"'/pwned)]:60' '1e3:60'; do
+  got="$(fresh "${pair%:*}")"
+  [[ "$got" == "${pair##*:}" ]] || { echo "  ✘ freshness_limit for BAROGRAPH_INTERVAL='${pair%:*}' is '$got', expected ${pair##*:}"; failures=$((failures + 1)); }
+done
+[[ ! -e "$tmp/pwned" ]] || { echo "  ✘ freshness_limit evaluated BAROGRAPH_INTERVAL as code"; failures=$((failures + 1)); }
+
+# paths.env: custom folders are remembered for every later command, read with
+# an allow-list, never executed, and the environment still wins.
+paths_file="$tmp/home/.config/barograph/paths.env"
+var_of() { env -i HOME="$tmp/home" PATH="$PATH" "$@" bash -c "source '$scripts/common.sh'; printf '%s|%s|%s' \"\$BAROGRAPH_VAR\" \"\$BAROGRAPH_LOGS\" \"\$PATH\""; }
+mkdir -p "$(dirname "$paths_file")"
+printf 'BAROGRAPH_VAR=/Volumes/Data/barograph\nBAROGRAPH_LOGS=/Volumes/Data/barograph-logs\n' > "$paths_file"
+[[ "$(var_of)" == "/Volumes/Data/barograph|/Volumes/Data/barograph-logs|"* ]] ||
+  { echo "  ✘ custom BAROGRAPH_VAR/BAROGRAPH_LOGS are not read back from paths.env: $(var_of)"; failures=$((failures + 1)); }
+[[ "$(var_of BAROGRAPH_VAR=/elsewhere)" == "/elsewhere|/Volumes/Data/barograph-logs|"* ]] ||
+  { echo "  ✘ the environment does not take precedence over paths.env"; failures=$((failures + 1)); }
+# Written exactly as install.sh writes it: paths with spaces (the default
+# "Application Support") and "=" come back unchanged.
+printf 'BAROGRAPH_VAR=%s\nBAROGRAPH_LOGS=%s\n' "/Users/me/Library/Application Support/barograph" "/Volumes/My Disk/a=b logs" > "$paths_file"
+[[ "$(var_of)" == "/Users/me/Library/Application Support/barograph|/Volumes/My Disk/a=b logs|"* ]] ||
+  { echo "  ✘ paths.env does not round-trip paths with spaces or '=': $(var_of)"; failures=$((failures + 1)); }
+# install.env inside the custom folder is found too.
+mkdir -p "$tmp/custom-var"
+printf 'BAROGRAPH_VM_PORT=19999\n' > "$tmp/custom-var/install.env"
+printf 'BAROGRAPH_VAR=%s\n' "$tmp/custom-var" > "$paths_file"
+[[ "$(env -i HOME="$tmp/home" PATH="$PATH" bash -c "source '$scripts/common.sh'; echo \$BAROGRAPH_VM_PORT")" == 19999 ]] ||
+  { echo "  ✘ install.env in a custom BAROGRAPH_VAR is not read"; failures=$((failures + 1)); }
+printf 'PATH=/evil\nBAROGRAPH_VAR=$(touch %s/pwned)\nBAROGRAPH_LOGS=relative/logs\nBASH_ENV=/evil\n' "$tmp" > "$paths_file"
+[[ "$(var_of)" == "$tmp/home/Library/Application Support/barograph|$tmp/home/Library/Logs/barograph|"* && "$(var_of)" != *"|/evil" ]] ||
+  { echo "  ✘ paths.env accepted a non-absolute value or a variable outside the allow-list: $(var_of)"; failures=$((failures + 1)); }
+[[ ! -e "$tmp/pwned" ]] || { echo "  ✘ paths.env content was executed"; failures=$((failures + 1)); }
+rm -f "$paths_file"; printf 'BAROGRAPH_VAR=/linked\n' > "$tmp/elsewhere.env"; ln -s "$tmp/elsewhere.env" "$paths_file"
+[[ "$(var_of)" == "$tmp/home/Library/Application Support/barograph|"* ]] ||
+  { echo "  ✘ a symlinked paths.env is trusted"; failures=$((failures + 1)); }
+rm -rf "$tmp/home/.config" "$tmp/custom-var" "$tmp/elsewhere.env"
+
+# The purge guard: only a default barograph folder, or one install.sh created,
+# strictly inside the (resolved) home folder.
+(
+  export HOME="$tmp/purge-home"
+  mkdir -p "$HOME/Library/Logs/other-app" "$HOME/Library/Application Support/barograph" "$HOME/Library/Logs/barograph" \
+           "$HOME/custom" "$HOME/unmarked" "$tmp/outside" "$HOME/Documents" "$HOME-other"
+  # Marked folders outside the home folder, one sharing its name as a prefix.
+  : > "$HOME/custom/.barograph-folder"; : > "$tmp/outside/.barograph-folder"; : > "$HOME-other/.barograph-folder"
+  ln -s "$tmp/outside" "$HOME/link-out"; ln -s "$HOME/custom" "$HOME/link-in"
+  ln -s "$tmp" "$HOME/parent-link"
+  # shellcheck source=../common.sh disable=SC1091
+  source "$scripts/common.sh"
+  bad=0
+  for d in "$HOME" "$HOME/" "$HOME//" "$HOME/." "$HOME/./" "$HOME/custom/.." "$HOME/Library/Logs" "$HOME/Library" \
+           "$HOME/unmarked" "$HOME/Documents" "$tmp/outside" "$HOME/link-out" "$HOME/link-in" "$HOME/parent-link/outside" \
+           "$HOME/../purge-home" "$HOME-other" "$HOME/missing" "" "/" "relative"; do
+    if safe_to_purge "$d" >/dev/null 2>&1; then echo "  ✘ safe_to_purge allows '$d'"; bad=1; fi
+  done
+  for d in "$HOME/Library/Application Support/barograph" "$HOME/Library/Logs/barograph" "$HOME/custom" "$HOME/custom/"; do
+    safe_to_purge "$d" >/dev/null 2>&1 || { echo "  ✘ safe_to_purge refuses '$d'"; bad=1; }
+  done
+  # It names the resolved folder, which is what gets deleted.
+  [[ "$(safe_to_purge "$HOME/custom/")" == "$(cd -P "$HOME/custom" && pwd -P)" ]] ||
+    { echo "  ✘ safe_to_purge does not print the resolved folder"; bad=1; }
+  exit "$bad"
+) || failures=$((failures + 1))
+
+# Secrets: created private and random, never rotated, checked by content.
+(
+  export HOME="$tmp/home"
+  # shellcheck source=../common.sh disable=SC1091
+  source "$scripts/common.sh"
+  ensure_secrets
+  first="$(<"$VM_PASSWORD_FILE")"
+  [[ "$(mode "$BAROGRAPH_SECRETS")" == 700 ]] || { echo "  ✘ secrets folder is not 700"; exit 1; }
+  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_NETRC" "$GRAFANA_METRICS_PASSWORD_FILE" "$GRAFANA_NETRC"; do
+    [[ "$(mode "$f")" == 600 ]] || { echo "  ✘ $(basename "$f") is not 600"; exit 1; }
+  done
+  secret_value_ok "$first" || { echo "  ✘ generated password has the wrong form"; exit 1; }
+  [[ "$first" != "$(<"$VM_ADMIN_KEY_FILE")" ]] || { echo "  ✘ password and admin key are equal"; exit 1; }
+  grep -q "password $first" "$VM_NETRC" || { echo "  ✘ netrc does not hold the password"; exit 1; }
+  secret_file_ok "$GRAFANA_METRICS_PASSWORD_FILE" || { echo "  ✘ Grafana /metrics password has the wrong form"; exit 1; }
+  [[ "$(<"$GRAFANA_METRICS_PASSWORD_FILE")" != "$first" ]] || { echo "  ✘ Grafana /metrics reuses the VictoriaMetrics password"; exit 1; }
+  grep -q "login $GRAFANA_METRICS_USER password $(<"$GRAFANA_METRICS_PASSWORD_FILE")" "$GRAFANA_NETRC" ||
+    { echo "  ✘ grafana.netrc does not hold the /metrics password"; exit 1; }
+  ensure_secrets
+  [[ "$(<"$VM_PASSWORD_FILE")" == "$first" ]] || { echo "  ✘ a valid password was rotated (breaks the root exporter)"; exit 1; }
+  # A planted symlink or a weak value is replaced, never trusted.
+  rm -f "$VM_PASSWORD_FILE"; ln -s /etc/hosts "$VM_PASSWORD_FILE"
+  secret_file_ok "$VM_PASSWORD_FILE" && { echo "  ✘ a symlink passes secret_file_ok"; exit 1; }
+  ensure_secrets
+  [[ ! -L "$VM_PASSWORD_FILE" ]] || { echo "  ✘ ensure_secrets kept a symlinked password"; exit 1; }
+  echo "password" > "$VM_PASSWORD_FILE"
+  secret_file_ok "$VM_PASSWORD_FILE" && { echo "  ✘ a weak password passes secret_file_ok"; exit 1; }
+  exit 0
+) || failures=$((failures + 1))
+
+# xml_escape neutralises everything that could break out of a plist string.
+(
+  # shellcheck source=../common.sh disable=SC1091
+  source "$scripts/common.sh"
+  out="$(xml_escape $'</string><key>x</key>&"\'')"
+  [[ "$out" != *"<"* && "$out" != *">"* && "$out" != *'"'* && "$out" != *"'"* ]] || { echo "  ✘ xml_escape leaves markup: $out"; exit 1; }
+) || failures=$((failures + 1))
+
+# acl_writers finds the macOS ACL entries that let another account change a
+# file, which mode bits do not show (ls -lde output; the parsing runs anywhere).
+(
+  # shellcheck source=../common.sh disable=SC1091
+  source "$scripts/common.sh"
+  head=$'-rwxr-xr-x+ 1 root  wheel  0 Dec 19 09:30 /usr/local/libexec/barograph/barograph-exporter\n'
+  writers() { printf '%s%s\n' "$head" "$1" | acl_writers "${2:-}"; }
+  for e in ' 0: group:staff allow write' ' 0: group:everyone allow add_file,delete_child,file_inherit' \
+           ' 0: user:mallory allow read,append' ' 1: group:admin inherited allow writesecurity' \
+           ' 0: user:mallory allow chown' ' 0: group:everyone allow delete'; do
+    [[ -n "$(writers "$e")" ]] || { echo "  ✘ acl_writers misses '$e'"; exit 1; }
+  done
+  for e in ' 0: group:everyone deny delete' ' 0: group:staff allow read,execute' ' 0: user:root allow write' \
+           ' 0: group:everyone deny write,append,delete'; do
+    [[ -z "$(writers "$e")" ]] || { echo "  ✘ acl_writers flags harmless '$e'"; exit 1; }
+  done
+  [[ -z "$(writers ' 0: user:alice allow write' alice)" ]] || { echo "  ✘ acl_writers flags the allowed account"; exit 1; }
+  [[ -n "$(writers ' 0: user:alicia allow write' alice)" ]] || { echo "  ✘ acl_writers lets a similar name through"; exit 1; }
+  # On macOS, a real ACL that only mode bits would miss.
+  if [[ "$(uname -s)" == Darwin ]]; then
+    f="$tmp/acl-file"; : > "$f"; chmod 644 "$f"
+    # shellcheck disable=SC2012  # only ls -e shows ACLs (/bin/ls: GNU ls has no -e); acl_writers skips the line with the name
+    [[ -z "$(/bin/ls -lde "$f" | acl_writers)" ]] || { echo "  ✘ a file without ACL is flagged"; exit 1; }
+    /bin/chmod +a "group:everyone allow write" "$f"
+    # shellcheck disable=SC2012  # only ls -e shows ACLs (/bin/ls: GNU ls has no -e); acl_writers skips the line with the name
+    [[ -n "$(/bin/ls -lde "$f" | acl_writers)" ]] || { echo "  ✘ a real write ACL is missed"; exit 1; }
+  fi
+  exit 0
+) || failures=$((failures + 1))
+
+# Requests to this Mac's services never go through a proxy from the environment:
+# it would receive the VictoriaMetrics password.
+(
+  # shellcheck source=../common.sh disable=SC1091
+  source "$scripts/common.sh"
+  curl() { printf '%s\n' "$@"; }   # record the arguments instead of connecting
+  args="$(vm_curl -fsS http://127.0.0.1:1/x)"
+  grep -qx -- '--noproxy' <<<"$args" && grep -qx -- '\*' <<<"$args" ||
+    { echo "  ✘ vm_curl does not bypass proxies"; exit 1; }
+  grep -qx -- '--netrc-file' <<<"$args" || { echo "  ✘ vm_curl does not read the password from a file"; exit 1; }
+  exit 0
+) || failures=$((failures + 1))
+
+if (( failures )); then echo "common.sh tests: $failures failure(s)"; exit 1; fi
+echo "common.sh tests: all passed"

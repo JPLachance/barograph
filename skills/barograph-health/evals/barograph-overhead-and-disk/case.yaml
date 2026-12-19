@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: barograph-overhead-and-disk
+expected_outcome: |
+  Measures barograph' own CPU (% of one core), memory, disk writes and wakeups from its own metrics, projects VictoriaMetrics' peak disk space (retention plus up to one month) from the recorded growth rate, mentions the Grafana folder, and recommends on-demand Grafana and/or a longer interval as levers.

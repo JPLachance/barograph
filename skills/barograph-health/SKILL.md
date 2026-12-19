@@ -1,0 +1,70 @@
+---
+name: barograph-health
+description: Analyse a Mac's health from the metrics barograph recorded (CPU, memory pressure, swap, thermals, disk, battery, sleep, per-process usage) and barograph' own overhead. Use whenever someone with barograph installed asks how their Mac has been doing, why it was slow, hot, loud or drained its battery, what ran at a given time, whether something leaks memory, what to change, or whether barograph costs too much, even if they only say "my system health" or "my stored metrics".
+license: MIT
+compatibility: macOS with barograph installed. Needs a shell and python3 3.9+ (the Xcode Command Line Tools provide it). Reads only 127.0.0.1.
+---
+
+# barograph health check
+
+barograph records whole-machine and per-process metrics into a local VictoriaMetrics.
+A bundled script computes the numbers the same way every time. Your job is to
+interpret them, which is where a naive reading goes wrong.
+
+## 1. Collect
+
+Run the script by its path inside this skill's folder. Your working directory may
+not be the skill folder:
+
+```bash
+python3 -I <this skill's folder>/scripts/health_report.py --hours 48
+```
+
+- Match `--hours` to the question (24, 48, 168 for a week). `--json` gives the same
+  data for further computation.
+- `-I` stops Python from importing files from the current directory.
+- If the script reports an error, relay it with its suggested command (`barograph status`
+  or `barograph doctor`) and stop. There is nothing to analyse.
+
+The output starts with mechanical **flags**, then each area: coverage, machine,
+CPU, memory, thermal, disk, battery, power, network, top processes, barograph' own
+cost, exporter health, sleep settings and recent barograph log warnings.
+
+## 2. Interpret
+
+Read `references/interpreting.md` before calling anything a problem. It covers:
+- the readings that look bad but are normal on macOS (load average,
+  `kernel_task`/`launchd` disk writes, sleep gaps, short-lived processes, the
+  agent's own `caffeinate`);
+- the thresholds that matter;
+- advice that depends on the Mac's chip and macOS version.
+
+To answer *when* or *who* (for example, what caused yesterday's spike), query
+VictoriaMetrics hour by hour around the time with
+`python3 -I <this skill's folder>/scripts/query.py '<promql>' --range 48h --step 1h`.
+`references/queries.md` has metric names and ready-made queries. Read-only
+commands that help: `pmset -g log | grep -E " Sleep | Wake "`,
+`pmset -g assertions`, `ps -o pid,ppid,command -p <pid>`.
+
+## 3. Report
+
+Open with a one-sentence verdict and the honest scope, e.g. "recording started
+45 h ago; the Mac slept 16 h of that". Then:
+
+1. **What's fine.** A compact table, one row per area, each with the number that
+   shows it.
+2. **What to change.** Ranked by impact. Each item gives the evidence (number and
+   time), why it matters, and the exact fix: a settings path or a command. Mark
+   anything that needs `sudo`.
+3. **Looks alarming but isn't.** One line per misleading reading you ruled out.
+4. **barograph' own cost.** Only when asked, or when it exceeds the reference range.
+
+Round to meaningful precision. Don't paste the raw report.
+
+## Ground rules
+
+- **Read-only.** Recommend changes; don't make them. Ask before anything with `sudo`.
+- **Private.** The metrics reveal what the person does all day. Keep them on the
+  machine. Outside the conversation (issues, posts), use aggregate numbers only.
+- **Evidence.** Every claim must trace to a number you saw. When the data can't
+  answer something, say so and name the tool that can.

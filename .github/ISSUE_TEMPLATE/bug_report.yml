@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in barograph doesn't work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Security problems go through private reporting instead** (Security tab → Report a vulnerability).
+        Recorded metrics are private: please don't paste process lists or timelines from your Mac, only what the bug needs.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. BAROGRAPH_GRAFANA_MODE=on-demand scripts/install.sh
+        2. barograph status
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: barograph version or commit
+      description: "`git -C ~/barograph rev-parse --short HEAD`, or the release tag."
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac
+      placeholder: "macOS 15.2, MacBook Air M2, 16 GB"
+    validations:
+      required: true
+  - type: dropdown
+    id: root
+    attributes:
+      label: Root exporter installed?
+      options: ["No", "Yes", "Not sure"]
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`barograph status` and `barograph doctor` output"
+      description: Redact anything you would not post publicly.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: "`barograph logs` opens the log folder. Paste only the lines around the error."
+      render: text

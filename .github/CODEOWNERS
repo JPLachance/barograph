@@ -1,0 +1,9 @@
+# Every change needs a review from a maintainer. Security-sensitive paths are
+# listed explicitly so a future co-maintainer split keeps them covered.
+*                                   @JPLachance
+/scripts/                           @JPLachance
+/config/                            @JPLachance
+/.github/                           @JPLachance
+/.githooks/                         @JPLachance
+/scripts/tests/security-invariants.sh @JPLachance
+/scripts/tests/mutation-test.sh     @JPLachance

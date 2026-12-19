@@ -1,0 +1,60 @@
+name: CodeQL
+
+# Actions workflows and Python. The exporter's Swift is analysed in macos.yml,
+# next to its build.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "27 4 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # No security-events: write. This job runs on pull requests, and a token that
+    # can write code-scanning results must never reach code a pull request controls.
+    # The repository is private (no code scanning without GitHub Code Security), so
+    # the results stay in the run and gate it. Once public, upload them from a
+    # separate workflow that runs only on push and schedule.
+    permissions:
+      contents: read
+      actions: read # CodeQL reads the workflow run (required on private repositories)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: python
+            build-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          queries: security-extended
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
+          upload: never
+          output: sarif-results
+      - name: Fail on findings
+        run: |
+          filter='.runs[].results[] | select(.level == "error" or .level == "warning")'
+          jq -r "$filter | \"\(.ruleId): \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine // 0) \(.message.text)\"" sarif-results/*.sarif
+          count="$(jq -s "[.[] | $filter] | length" sarif-results/*.sarif)"
+          echo "CodeQL findings (error or warning): $count"
+          [ "$count" -eq 0 ]

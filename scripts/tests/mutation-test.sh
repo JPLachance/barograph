@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Tests the tests: removes one security measure at a time from a copy of the
+# repository and checks that security-invariants.sh notices every removal.
+# A mutation that survives means a measure could be deleted without CI noticing.
+#
+# Usage: scripts/tests/mutation-test.sh
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+# <file> | <sed expression that removes or weakens one measure> (portable sed: no -i)
+mutations=(
+  "config/grafana/grafana.ini|s/^enforce_domain = true/enforce_domain = false/"
+  "config/grafana/grafana.ini|/^\[auth.basic\]/,/^enabled/s/^enabled = false/enabled = true/"
+  "config/grafana/grafana.ini|s/^disable_initial_admin_creation = true/disable_initial_admin_creation = false/"
+  "config/grafana/grafana.ini|s/^org_role = Editor/org_role = Admin/"
+  "config/grafana/grafana.ini|s/^external_enabled = false/external_enabled = true/"
+  "config/grafana/grafana.ini|/^\[public_dashboards\]/,/^enabled/s/^enabled = false/enabled = true/"
+  "config/grafana/grafana.ini|s/^plugin_admin_enabled = false/plugin_admin_enabled = true/"
+  "config/grafana/grafana.ini|s/^content_security_policy = true/content_security_policy = false/"
+  "config/grafana/grafana.ini|s/img-src 'self' data: blob:/img-src * data: blob:/"
+  "config/grafana/grafana.ini|s/^http_addr = 127.0.0.1/http_addr = 0.0.0.0/"
+  "config/grafana/grafana.ini|/^data_source_proxy_whitelist/d"
+  "config/grafana/grafana.ini|/^\[metrics\]/,/^enabled/s/^enabled = false/enabled = true/"
+  "scripts/install.sh|/GF_METRICS_BASIC_AUTH_PASSWORD/d"
+  "scripts/common.sh|s/ \"\$GRAFANA_METRICS_PASSWORD_FILE\"; do/; do/"
+  "scripts/grafana-idle.sh|s/ --netrc-file \"\$BAROGRAPH_VAR\/secrets\/grafana.netrc\"//"
+  "scripts/doctor.sh|s/grep -q '^grafana_'/false/"
+  "config/grafana/grafana.ini|s/^cookie_samesite = strict/cookie_samesite = lax/"
+  "config/grafana/provisioning/datasources/victoriametrics.yaml|s/basicAuth: true/basicAuth: false/"
+  "config/telegraf.conf|/password = /d"
+  "scripts/common.sh|/-http.disableCORS/d"
+  "scripts/common.sh|/-httpAuth.username/d"
+  "scripts/common.sh|s/127.0.0.1:\$BAROGRAPH_VM_PORT\"/0.0.0.0:\$BAROGRAPH_VM_PORT\"/"
+  "scripts/common.sh|s/for k in delete snapshot/for k in snapshot/"
+  "scripts/common.sh|s/ pprof flags / flags /"
+  "scripts/common.sh|/-storage.maxHourlySeries/d"
+  "scripts/common.sh|/shopt -u patsub_replacement/d"
+  "scripts/install.sh|/^umask 077/d"
+  "scripts/install.sh|/^validate_settings/d"
+  "scripts/install.sh|s/ --strict-env-handling / /"
+  "scripts/install.sh|s/ --strict-env-handling / --strict-env-handling --non-strict-env-handling /"
+  "scripts/tests/e2e-stack.sh|s/ --strict-env-handling / --non-strict-env-handling /"
+  "scripts/install.sh|/chmod 600 \"\$path\"/d"
+  "scripts/install.sh|s/reset-admin-password --password-from-stdin/version/"
+  "scripts/install.sh|s/^  elif \[\[ -n \"\$new_vm_password\" \]\]; then/  elif false; then/"
+  "scripts/doctor.sh|s/ and barograph_exporter_running_as_root == 1)/)/"
+  "scripts/install-root-exporter.sh|/^validate_settings/d"
+  "scripts/install-root-exporter.sh|s/secret_file_ok \"\$VM_PASSWORD_FILE\"/true/"
+  "scripts/install-root-exporter.sh|s/root_owned_chain \"\$ROOT_EXPORTER_BIN\"/true/"
+  "scripts/install-root-exporter.sh|s/\$(xml_escape \"\$BAROGRAPH_INTERVAL\")/\$BAROGRAPH_INTERVAL/"
+  "scripts/install-root-exporter.sh|s/folders_safe_up_to \"\$script_dir\" \"\"/true/"
+  "scripts/install-root-exporter.sh|s/folders_safe_up_to \"\$built_dir\" \"\$checkout\"/true/"
+  "scripts/barograph|s|^    exit 2 ;;$|    open \"http://\$BAROGRAPH_HOST:\$BAROGRAPH_VM_PORT/vmui\" ;;|"
+  ".githooks/pre-commit|s/cd \"\$snapshot\" \&\& shellcheck/shellcheck/"
+  ".githooks/pre-commit|s|^run \"Security invariants (staged files)\"|run \"x\" \"\$trusted/common-test.sh\" \"\$snapshot\"; &|"
+  "scripts/uninstall.sh|s/if target=\"\$(safe_to_purge \"\$d\")\"/if target=\"\$d\"/"
+  "scripts/uninstall.sh|s/sudo -u \"\$SUDO_USER\" rm -rf/rm -rf/"
+  "scripts/uninstall.sh|s/^if \$purge \&\& \$root_only; then/if false; then/"
+  "scripts/common.sh|s/\"\$real\" == \"\$home\"\/?\*/\"\$real\" == \"\$home\"*/"
+  "scripts/common.sh|s/\[\[ -f \"\$real\/\$BAROGRAPH_MARKER\"/[[ -d \"\$real\"/"
+  "scripts/common.sh|s/path_setting_ok \"\$value\"/true/"
+  "scripts/grafana-idle.sh|s/^if \[\[ -f \"\$state\" \&\& ! -L \"\$state\" \]\]; then/source \"\$state\"; if false; then/"
+  "scripts/status.sh|s/vm_curl -fsS/curl -u barograph:secret -fsS/"   # gitleaks:allow (fake credential: the mutation itself)
+  "exporter/Package.swift|s/targets: \[/dependencies: [.package(url: \"https:\/\/example.com\/x\", from: \"1.0.0\")], targets: [/"
+  "exporter/Sources/barograph-exporter/main.swift|s/delegate: NoRedirects()/delegate: nil/"
+  "exporter/Sources/barograph-exporter/main.swift|s/if let problem = validatePushURL(options.pushURL/if let problem = Optional<String>.none, false, validatePushURL(options.pushURL/"
+  "exporter/Sources/barograph-exporter/ProcessCollector.swift|s/Self.maxProcessKeys/Int.max/g"
+  "exporter/Sources/barograph-exporter/ProcessCollector.swift|s/admission.admit(ranked.map/Set(ranked.map/"
+  "exporter/Sources/barograph-exporter/KeyAdmission.swift|s/} else if tokens >= 1 {/} else if true {/"
+  "exporter/Sources/barograph-exporter/main.swift|s/O_RDONLY | O_NOFOLLOW/O_RDONLY/"
+  "exporter/Sources/barograph-exporter/main.swift|s/guard fstat(fd, \&st) == 0/guard stat(path, \&st) == 0/"
+  "exporter/Sources/barograph-exporter/main.swift|s/|| host == \"localhost\"/|| host == \"localhost\" || host.hasSuffix(\".localhost\")/"
+  ".github/workflows/ci.yml|s/actions\/checkout@[0-9a-f]\{40\}/actions\/checkout@v7/"
+  ".github/workflows/ci.yml|s/persist-credentials: false/persist-credentials: true/"
+  ".github/workflows/ci.yml|s/^permissions: {}/# no permissions/"
+  # Proxies never see requests to this Mac's services (and the password).
+  "scripts/common.sh|s/local_curl() { curl --noproxy '\*' /local_curl() { curl /"
+  "scripts/status.sh|s/local_curl -fsS/curl -fsS/"
+  "skills/barograph-health/scripts/health_report.py|s/NO_PROXY_OPENER.open(req/urllib.request.urlopen(req/"
+  "skills/barograph-health/scripts/health_report.py|s/self.base = \"http:\/\/127.0.0.1:%d\" % int(port)/self.base = \"http:\/\/127.0.0.1:%s\" % port/"
+  # Root-run scripts: fixed interpreter and PATH; ACL-aware checks.
+  "scripts/install-root-exporter.sh|1s|^#!/bin/bash|#!/usr/bin/env bash|"
+  "scripts/install-root-exporter.sh|s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin$|:|"
+  "scripts/uninstall.sh|s|PATH=/usr/bin:/bin:/usr/sbin:/sbin; export PATH|:|"
+  "scripts/common.sh|/acl=\"\$(\/bin\/ls -lde -- \"\$p\"/d"
+  "scripts/install-root-exporter.sh|s/| acl_writers \"\$SUDO_USER\" | head -n 1)\"/| true)\"/"
+  "scripts/install-root-exporter.sh|s/acl_writers \"\$SUDO_USER\")\" \]\] ||/true)\" ]] ||/"
+  "scripts/install-root-exporter.sh|/^chmod -N \"\$ROOT_EXPORTER_PLIST\"/d"
+  "scripts/install-root-exporter.sh|s/^chmod -N \"\$(dirname/: \"\$(dirname/"
+  "scripts/install-root-exporter.sh|s/^why=\"\$(root_owned_chain \"\$(dirname \"\$ROOT_EXPORTER_PLIST\")\")\"/why=\"\"/"
+  "scripts/install-root-exporter.sh|s/|writesecurity|/|/"
+  # The pre-commit hook runs trusted copies of its tests, never the staged ones.
+  ".githooks/pre-commit|s|\"\$trusted/security-invariants.sh\" \"\$snapshot\"|\"\$snapshot/scripts/tests/security-invariants.sh\" \"\$snapshot\"|"
+  ".githooks/pre-commit|s|cmp -s \"\$trusted/\$t\"|true \"\$trusted/\$t\"|"
+  "scripts/install-hooks.sh|s|git show \"\$spec\$f\"|cat \"\$f\"|"
+  "README.md|s|^git show main:scripts/install-hooks.sh \| bash -s |git config core.hooksPath .githooks|"
+  ".githooks/pre-commit|s|Install it with: git show main:scripts/install-hooks.sh \| bash -s|Install it with: scripts/install-hooks.sh|"
+  # Workflows: no write token on pull requests; releases only from main.
+  ".github/workflows/codeql.yml|s/actions: read # CodeQL/security-events: write # CodeQL/"
+  ".github/workflows/release.yml|s/git merge-base --is-ancestor/true/"
+  # Exporter and SBOM audit.
+  "exporter/Sources/barograph-exporter/ProcessCollector.swift|s/let kept = min(live.count, Self.maxScannedPids)/let kept = live.count/"
+  "exporter/Sources/barograph-exporter/ProcessCollector.swift|s/Array(live.suffix(kept))/Array(live.prefix(kept))/"
+  "exporter/Sources/barograph-exporter/ProcessCollector.swift|s/listed.firstIndex(of: 0).map { listed\[...\$0\] } ?? listed/listed/"
+  "scripts/install-root-exporter.sh|s/^rm -f \"\$ROOT_EXPORTER_BIN\" \"\$ROOT_VM_PASSWORD_FILE\" \"\$ROOT_EXPORTER_PLIST\"$/:/"
+  "scripts/install-root-exporter.sh|s/^chmod -N \"\$(dirname \"\$ROOT_EXPORTER_BIN\")\" \"\$ROOT_DATA_DIR\"$/:/"
+  "scripts/install-root-exporter.sh|s/^\[\[ -z \"\$others_acl\" \]\] || die/true || die/"
+  "scripts/install-hooks.sh|s/--git-common-dir/--absolute-git-dir/"
+  "scripts/sbom_audit.py|s/return name == root or name.startswith(root + \"\/\")/return name.startswith(root)/"
+)
+
+copy_repo() {
+  rm -rf "$work/repo"; mkdir -p "$work/repo"
+  (cd "$root" && tar cf - --exclude .build --exclude .git --exclude '.claude-security' --exclude 'CLAUDE-SECURITY-*' .) |
+    (cd "$work/repo" && tar xf -)
+}
+
+copy_repo
+"$work/repo/scripts/tests/security-invariants.sh" "$work/repo" >/dev/null ||
+  { echo "the unmodified repository already breaks an invariant; fix that first"; exit 1; }
+
+survivors=0
+for m in "${mutations[@]}"; do
+  file="${m%%|*}" expr="${m#*|}"
+  copy_repo
+  sed "$expr" "$work/repo/$file" > "$work/mutated" && cat "$work/mutated" > "$work/repo/$file"
+  if cmp -s "$root/$file" "$work/repo/$file"; then
+    echo "  ? mutation did not apply (update it): $file: $expr"; survivors=$((survivors + 1)); continue
+  fi
+  if "$work/repo/scripts/tests/security-invariants.sh" "$work/repo" >/dev/null 2>&1; then
+    echo "  ✘ NOT CAUGHT: $file: $expr"; survivors=$((survivors + 1))
+  fi
+done
+
+if (( survivors )); then echo "$survivors of ${#mutations[@]} mutations were not caught."; exit 1; fi
+echo "mutation test: all ${#mutations[@]} removals of a security measure are caught"

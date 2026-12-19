@@ -1,0 +1,13 @@
+.DS_Store
+exporter/.build/
+exporter/.swiftpm/
+.vscode/
+
+# Security-tool output (never commit; may quote private notes)
+.claude-security/
+CLAUDE-SECURITY-*/
+
+# Secrets and local state never belong in the repository
+*.netrc
+secrets/
+install.env

@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+# Least privilege: no token permissions unless a job asks for them.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security-invariants:
+    name: Security invariants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Security measures are all in place
+        run: scripts/tests/security-invariants.sh
+      - name: The invariants catch the removal of each measure (mutation test)
+        run: scripts/tests/mutation-test.sh
+      - name: Security helpers behave (validation, secrets, purge guard)
+        run: scripts/tests/common-test.sh
+
+  lint:
+    name: Lint (shellcheck, dashboards, licenses)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Shellcheck (preinstalled on the runner)
+        run: shellcheck -x scripts/*.sh scripts/barograph scripts/tests/*.sh .githooks/pre-commit
+      - name: Dashboards are up to date
+        run: |
+          python3 dashboards/generate.py
+          git diff --exit-code dashboards/
+      - name: License classifier tests (SPDX expressions)
+        run: python3 -I scripts/tests/sbom-audit-test.py
+      - name: License audit (committed SBOMs)
+        run: python3 scripts/sbom_audit.py > /dev/null
+
+  workflows:
+    name: Workflow security (zizmor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          persona: pedantic
+          # Online audits: known-vulnerable actions, impostor commits, ref confusion.
+          online-audits: true
+
+  secrets:
+    name: Secret scan (TruffleHog)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
+        with:
+          # Generated SBOMs hold file hashes that look like tokens; see .gitleaks.toml.
+          extra_args: --results=verified,unknown --exclude-paths=.github/trufflehog-exclude.txt
+
+  semgrep:
+    name: Static analysis (Semgrep community rules)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # Semgrep CE, pinned by digest. The rules and their exclusions are in
+    # scripts/tests/semgrep.sh.
+    container: semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 # 1.189.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Semgrep
+        run: scripts/tests/semgrep.sh

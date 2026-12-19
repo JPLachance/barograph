@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: spike-investigation
+expected_outcome: |
+  Locates the busiest hours yesterday afternoon with range queries, names the processes responsible in that hour, and distinguishes real CPU saturation from load-average spikes (e.g. during dark wakes or bursts) before concluding.

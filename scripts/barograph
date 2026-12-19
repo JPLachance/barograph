@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# The `barograph` command: one entry point to the scripts in this directory.
+# install.sh links it into Homebrew's bin directory so it works from anywhere.
+#
+#   barograph                 open the dashboards (starts Grafana if needed)
+#   barograph open|start|stop open / start / stop Grafana (see ui.sh)
+#   barograph status          services and data health
+#   barograph logs            open the log directory
+#   barograph install [...]   re-run the installer (e.g. after changing a setting)
+#   barograph uninstall [...] remove the stack (see uninstall.sh)
+#   barograph doctor          check the security settings of the running stack
+set -euo pipefail
+
+# Resolve symlinks so the scripts next to the real file are found.
+self="${BASH_SOURCE[0]}"
+while [[ -L "$self" ]]; do
+  target="$(readlink "$self")"
+  [[ "$target" == /* ]] || target="$(dirname "$self")/$target"
+  self="$target"
+done
+dir="$(cd "$(dirname "$self")" && pwd)"
+
+cmd="${1:-open}"
+[[ $# -gt 0 ]] && shift
+case "$cmd" in
+  open|start|stop) exec "$dir/ui.sh" "$cmd" "$@" ;;
+  ui)              exec "$dir/ui.sh" "$@" ;;
+  status)          exec "$dir/status.sh" "$@" ;;
+  doctor)          exec "$dir/doctor.sh" "$@" ;;
+  vmui)
+    # Removed: once the browser has VictoriaMetrics' password, any web page can
+    # make it send forged samples to the import API (CSRF). Grafana queries
+    # VictoriaMetrics itself, so the browser never holds that password.
+    echo "barograph vmui was removed: a browser logged in to VictoriaMetrics lets web pages write fake metrics." >&2
+    echo "Query in Grafana instead: run barograph, then open Explore. If you used vmui before, quit the browser once to drop its saved login." >&2
+    exit 2 ;;
+  logs)
+    # shellcheck source=common.sh
+    source "$dir/common.sh"
+    open "$BAROGRAPH_LOGS" ;;
+  install)         exec "$dir/install.sh" "$@" ;;
+  uninstall)       exec "$dir/uninstall.sh" "$@" ;;
+  -h|--help|help)  sed -n '2,11s/^# \{0,1\}//p' "$self" ;;
+  *) echo "barograph: unknown command '$cmd' (try: barograph help)" >&2; exit 2 ;;
+esac

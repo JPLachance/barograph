@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest a metric, panel, command or improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The question you want barograph to answer
+      description: For example "Which process kept the Mac awake last night?"
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you have in mind
+      description: A metric, a panel, a command. Mention the macOS API or tool that exposes the data, if you know it.
+  - type: textarea
+    id: cost
+    attributes:
+      label: Cost and privacy
+      description: Would it need root, add a dependency, add a network call, or record anything more personal than today? barograph keeps everything on 127.0.0.1.
