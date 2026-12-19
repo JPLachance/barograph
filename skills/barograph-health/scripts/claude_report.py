@@ -260,7 +260,8 @@ def flags(r):
             % (col["hours_covered"], r["window_hours"]))
     if (col.get("last_report_min_ago") or 0) > 10:
         add("high", "collector", "barograph-usage last reported %.0f min ago: run `barograph claude status`" % col["last_report_min_ago"])
-    if context > 1e6 and (t.get("cache_hit_rate") or 1) < 0.85:
+    hit = t.get("cache_hit_rate")
+    if context > 1e6 and hit is not None and hit < 0.85:
         add("high", "cache", "Only %.0f%% of the context the model read came from the prompt cache"
             % (t["cache_hit_rate"] * 100))
     if context > 1e6 and (t.get("cache_write_share") or 0) > 0.15:

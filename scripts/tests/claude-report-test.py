@@ -87,6 +87,13 @@ class Report(unittest.TestCase):
         topics = [f["topic"] for f in r["flags"]]
         self.assertIn("cache", topics)
 
+    def test_no_cache_reads_at_all_is_flagged(self):
+        a = collector()
+        a.update(inc("tokens_total", [({"type": "input"}, 2e6)], ("type",)))
+        r = run(a)
+        self.assertEqual(r["totals"]["cache_hit_rate"], 0)
+        self.assertTrue(any(f["topic"] == "cache" for f in r["flags"]))
+
     def test_a_stale_collector_is_flagged(self):
         r = run(collector(age_s=3600))
         self.assertTrue(any(f["topic"] == "collector" and f["severity"] == "high" for f in r["flags"]))
