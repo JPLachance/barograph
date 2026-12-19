@@ -1,6 +1,6 @@
 ---
 name: barograph-health
-description: Analyse a Mac's health from the metrics barograph recorded (CPU, memory pressure, swap, thermals, disk, battery, sleep, per-process usage) and barograph' own overhead. Use whenever someone with barograph installed asks how their Mac has been doing, why it was slow, hot, loud or drained its battery, what ran at a given time, whether something leaks memory, what to change, or whether barograph costs too much, even if they only say "my system health" or "my stored metrics".
+description: Analyse a Mac's health from the metrics barograph recorded (CPU, memory pressure, swap, thermals, disk, battery, sleep, per-process usage) and barograph's own overhead. Use whenever someone with barograph installed asks how their Mac has been doing, why it was slow, hot, loud or drained its battery, what ran at a given time, whether something leaks memory, what to change, or whether barograph costs too much, even if they only say "my system health" or "my stored metrics".
 license: MIT
 compatibility: macOS with barograph installed. Needs a shell and python3 3.9+ (the Xcode Command Line Tools provide it). Reads only 127.0.0.1.
 ---
@@ -27,7 +27,7 @@ python3 -I <this skill's folder>/scripts/health_report.py --hours 48
   or `barograph doctor`) and stop. There is nothing to analyse.
 
 The output starts with mechanical **flags**, then each area: coverage, machine,
-CPU, memory, thermal, disk, battery, power, network, top processes, barograph' own
+CPU, memory, thermal, disk, battery, power, network, top processes, barograph's own
 cost, exporter health, sleep settings and recent barograph log warnings.
 
 ## 2. Interpret
@@ -57,7 +57,7 @@ Open with a one-sentence verdict and the honest scope, e.g. "recording started
    time), why it matters, and the exact fix: a settings path or a command. Mark
    anything that needs `sudo`.
 3. **Looks alarming but isn't.** One line per misleading reading you ruled out.
-4. **barograph' own cost.** Only when asked, or when it exceeds the reference range.
+4. **barograph's own cost.** Only when asked, or when it exceeds the reference range.
 
 Round to meaningful precision. Don't paste the raw report.
 

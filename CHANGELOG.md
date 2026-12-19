@@ -32,7 +32,7 @@ First public release.
 - `scripts/uninstall.sh`, with `--purge` to delete recorded data and
   `--root-only` to remove only the root exporter.
 - The `barograph-health` agent skill, which answers questions about a Mac's
-  health and barograph' own overhead from the recorded metrics.
+  health and barograph's own overhead from the recorded metrics.
 - Security invariants with a mutation test, an end-to-end security test,
   a threat model, CycloneDX SBOMs and a reviewed license audit.
 - Release binaries with signed SLSA build provenance and an SBOM attestation.
