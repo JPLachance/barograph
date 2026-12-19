@@ -500,7 +500,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__interval]))",
+          "expr": "sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__interval] offset -$__interval))",
           "legendFormat": "{{model}}",
           "range": true,
           "instant": false
@@ -641,7 +641,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "sum by (type) (increase(barograph_claude_tokens_total{model=~\"$model\"}[$__interval]))",
+          "expr": "sum by (type) (increase(barograph_claude_tokens_total{model=~\"$model\"}[$__interval] offset -$__interval))",
           "legendFormat": "{{type}}",
           "range": true,
           "instant": false
@@ -1154,7 +1154,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "sum by (model) (increase(barograph_claude_tokens_total{type=\"cacheRead\",model=~\"$model\"}[$__interval])) / sum by (model) (increase(barograph_claude_tokens_total{type=~\"input|cacheRead|cacheCreation\",model=~\"$model\"}[$__interval]))",
+          "expr": "sum by (model) (increase(barograph_claude_tokens_total{type=\"cacheRead\",model=~\"$model\"}[$__interval] offset -$__interval)) / sum by (model) (increase(barograph_claude_tokens_total{type=~\"input|cacheRead|cacheCreation\",model=~\"$model\"}[$__interval] offset -$__interval))",
           "legendFormat": "{{model}}",
           "range": true,
           "instant": false
@@ -1283,7 +1283,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "sum by (trigger) (increase(barograph_claude_compactions_total[$__interval]))",
+          "expr": "sum by (trigger) (increase(barograph_claude_compactions_total[$__interval] offset -$__interval))",
           "legendFormat": "{{trigger}}",
           "range": true,
           "instant": false
@@ -1549,7 +1549,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "histogram_quantile(0.5, sum by (model, le) (increase(barograph_claude_api_request_seconds_bucket{model=~\"$model\"}[$__interval])))",
+          "expr": "histogram_quantile(0.5, sum by (model, le) (increase(barograph_claude_api_request_seconds_bucket{model=~\"$model\"}[$__interval] offset -$__interval)))",
           "legendFormat": "p50 {{model}}",
           "range": true,
           "instant": false
@@ -1560,7 +1560,7 @@
             "uid": "barograph-vm"
           },
           "refId": "B",
-          "expr": "histogram_quantile(0.95, sum by (model, le) (increase(barograph_claude_api_request_seconds_bucket{model=~\"$model\"}[$__interval])))",
+          "expr": "histogram_quantile(0.95, sum by (model, le) (increase(barograph_claude_api_request_seconds_bucket{model=~\"$model\"}[$__interval] offset -$__interval)))",
           "legendFormat": "p95 {{model}}",
           "range": true,
           "instant": false
@@ -1631,7 +1631,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "histogram_quantile(0.5, sum by (model, le) (increase(barograph_claude_api_ttft_seconds_bucket{model=~\"$model\"}[$__interval])))",
+          "expr": "histogram_quantile(0.5, sum by (model, le) (increase(barograph_claude_api_ttft_seconds_bucket{model=~\"$model\"}[$__interval] offset -$__interval)))",
           "legendFormat": "{{model}}",
           "range": true,
           "instant": false
@@ -1701,7 +1701,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "sum by (status) (increase(barograph_claude_api_errors_total[$__interval]))",
+          "expr": "sum by (status) (increase(barograph_claude_api_errors_total[$__interval] offset -$__interval))",
           "legendFormat": "{{status}}",
           "range": true,
           "instant": false

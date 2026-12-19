@@ -463,10 +463,19 @@ def bars(title, expr, legend, unit="short", desc="", decimals=None):
 
 
 def hourly(panel, points=56):
-    """Hourly bars: usage comes in bursts, which per-minute lines hide."""
+    """Hourly bars: usage comes in bursts, which per-minute lines hide.
+
+    Grafana aligns a range query to its step, so the last point lands on the
+    hour that started the current one. Each bar therefore covers the interval
+    AFTER its timestamp (`offset -$__interval`, which MetricsQL allows): the
+    current hour shows as it fills, and every bar is drawn where its usage
+    happened (barAlignment 1)."""
     panel["interval"] = "1h"
     panel["maxDataPoints"] = points
     panel["fieldConfig"]["defaults"]["custom"]["barAlignment"] = 1
+    for t in panel["targets"]:
+        assert "[$__interval])" in t["expr"], t["expr"]
+        t["expr"] = t["expr"].replace("[$__interval])", "[$__interval] offset -$__interval)")
     return panel
 
 
