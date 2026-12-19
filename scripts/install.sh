@@ -269,6 +269,12 @@ if [[ "$claude_source" == otlp ]]; then
   esac
 fi
 
+# Computed here: bash 3.2 (macOS) cannot parse a case statement inside $( ) in a heredoc.
+case "$claude_source" in
+  otlp) claude_line="recording (OpenTelemetry on 127.0.0.1:$BAROGRAPH_OTLP_PORT)" ;;
+  sessions) claude_line="recording (session files)" ;;
+  *) claude_line="off (see where your tokens go: barograph claude enable)" ;;
+esac
 cat <<EOF
 
 Command:          barograph  (open | stop | status | logs | claude | help)
@@ -278,11 +284,7 @@ Grafana:          $BAROGRAPH_URL$(
 VictoriaMetrics:  127.0.0.1:$BAROGRAPH_VM_PORT  (password protected; query it in Grafana's Explore view)
 Data:             $BAROGRAPH_VAR  (retention $BAROGRAPH_RETENTION)
 Logs:             $BAROGRAPH_LOGS
-Claude Code:      $(case "$claude_source" in
-  otlp) echo "recording (OpenTelemetry on 127.0.0.1:$BAROGRAPH_OTLP_PORT)" ;;
-  sessions) echo "recording (session files)" ;;
-  *) echo "off (see where your tokens go: barograph claude enable)" ;;
-esac)
+Claude Code:      $claude_line
 
 EOF
 if [[ ! -f "$ROOT_EXPORTER_PLIST" ]]; then

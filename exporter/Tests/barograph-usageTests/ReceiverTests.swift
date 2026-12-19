@@ -79,8 +79,11 @@ let personal: [(String, String)] = [
     ("user.id", "anon-9999"), ("prompt.id", "prompt-abcd"), ("terminal.type", "iTerm.app"),
 ]
 
+/// What the second push sends: the first one writes every new series as 0.
 func exposition(_ usage: ClaudeUsage) -> String {
-    var sink = MetricSink(timestampMs: 1)
+    var first = MetricSink(timestampMs: 1)
+    usage.store.write(into: &first, now: Date().timeIntervalSince1970)
+    var sink = MetricSink(timestampMs: 2)
     usage.store.write(into: &sink, now: Date().timeIntervalSince1970)
     return sink.body
 }
@@ -320,6 +323,25 @@ func exposition(_ usage: ClaudeUsage) -> String {
         #expect(store.admitSession("ffffffff", now: 10) == "_other")
         #expect(store.admitSession("00000001", now: 10) == "00000001")   // already admitted today
         #expect(store.admitSession("ffffffff", now: 10 + 86400) == "ffffffff")   // a new day
+    }
+
+    @Test func newSeriesStartAtZero() {
+        // VictoriaMetrics' increase() drops a series' first sample when it is
+        // large: a new series is written as 0 once, then with its value.
+        let store = UsageStore()
+        store.add("claude_prompts_total", [("model", "m")], 5, now: 0)
+        var first = MetricSink(timestampMs: 1)
+        store.write(into: &first, now: 1)
+        #expect(first.body.contains("barograph_claude_prompts_total{model=\"m\"} 0 "))
+        store.add("claude_prompts_total", [("model", "m")], 2, now: 2)
+        store.add("claude_prompts_total", [("model", "n")], 3, now: 2)
+        var second = MetricSink(timestampMs: 2)
+        store.write(into: &second, now: 3)
+        #expect(second.body.contains("barograph_claude_prompts_total{model=\"m\"} 7 "))
+        #expect(second.body.contains("barograph_claude_prompts_total{model=\"n\"} 0 "))
+        var third = MetricSink(timestampMs: 3)
+        store.write(into: &third, now: 4)
+        #expect(third.body.contains("barograph_claude_prompts_total{model=\"n\"} 3 "))
     }
 
     @Test func idleSeriesAreForgotten() {

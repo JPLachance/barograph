@@ -224,6 +224,16 @@ def has_our_keys(env):
     return is_ours("OTEL_EXPORTER_OTLP_HEADERS", env.get("OTEL_EXPORTER_OTLP_HEADERS"), 0)
 
 
+def passed_on_by_claude_code(shell, env):
+    """Whether the only routing key in the environment is CLAUDE_CODE_ENABLE_TELEMETRY=1
+    while settings.json already points at barograph. Claude Code passes that key from
+    its settings to the commands it runs (without the OTLP keys), so `barograph doctor`
+    or `claude enable` run inside Claude Code sees it. On its own it names no exporter
+    and no endpoint, so it cannot send telemetry anywhere."""
+    return (set(shell) == {"CLAUDE_CODE_ENABLE_TELEMETRY"} and is_ours("CLAUDE_CODE_ENABLE_TELEMETRY", shell["CLAUDE_CODE_ENABLE_TELEMETRY"], 0)
+            and has_our_keys(env) and is_ours("OTEL_EXPORTER_OTLP_ENDPOINT", env.get("OTEL_EXPORTER_OTLP_ENDPOINT"), 0, any_port=True))
+
+
 def detect(claude_dir, port, root="/", environ=None, launchd=None):
     """Everything else that configures Claude Code's telemetry, as sentences."""
     found = managed_findings(root)
@@ -234,14 +244,17 @@ def detect(claude_dir, port, root="/", environ=None, launchd=None):
                 found.append("your organization's server-managed settings (cached in %s) configure telemetry" % remote)
         except (OSError, ValueError):
             pass   # Claude Code re-fetches it; an unreadable cache sets nothing
+    env = settings_env(load_settings(claude_dir))   # Refused: the caller says why
     environ = os.environ if environ is None else environ
-    keys = foreign_keys({k: v for k, v in environ.items() if routes(k)}, port)
+    shell = {k: v for k, v in environ.items() if routes(k)}
+    if passed_on_by_claude_code(shell, env):
+        shell = {}
+    keys = foreign_keys(shell, port)
     if keys:
         found.append("your shell environment sets %s" % ", ".join(keys))
     keys = foreign_keys(launchd_env() if launchd is None else launchd, port)
     if keys:
         found.append("launchd's environment (launchctl setenv) sets %s" % ", ".join(keys))
-    env = settings_env(load_settings(claude_dir))   # Refused: the caller says why
     keys = foreign_keys(env, port)
     if keys:
         found.append("%s sets %s, which do not point at barograph" % (settings_path(claude_dir), ", ".join(keys)))

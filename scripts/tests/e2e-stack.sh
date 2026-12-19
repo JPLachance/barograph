@@ -136,6 +136,11 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 [[ "$seen" == *'"42"'* ]] || { cat "$tmp/usage.log"; echo "Claude Code usage never arrived: $seen"; exit 1; }
+# The dashboards read increase(), which drops a new series' first sample when it
+# is large: barograph-usage writes a new series as 0 first, so all 42 count.
+grew="$(vm_curl -fs "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/query" \
+          --data-urlencode 'query=sum(increase(barograph_claude_tokens_total{model="claude-e2e",type="output"}[10m]))' || true)"
+[[ "$grew" == *'"42"'* ]] || { echo "increase() misses the first value of a new Claude Code series: $grew"; exit 1; }
 echo "barograph-usage: Claude Code's export is recorded, and refused without the token"
 
 BAROGRAPH_DOCTOR_SKIP_HOST=1 "$repo/scripts/doctor.sh"

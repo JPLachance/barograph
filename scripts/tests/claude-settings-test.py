@@ -123,6 +123,19 @@ class Detection(Base):
     def test_barograph_s_own_keys_inherited_from_claude_code_are_fine(self):
         self.assertEqual(self.detect(environ=cs.ours(PORT, TOKEN)), [])
 
+    def test_the_flag_claude_code_passes_on_is_fine_once_barograph_is_on(self):
+        # Inside Claude Code, commands inherit CLAUDE_CODE_ENABLE_TELEMETRY=1 from
+        # barograph's own settings, without the OTLP keys (seen on Claude Code 2.1.353).
+        flag = {"CLAUDE_CODE_ENABLE_TELEMETRY": "1"}
+        self.assertEqual(len(self.detect(environ=flag)), 1, "before enable it is someone else's")
+        self.write_settings({"env": cs.ours(PORT, TOKEN)})
+        self.assertEqual(self.detect(environ=flag), [])
+        self.assertEqual(self.status(environ=flag), 0)
+        self.assertEqual(len(self.detect(environ=dict(flag, OTEL_METRICS_EXPORTER="otlp"))), 1, "an exporter is still someone else's")
+        self.assertEqual(len(self.detect(environ={"CLAUDE_CODE_ENABLE_TELEMETRY": "true"})), 1)
+        self.write_settings({"env": dict(cs.ours(PORT, TOKEN), OTEL_EXPORTER_OTLP_ENDPOINT="https://otel.corp.example")})
+        self.assertTrue(any("shell" in f for f in self.detect(environ=flag)))
+
     def test_foreign_keys_in_user_settings(self):
         self.write_settings({"env": dict(COMPANY)})
         self.assertIn("settings.json", self.detect()[0])

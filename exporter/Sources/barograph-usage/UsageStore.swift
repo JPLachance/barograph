@@ -12,6 +12,11 @@ import Foundation
 /// values cut to `maxLabelLength` characters with control characters replaced.
 /// A series that has not changed for `idleSeconds` is forgotten, so its slot
 /// frees up; if it comes back it starts from zero again, which reads as a reset.
+///
+/// A new series is written as 0 once before its value. VictoriaMetrics'
+/// `increase()` ignores a series' first sample when it is large, and most
+/// series are new (each session, model and tool makes its own), so without the
+/// 0 the dashboard would drop most of a short session's tokens and cost.
 final class UsageStore {
     static let maxSeriesPerFamily = 2000
     static let maxNewSessionsPerDay = 200
@@ -25,6 +30,7 @@ final class UsageStore {
     private struct Series {
         var value: Double
         var changed: Double
+        var written = false   // false until the 0 that starts it has been written
     }
 
     private let lock = NSLock()
@@ -79,8 +85,9 @@ final class UsageStore {
             var pairs: [(String, String)] = []
             var it = key.labels.makeIterator()
             while let k = it.next(), let v = it.next() { pairs.append((k, v)) }
-            sink.add(key.name, s.value, pairs)
+            sink.add(key.name, s.written ? s.value : 0, pairs)
         }
+        for key in series.keys { series[key]!.written = true }
         sink.add("claude_series_folded_total", foldedSamples)
     }
 

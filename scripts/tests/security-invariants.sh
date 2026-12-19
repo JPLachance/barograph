@@ -230,6 +230,7 @@ require $US/SessionReader.swift '(st.st_mode & S_IFMT) == S_IFREG, st.st_uid == 
 CS=scripts/claude_settings.py
 require $CS 'OUR_KEYS = ("CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS")' "barograph changes more of Claude Code's settings than its six keys"
 require $CS 'found = detect(claude_dir, port, root, environ, launchd)  # never take the export from another setup' "barograph silently takes Claude Code's export from a company collector"
+require $CS 'and has_our_keys(env) and is_ours("OTEL_EXPORTER_OTLP_ENDPOINT", env.get("OTEL_EXPORTER_OTLP_ENDPOINT"), 0, any_port=True))' "the pass-through exception hides a company's telemetry flag before barograph is on"
 require $CS 'MANAGED_DIR = "Library/Application Support/ClaudeCode"' "a company's managed settings go unnoticed"
 require $CS 'MDM_DOMAIN = "com.anthropic.claudecode.plist"' "a company's device profile goes unnoticed"
 require $CS 'remote-settings.json' "a company's server-managed settings go unnoticed"

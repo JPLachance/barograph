@@ -128,6 +128,7 @@ mutations=(
   "exporter/Sources/barograph-usage/SessionReader.swift|s/S_IFREG, st.st_uid == geteuid() else { return }/S_IFREG else { return }/"
   "scripts/claude_settings.py|s/OUR_KEYS = (\"CLAUDE_CODE_ENABLE_TELEMETRY\",/OUR_KEYS = (\"CLAUDE_CODE_ENABLE_TELEMETRY\", \"ANTHROPIC_BASE_URL\",/"
   "scripts/claude_settings.py|s/found = detect(claude_dir, port, root, environ, launchd)  # never/found = []  # never/"
+  "scripts/claude_settings.py|s/            and has_our_keys(env) and is_ours(/            and True or is_ours(/"
   "scripts/claude_settings.py|s/MANAGED_DIR = \"Library\/Application Support\/ClaudeCode\"/MANAGED_DIR = \"Library\/ClaudeCode\"/"
   "scripts/claude_settings.py|s/MDM_DOMAIN = \"com.anthropic.claudecode.plist\"/MDM_DOMAIN = \"com.anthropic.claude.plist\"/"
   "scripts/claude_settings.py|s/remote-settings.json/remote.json/g"
