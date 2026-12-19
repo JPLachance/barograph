@@ -46,6 +46,15 @@ for bad in '80' '1024' '65536' '018428' '18428</string>' '18428;id'; do
   refuse "BAROGRAPH_VM_PORT='$bad' is refused"      settings "BAROGRAPH_VM_PORT=$bad"
 done
 refuse "equal ports are refused"                 settings BAROGRAPH_VM_PORT=13000 BAROGRAPH_GRAFANA_PORT=13000
+check  "BAROGRAPH_OTLP_PORT=24318 is valid"          settings BAROGRAPH_OTLP_PORT=24318
+# A company's OpenTelemetry collector or agent may listen on its standard ports.
+for bad in '4317' '4318' '9464' '18428' '13000' '80' '14318</string>' '14318;id'; do
+  refuse "BAROGRAPH_OTLP_PORT='$bad' is refused"    settings "BAROGRAPH_OTLP_PORT=$bad"
+done
+refuse "a relative BAROGRAPH_CLAUDE_DIR is refused" settings BAROGRAPH_CLAUDE_DIR=.claude
+refuse "BAROGRAPH_CLAUDE_DIR with a newline is refused" settings $'BAROGRAPH_CLAUDE_DIR=/tmp/a\nX'
+[[ "$(env -i HOME="$tmp/home" PATH="$PATH" CLAUDE_CONFIG_DIR=/opt/claude bash -c "source '$scripts/common.sh'; echo \$BAROGRAPH_CLAUDE_DIR")" == /opt/claude ]] ||
+  { echo "  ✘ BAROGRAPH_CLAUDE_DIR does not follow CLAUDE_CONFIG_DIR"; failures=$((failures + 1)); }
 for bad in 'evil.com' 'mac.localhost.evil.com' 'a b.localhost' $'mac.localhost\nX' 'MAC.localhost<x>' '0.0.0.0' \
            '.localhost' 'a..localhost' '-a.localhost' 'a-.localhost' 'evil.com.localhost:1' "$(printf 'a%.0s' {1..64}).localhost"; do
   refuse "BAROGRAPH_HOST='$bad' is refused"         settings "BAROGRAPH_HOST=$bad"
@@ -150,8 +159,13 @@ rm -rf "$tmp/home/.config" "$tmp/custom-var" "$tmp/elsewhere.env"
   ensure_secrets
   first="$(<"$VM_PASSWORD_FILE")"
   [[ "$(mode "$BAROGRAPH_SECRETS")" == 700 ]] || { echo "  ✘ secrets folder is not 700"; exit 1; }
-  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_NETRC" "$GRAFANA_METRICS_PASSWORD_FILE" "$GRAFANA_NETRC"; do
+  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_NETRC" "$GRAFANA_METRICS_PASSWORD_FILE" "$GRAFANA_NETRC" "$OTLP_TOKEN_FILE"; do
     [[ "$(mode "$f")" == 600 ]] || { echo "  ✘ $(basename "$f") is not 600"; exit 1; }
+  done
+  # Claude Code's settings hold the OTLP token: it must never be the password.
+  secret_file_ok "$OTLP_TOKEN_FILE" || { echo "  ✘ the OTLP token has the wrong form"; exit 1; }
+  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$GRAFANA_METRICS_PASSWORD_FILE"; do
+    [[ "$(<"$OTLP_TOKEN_FILE")" != "$(<"$f")" ]] || { echo "  ✘ the OTLP token reuses $(basename "$f")"; exit 1; }
   done
   secret_value_ok "$first" || { echo "  ✘ generated password has the wrong form"; exit 1; }
   [[ "$first" != "$(<"$VM_ADMIN_KEY_FILE")" ]] || { echo "  ✘ password and admin key are equal"; exit 1; }

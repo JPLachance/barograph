@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end security test: starts VictoriaMetrics, Grafana and Telegraf (Homebrew) with
 # the exact flags and config barograph installs, on spare ports, in a temporary
-# HOME; pushes data with the exporter; then runs `barograph doctor` against them.
+# HOME; pushes data with the exporter, and Claude Code usage through barograph-usage;
+# then runs `barograph doctor` against them.
 # Never touches your installed services or data. Needs: brew install
 # victoriametrics grafana telegraf, and a built exporter (swift build -c release).
 #
@@ -14,7 +15,8 @@ pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT
 
-export HOME="$tmp/home" BAROGRAPH_VM_PORT=28428 BAROGRAPH_GRAFANA_PORT=23000 BAROGRAPH_HOST=mac.localhost
+export HOME="$tmp/home" BAROGRAPH_VM_PORT=28428 BAROGRAPH_GRAFANA_PORT=23000 BAROGRAPH_OTLP_PORT=24318 BAROGRAPH_HOST=mac.localhost
+unset CLAUDE_CONFIG_DIR
 mkdir -p "$HOME"
 # shellcheck source=../common.sh
 source "$repo/scripts/common.sh"
@@ -92,5 +94,48 @@ open_code="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $BAROGRAPH_HOST:$B
   "http://127.0.0.1:$BAROGRAPH_GRAFANA_PORT/metrics")"
 [[ "$open_code" == 401 ]] || { echo "/metrics without a password answered $open_code, not 401"; exit 1; }
 echo "grafana: /metrics needs its password"
+
+# barograph-usage: Claude Code's OpenTelemetry export arrives with the token, and only with it.
+mkdir -p "$USAGE_DIR" "$BAROGRAPH_CLAUDE_DIR/projects"
+echo otlp > "$USAGE_SOURCE_FILE"
+"$repo/exporter/.build/release/barograph-usage" --state-dir "$USAGE_DIR" --claude-dir "$BAROGRAPH_CLAUDE_DIR" \
+  --otlp-port "$BAROGRAPH_OTLP_PORT" --otlp-token-file "$OTLP_TOKEN_FILE" --interval 1 \
+  --push-url "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus" --push-password-file "$VM_PASSWORD_FILE" >"$tmp/usage.log" 2>&1 &
+pids+=($!)
+# One OTLP counter as Claude Code sends it: claude_code.token.usage, 42 output tokens.
+python3 -I - "$tmp/otlp.bin" <<'PY'
+import struct, sys
+def varint(n):
+    out = b""
+    while True:
+        b, n = n & 0x7F, n >> 7
+        out += bytes([b | (0x80 if n else 0)])
+        if not n:
+            return out
+def field(num, payload): return varint(num << 3 | 2) + varint(len(payload)) + payload
+def kv(k, v): return field(1, k.encode()) + field(2, field(1, v.encode()))
+point = field(7, kv("type", "output")) + field(7, kv("model", "claude-e2e")) + varint(4 << 3 | 1) + struct.pack("<d", 42.0)
+metric = field(1, b"claude_code.token.usage") + field(7, field(1, point) + varint(2 << 3) + varint(1) + varint(3 << 3) + varint(1))
+resource = field(1, kv("service.name", "claude-code"))
+with open(sys.argv[1], "wb") as f:
+    f.write(field(1, field(1, resource) + field(2, field(2, metric))))
+PY
+(umask 077; printf 'x-barograph-token: %s\n' "$(<"$OTLP_TOKEN_FILE")" > "$tmp/otlp-headers")
+otlp="http://127.0.0.1:$BAROGRAPH_OTLP_PORT/v1/metrics"
+for _ in $(seq 1 20); do local_curl -s -o /dev/null "$otlp" && break; sleep 0.5; done
+no_token="$(local_curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/x-protobuf' --data-binary @"$tmp/otlp.bin" "$otlp")"
+[[ "$no_token" == 401 ]] || { cat "$tmp/usage.log"; echo "barograph-usage answered $no_token without the token, not 401"; exit 1; }
+sent="$(local_curl -s -o /dev/null -w '%{http_code}' -H @"$tmp/otlp-headers" -H 'Content-Type: application/x-protobuf' \
+          --data-binary @"$tmp/otlp.bin" "$otlp")"
+[[ "$sent" == 200 ]] || { cat "$tmp/usage.log"; echo "barograph-usage answered $sent to Claude Code's export, not 200"; exit 1; }
+seen=""
+for _ in $(seq 1 30); do
+  seen="$(vm_curl -fs "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/query" \
+            --data-urlencode 'query=sum(barograph_claude_tokens_total{model="claude-e2e",type="output"})' || true)"
+  [[ "$seen" == *'"42"'* ]] && break
+  sleep 1
+done
+[[ "$seen" == *'"42"'* ]] || { cat "$tmp/usage.log"; echo "Claude Code usage never arrived: $seen"; exit 1; }
+echo "barograph-usage: Claude Code's export is recorded, and refused without the token"
 
 BAROGRAPH_DOCTOR_SKIP_HOST=1 "$repo/scripts/doctor.sh"

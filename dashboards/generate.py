@@ -422,8 +422,164 @@ def processes():
                      desc="Drill into processes or apps: filter by name regex and user, group by process or app.")
 
 
+# ---------------------------------------------------------------- Claude Code
+
+# Metric names come from barograph-usage (exporter/Sources/barograph-usage).
+CLAUDE_MODEL = '{model=~"$model"}'
+CLAUDE_TOKENS = "barograph_claude_tokens_total"
+CLAUDE_COST = "barograph_claude_cost_usd_total"
+RANGE = "$__range"
+
+
+def stat_now(title, expr, unit, desc="", decimals=None, thresholds=None):
+    """One number over the selected range (an instant query, no sparkline)."""
+    defaults = {"unit": unit, "color": {"mode": "thresholds"},
+                "thresholds": {"mode": "absolute", "steps": thresholds or [{"color": "text", "value": None}]}}
+    if decimals is not None:
+        defaults["decimals"] = decimals
+    return {
+        "type": "stat", "title": title, "description": desc, "datasource": DS,
+        "targets": [target(expr, instant=True)],
+        "fieldConfig": {"defaults": defaults, "overrides": []},
+        "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
+                    "colorMode": "value", "graphMode": "none", "textMode": "value", "justifyMode": "center"},
+    }
+
+
+def bars(title, expr, legend, unit="short", desc="", decimals=None):
+    """A ranking over the selected range: horizontal bars, one per series."""
+    defaults = {"unit": unit, "color": {"mode": "palette-classic"}, "min": 0}
+    if decimals is not None:
+        defaults["decimals"] = decimals
+    return {
+        "type": "bargauge", "title": title, "description": desc, "datasource": DS,
+        "targets": [target(expr, legend, instant=True)],
+        "fieldConfig": {"defaults": defaults, "overrides": []},
+        "options": {"orientation": "horizontal", "displayMode": "basic", "valueMode": "text",
+                    "showUnfilled": True, "namePlacement": "left", "sizing": "manual",
+                    "minVizHeight": 18, "maxVizHeight": 22,
+                    "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}},
+    }
+
+
+def hourly(panel, points=56):
+    """Hourly bars: usage comes in bursts, which per-minute lines hide."""
+    panel["interval"] = "1h"
+    panel["maxDataPoints"] = points
+    panel["fieldConfig"]["defaults"]["custom"]["barAlignment"] = 1
+    return panel
+
+
+def claude():
+    """Claude Code usage, recorded by barograph-usage (barograph claude enable)."""
+    L = Layout()
+    L.row("At a glance (selected time range)")
+    L.add(stat_now("Spend (estimate)", f'sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}]))', "currencyUSD", decimals=2,
+                 desc="Claude Code's own cost estimate (claude_code.cost.usage). On a Pro or Max plan this is what the same work would cost on the API, not what you pay."), 4, 4)
+    L.add(stat_now("Tokens", f'sum(increase({CLAUDE_TOKENS}{CLAUDE_MODEL}[{RANGE}]))', "short", decimals=1), 4, 4)
+    L.add(stat_now("Cache hit rate", f'sum(increase({CLAUDE_TOKENS}{{type="cacheRead",model=~"$model"}}[{RANGE}])) / sum(increase({CLAUDE_TOKENS}{{type=~"input|cacheRead|cacheCreation",model=~"$model"}}[{RANGE}]))',
+                 "percentunit", decimals=1, thresholds=steps((None, "red"), (0.7, "orange"), (0.85, "green")),
+                 desc="Share of input-side tokens read from the prompt cache. Reads cost about a tenth of uncached input."), 4, 4)
+    L.add(stat_now("Prompts", f'sum(increase(barograph_claude_prompts_total[{RANGE}]))', "short", decimals=0), 4, 4)
+    L.add(stat_now("Cost per prompt", f'sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}])) / sum(increase(barograph_claude_prompts_total[{RANGE}]))', "currencyUSD", decimals=2), 4, 4)
+    L.add(stat_now("Sessions", f'sum(increase(barograph_claude_sessions_total[{RANGE}]))', "short", decimals=0), 4, 4)
+
+    L.row("Spend over time")
+    L.add(hourly(timeseries("Spend over time, by model", [target(f'sum by (model) (increase({CLAUDE_COST}{CLAUDE_MODEL}[$__interval]))', "{{model}}")],
+                            unit="currencyUSD", stack=True, draw="bars", legend_calcs=("sum",), decimals=2)), 16, 8)
+    L.add(bars("Spend by model", f'sort_desc(sum by (model) (increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}])))', "{{model}}", "currencyUSD", decimals=2), 8, 8)
+
+    L.row("Where the tokens go")
+    L.add(hourly(timeseries("Tokens over time, by type", [target(f'sum by (type) (increase({CLAUDE_TOKENS}{CLAUDE_MODEL}[$__interval]))', "{{type}}")],
+                            unit="short", stack=True, draw="bars", legend_calcs=("sum",),
+                            desc="cacheRead: context re-read from the prompt cache; cacheCreation: context written to it; input: uncached input; output: what the model wrote.")), 12, 8)
+    L.add(bars("Spend by who asked", f'sort_desc(sum by (source, agent) (increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}])))', "{{source}} · {{agent}}", "currencyUSD", decimals=2,
+               desc="main: your conversation; subagent: Task/Agent runs, by agent type; auxiliary: small helper calls such as titles."), 6, 8)
+    mcp_skill = bars("Spend after MCP results, and with a skill on", "", "", "currencyUSD", decimals=2,
+                     desc="mcp: requests that consumed an MCP tool's result (mcp_server.name). skill: requests made while a skill was active (skill.name).")
+    mcp_skill["targets"] = [target(f'sort_desc(sum by (mcp_server) (increase({CLAUDE_COST}{{mcp_server!="none",model=~"$model"}}[{RANGE}])))', "mcp · {{mcp_server}}", "A", True),
+                            target(f'sort_desc(sum by (skill) (increase({CLAUDE_COST}{{skill!="none",model=~"$model"}}[{RANGE}])))', "skill · {{skill}}", "B", True)]
+    L.add(mcp_skill, 6, 8)
+
+    L.row("Projects and sessions")
+    tbl = {"type": "table", "title": "Most expensive sessions", "datasource": DS,
+           "description": "Session = Claude Code's session.id (first 8 characters). Project = the folder the session ran in, from ~/.claude/projects folder names.",
+           "targets": [
+               target('sum by (project, session) (increase(barograph_claude_session_cost_usd_total{project=~"$project"}[$__range])) > 0', "", "A", True, "table"),
+               target('sum by (project, session) (increase(barograph_claude_session_tokens_total{project=~"$project"}[$__range]))', "", "B", True, "table"),
+               target('sum by (project, session) (increase(barograph_claude_session_tokens_total{type="cacheRead",project=~"$project"}[$__range])) / sum by (project, session) (increase(barograph_claude_session_tokens_total{type=~"input|cacheRead|cacheCreation",project=~"$project"}[$__range]))', "", "C", True, "table"),
+               target('min by (project, session) (tfirst_over_time(barograph_claude_session_cost_usd_total{project=~"$project"}[$__range])) * 1000', "", "D", True, "table")],
+           "transformations": [
+               {"id": "merge", "options": {}},
+               {"id": "organize", "options": {"excludeByName": {"Time": True},
+                                              "indexByName": {"Value #D": 0, "project": 1, "session": 2, "Value #A": 3, "Value #B": 4, "Value #C": 5},
+                                              "renameByName": {"Value #A": "Spend", "Value #B": "Tokens", "Value #C": "Cache hit", "Value #D": "Started", "project": "Project", "session": "Session"}}},
+               {"id": "sortBy", "options": {"sort": [{"field": "Spend", "desc": True}]}},
+               {"id": "limit", "options": {"limitField": 12}}],
+           "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": [
+               {"matcher": {"id": "byName", "options": "Spend"}, "properties": [{"id": "unit", "value": "currencyUSD"}, {"id": "decimals", "value": 2},
+                   {"id": "custom.cellOptions", "value": {"type": "gauge", "mode": "basic"}}, {"id": "color", "value": {"mode": "continuous-BlPu"}}]},
+               {"matcher": {"id": "byName", "options": "Tokens"}, "properties": [{"id": "unit", "value": "short"}, {"id": "decimals", "value": 1}, {"id": "custom.width", "value": 80}]},
+               {"matcher": {"id": "byName", "options": "Cache hit"}, "properties": [{"id": "unit", "value": "percentunit"}, {"id": "decimals", "value": 0}, {"id": "custom.width", "value": 80}]},
+               {"matcher": {"id": "byName", "options": "Started"}, "properties": [{"id": "unit", "value": "time:MMM D, HH:mm"}, {"id": "custom.width", "value": 120}]},
+               {"matcher": {"id": "byName", "options": "Session"}, "properties": [{"id": "custom.width", "value": 90}]},
+               {"matcher": {"id": "byName", "options": "Project"}, "properties": [{"id": "custom.width", "value": 130}]}]},
+           "options": {"showHeader": True, "cellHeight": "sm"}}
+    L.add(tbl, 15, 9)
+    L.add(bars("Spend by project", 'sort_desc(sum by (project) (increase(barograph_claude_session_cost_usd_total{project=~"$project"}[$__range])))', "{{project}}", "currencyUSD", decimals=2), 9, 9)
+
+    L.row("Context and cache")
+    L.add(hourly(timeseries("Cache hit rate, by model", [target(
+        f'sum by (model) (increase({CLAUDE_TOKENS}{{type="cacheRead",model=~"$model"}}[$__interval])) / sum by (model) (increase({CLAUDE_TOKENS}{{type=~"input|cacheRead|cacheCreation",model=~"$model"}}[$__interval]))', "{{model}}")],
+        unit="percentunit", minv=0.5, maxv=1, legend_calcs=("mean", "min")), points=28), 8, 8)
+    L.add(bars("What fills the context: tool output", 'sort_desc(sum by (tool) (increase(barograph_claude_tool_result_bytes_total[$__range])))', "{{tool}}", "decbytes",
+               desc="Bytes of tool results sent back to the model (tool_result_size_bytes). Every byte is re-read on each later request of the session, mostly from cache."), 8, 8)
+    L.add(hourly(timeseries("Compactions", [target('sum by (trigger) (increase(barograph_claude_compactions_total[$__interval]))', "{{trigger}}")],
+                            unit="short", stack=True, draw="bars", legend_calcs=("sum",),
+                            desc="Each compaction summarises a full context window; frequent ones mean long, heavy sessions.")), 8, 8)
+
+    L.row("Tools")
+    L.add(bars("Tool calls", 'sort_desc(sum by (tool) (increase(barograph_claude_tool_calls_total[$__range])))', "{{tool}}", "short", decimals=0), 8, 8)
+    L.add(bars("Slowest tools (p95)", 'sort_desc(histogram_quantile(0.95, sum by (tool, le) (increase(barograph_claude_tool_seconds_bucket[$__range]))))', "{{tool}}", "s"), 8, 8)
+    L.add(bars("Tool failure rate", 'sort_desc(sum by (tool) (increase(barograph_claude_tool_calls_total{outcome="error"}[$__range])) / sum by (tool) (increase(barograph_claude_tool_calls_total[$__range])))', "{{tool}}", "percentunit", decimals=1), 8, 8)
+
+    L.row("Model latency and errors")
+    L.add(hourly(timeseries("Request duration p50 / p95, by model", [
+        target('histogram_quantile(0.5, sum by (model, le) (increase(barograph_claude_api_request_seconds_bucket{model=~"$model"}[$__interval])))', "p50 {{model}}", "A"),
+        target('histogram_quantile(0.95, sum by (model, le) (increase(barograph_claude_api_request_seconds_bucket{model=~"$model"}[$__interval])))', "p95 {{model}}", "B")],
+        unit="s", legend_calcs=("mean", "max"))), 12, 8)
+    L.add(hourly(timeseries("Time to first token (p50)", [target('histogram_quantile(0.5, sum by (model, le) (increase(barograph_claude_api_ttft_seconds_bucket{model=~"$model"}[$__interval])))', "{{model}}")],
+                            unit="s", legend_calcs=("mean",))), 6, 8)
+    L.add(hourly(timeseries("API errors (after retries)", [target('sum by (status) (increase(barograph_claude_api_errors_total[$__interval]))', "{{status}}")],
+                            unit="short", stack=True, draw="bars", legend_calcs=("sum",))), 6, 8)
+
+    L.row("Claude Code on this Mac")
+    L.add(timeseries("CPU: Claude Code and MCP servers", [target('sum by (process) (barograph_process_cpu_percent{process=~"claude|node"})', "{{process}}")],
+                     unit="percent", stack=True, legend_calcs=("mean", "max"),
+                     desc="From barograph's process metrics. node is where npx-launched MCP servers usually run."), 8, 7)
+    L.add(timeseries("Memory footprint", [target('sum by (process) (barograph_process_footprint_bytes{process=~"claude|node"})', "{{process}}")],
+                     unit="bytes", stack=True, legend_calcs=("mean", "max")), 8, 7)
+    L.add(stat_now("Energy used by Claude Code locally", 'sum(integrate(barograph_process_energy_watts{process=~"claude|node"}[$__range])) / 3600', "watth", decimals=1,
+                 desc="The local share only: CPU work on this Mac. The model's own compute happens in the cloud and isn't counted."), 8, 7)
+
+    variables = [
+        {"type": "query", "name": "model", "label": "Model", "datasource": DS, "query": {"query": f"label_values({CLAUDE_TOKENS}, model)", "refId": "m"},
+         "includeAll": True, "multi": True, "allValue": ".*", "current": {"text": "All", "value": "$__all"}, "refresh": 2, "sort": 1},
+        {"type": "query", "name": "project", "label": "Project", "datasource": DS, "query": {"query": "label_values(barograph_claude_session_cost_usd_total, project)", "refId": "p"},
+         "includeAll": True, "multi": True, "allValue": ".*", "current": {"text": "All", "value": "$__all"}, "refresh": 2, "sort": 1},
+    ]
+    links = [{"title": "macOS Overview", "type": "link", "url": "/d/barograph-overview", "icon": "dashboard"}]
+    d = dashboard("barograph-claude", "Claude Code: where the tokens go", L, variables, links=links, time_from="now-7d",
+                  desc="Tokens, cost, cache and tools from Claude Code, recorded by barograph-usage: its OpenTelemetry export "
+                       "received on 127.0.0.1, or its session files where another setup already collects that export. "
+                       "Request latency and time to first token need the OpenTelemetry source.")
+    d["tags"] = ["barograph", "claude-code"]
+    d["refresh"] = "1m"
+    return d
+
+
 if __name__ == "__main__":
     out = Path(__file__).resolve().parent
-    for name, d in [("macos-overview.json", overview()), ("macos-processes.json", processes())]:
+    for name, d in [("macos-overview.json", overview()), ("macos-processes.json", processes()), ("claude-code.json", claude())]:
         (out / name).write_text(json.dumps(d, indent=2) + "\n")
         print(f"wrote {out / name}")

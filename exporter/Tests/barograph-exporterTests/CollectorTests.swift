@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Testing
+@testable import BarographCore
 @testable import barograph_exporter
 
 /// exec() keeps a process's PID and start time; its metrics must follow the

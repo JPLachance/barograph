@@ -31,7 +31,7 @@ BAROGRAPH_MARKER=".barograph-folder"
 if [[ -f "$BAROGRAPH_VAR/install.env" ]]; then
   while IFS='=' read -r key value; do
     case "$key" in
-      BAROGRAPH_HOST|BAROGRAPH_VM_PORT|BAROGRAPH_GRAFANA_PORT|BAROGRAPH_RETENTION|BAROGRAPH_INTERVAL|BAROGRAPH_GRAFANA_MODE|BAROGRAPH_GRAFANA_IDLE_MINUTES)
+      BAROGRAPH_HOST|BAROGRAPH_VM_PORT|BAROGRAPH_GRAFANA_PORT|BAROGRAPH_RETENTION|BAROGRAPH_INTERVAL|BAROGRAPH_GRAFANA_MODE|BAROGRAPH_GRAFANA_IDLE_MINUTES|BAROGRAPH_OTLP_PORT|BAROGRAPH_CLAUDE_DIR)
         [[ -z "${!key:-}" ]] && printf -v "$key" '%s' "$value" ;;
     esac
   done < "$BAROGRAPH_VAR/install.env"
@@ -44,6 +44,11 @@ BAROGRAPH_RETENTION="${BAROGRAPH_RETENTION:-30d}"
 BAROGRAPH_INTERVAL="${BAROGRAPH_INTERVAL:-10}"
 BAROGRAPH_GRAFANA_MODE="${BAROGRAPH_GRAFANA_MODE:-always}"        # always | on-demand
 BAROGRAPH_GRAFANA_IDLE_MINUTES="${BAROGRAPH_GRAFANA_IDLE_MINUTES:-30}"
+# Claude Code usage (barograph claude enable): the port Claude Code sends its
+# OpenTelemetry export to, never an OpenTelemetry collector's own (4317, 4318,
+# 9464), and Claude Code's folder (CLAUDE_CONFIG_DIR moves it).
+BAROGRAPH_OTLP_PORT="${BAROGRAPH_OTLP_PORT:-14318}"
+BAROGRAPH_CLAUDE_DIR="${BAROGRAPH_CLAUDE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}}"
 
 # Friendly name for the UIs. Every *.localhost name resolves to this Mac in
 # every browser (RFC 6761), so it needs no /etc/hosts entry.
@@ -54,7 +59,7 @@ BAROGRAPH_HOST="$(printf '%s' "$BAROGRAPH_HOST" | LC_ALL=C tr '[:upper:]' '[:low
 
 LABEL_PREFIX="dev.barograph"
 AGENTS_DIR="$HOME/Library/LaunchAgents"
-USER_SERVICES=(victoriametrics telegraf grafana exporter grafana-idle)
+USER_SERVICES=(victoriametrics telegraf grafana exporter grafana-idle usage)
 
 ROOT_EXPORTER_BIN="/usr/local/libexec/barograph/barograph-exporter"
 ROOT_EXPORTER_PLIST="/Library/LaunchDaemons/$LABEL_PREFIX.exporter.plist"
@@ -90,12 +95,18 @@ xml_escape() (
 # process running as this user can edit, and the root installer reads them too.
 validate_settings() {
   local p
-  for p in "$BAROGRAPH_GRAFANA_PORT" "$BAROGRAPH_VM_PORT"; do
+  for p in "$BAROGRAPH_GRAFANA_PORT" "$BAROGRAPH_VM_PORT" "$BAROGRAPH_OTLP_PORT"; do
     if ! [[ "$p" =~ ^[1-9][0-9]{3,4}$ ]] || (( p <= 1024 || p > 65535 )); then
       die "ports must be numbers between 1025 and 65535 (got '$p')"
     fi
   done
   [[ "$BAROGRAPH_GRAFANA_PORT" != "$BAROGRAPH_VM_PORT" ]] || die "Grafana and VictoriaMetrics need different ports"
+  [[ "$BAROGRAPH_OTLP_PORT" != "$BAROGRAPH_VM_PORT" && "$BAROGRAPH_OTLP_PORT" != "$BAROGRAPH_GRAFANA_PORT" ]] ||
+    die "BAROGRAPH_OTLP_PORT needs a port of its own (got '$BAROGRAPH_OTLP_PORT')"
+  # A company's OpenTelemetry collector or agent may listen there.
+  case "$BAROGRAPH_OTLP_PORT" in
+    4317|4318|9464) die "BAROGRAPH_OTLP_PORT must not be an OpenTelemetry collector's port, 4317, 4318 or 9464 (got '$BAROGRAPH_OTLP_PORT')" ;;
+  esac
   # Whole or decimal seconds (the exporter accepts 2.5), from 1 to 3600.
   if ! [[ "$BAROGRAPH_INTERVAL" =~ ^([1-9][0-9]{0,3})(\.([0-9]{1,3}))?$ ]] || (( BASH_REMATCH[1] > 3600 )) ||
      { (( BASH_REMATCH[1] == 3600 )) && [[ "${BASH_REMATCH[3]}" =~ [1-9] ]]; }; then
@@ -114,6 +125,7 @@ validate_settings() {
   for d in "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"; do
     path_setting_ok "$d" || die "BAROGRAPH_VAR and BAROGRAPH_LOGS must be absolute paths (got '$d')"
   done
+  path_setting_ok "$BAROGRAPH_CLAUDE_DIR" || die "BAROGRAPH_CLAUDE_DIR must be an absolute path (got '$BAROGRAPH_CLAUDE_DIR')"
   case "$BAROGRAPH_GRAFANA_MODE" in
     always|on-demand) ;;
     *) die "BAROGRAPH_GRAFANA_MODE must be 'always' or 'on-demand' (got '$BAROGRAPH_GRAFANA_MODE')" ;;
@@ -206,6 +218,12 @@ VM_NETRC="$BAROGRAPH_SECRETS/vm.netrc"
 GRAFANA_METRICS_USER="barograph-idle"
 GRAFANA_METRICS_PASSWORD_FILE="$BAROGRAPH_SECRETS/grafana-metrics-password"
 GRAFANA_NETRC="$BAROGRAPH_SECRETS/grafana.netrc"
+# The token Claude Code sends with its OpenTelemetry export (x-barograph-token).
+# It can only add Claude Code usage: it reads nothing, and VictoriaMetrics never sees it.
+OTLP_TOKEN_FILE="$BAROGRAPH_SECRETS/otlp-token"
+# barograph-usage's folder: the source `barograph claude enable` chose, reader offsets.
+USAGE_DIR="$BAROGRAPH_VAR/usage"
+USAGE_SOURCE_FILE="$USAGE_DIR/source"
 ROOT_DATA_DIR="/Library/Application Support/barograph"
 ROOT_VM_PASSWORD_FILE="$ROOT_DATA_DIR/vm-password"
 
@@ -216,12 +234,13 @@ secret_value_ok() { [[ "$1" =~ ^[0-9a-f]{48}$ ]]; }
 secret_file_ok() { [[ -f "$1" && ! -L "$1" ]] && secret_value_ok "$(<"$1")"; }
 
 # Creates missing secrets. Never rotates a valid one: the root exporter holds a
-# copy that only `sudo install-root-exporter.sh` can refresh.
+# copy that only `sudo install-root-exporter.sh` can refresh, and Claude Code's
+# settings hold the OTLP token.
 ensure_secrets() {
   (umask 077; mkdir -p "$BAROGRAPH_SECRETS")
   chmod 700 "$BAROGRAPH_SECRETS"
   local f
-  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$GRAFANA_METRICS_PASSWORD_FILE"; do
+  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$GRAFANA_METRICS_PASSWORD_FILE" "$OTLP_TOKEN_FILE"; do
     if ! secret_file_ok "$f"; then
       rm -f "$f"
       (umask 077; openssl rand -hex 24 > "$f")

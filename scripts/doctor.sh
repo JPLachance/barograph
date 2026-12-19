@@ -80,12 +80,61 @@ else
     pass "sends a Content-Security-Policy" || fail "sends no Content-Security-Policy"
 fi
 
+claude_source=""
+[[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]] && claude_source="$(head -n 1 "$USAGE_SOURCE_FILE")"
+if [[ "$claude_source" == otlp || "$claude_source" == sessions ]]; then
+  echo "Claude Code usage ($claude_source)"
+  claude_rc=0
+  python3 -I "$BAROGRAPH_HOME/scripts/claude_settings.py" status --claude-dir "$BAROGRAPH_CLAUDE_DIR" --port "$BAROGRAPH_OTLP_PORT" >/dev/null 2>&1 || claude_rc=$?
+fi
+if [[ "$claude_source" == otlp ]]; then
+  otlp="http://127.0.0.1:$BAROGRAPH_OTLP_PORT/v1/logs"
+  host="Host: 127.0.0.1:$BAROGRAPH_OTLP_PORT"
+  if [[ "$(code -X POST -H "$host" -H 'Content-Type: application/x-protobuf' --data-binary '' "$otlp")" == 000 ]]; then
+    fail "the receiver does not answer on 127.0.0.1:$BAROGRAPH_OTLP_PORT; see $BAROGRAPH_LOGS/usage.log"
+  else
+    loopback_only "$BAROGRAPH_OTLP_PORT" && pass "the receiver listens on loopback only" || fail "the receiver listens on a non-loopback address (lsof -iTCP:$BAROGRAPH_OTLP_PORT)"
+    [[ "$(code -X POST -H "Host: attacker.example:$BAROGRAPH_OTLP_PORT" -H 'Content-Type: application/x-protobuf' --data-binary '' "$otlp")" == 421 ]] &&
+      pass "refuses foreign Host headers (DNS-rebinding protection)" || fail "accepts foreign Host headers: a web page could reach it through DNS rebinding"
+    [[ "$(code -X POST -H "$host" -H 'Content-Type: text/plain' --data-binary 'x' "$otlp")" == 415 ]] &&
+      pass "refuses form and text posts a web page can send without asking" || fail "accepts text/plain posts: any web page can write fake usage"
+    [[ "$(code -X POST -H "$host" -H 'Content-Type: application/x-protobuf' --data-binary '' "$otlp")" == 401 ]] &&
+      pass "refuses data without Claude Code's token" || fail "accepts data without the token: any program can write fake usage"
+    headers="$(local_curl -s -o /dev/null -D - --max-time 5 -X OPTIONS -H "$host" -H 'Origin: https://attacker.example' \
+                 -H 'Access-Control-Request-Method: POST' "$otlp")"
+    [[ "$headers" == "HTTP/1.1 405"* ]] && ! grep -qi '^access-control-allow' <<<"$headers" &&
+      pass "answers no CORS preflight" || fail "answers CORS preflights: web pages could send it data"
+  fi
+  case "$claude_rc" in
+    0) pass "Claude Code sends its usage here, and nothing else configures its telemetry" ;;
+    6) fail "another setup now configures Claude Code's telemetry while barograph's keys are in its settings; run: barograph claude enable" ;;
+    4) note "Claude Code sends its usage to another port; run: barograph claude enable" ;;
+    *) note "barograph's keys are not in Claude Code's settings; run: barograph claude enable" ;;
+  esac
+  settings_mode="$(mode_of "$BAROGRAPH_CLAUDE_DIR/settings.json")"
+  if [[ -n "$settings_mode" ]] && (( (8#$settings_mode & 8#044) != 0 )); then
+    note "$BAROGRAPH_CLAUDE_DIR/settings.json is mode $settings_mode: other accounts can read the token and write fake Claude Code usage; run: chmod 600 '$BAROGRAPH_CLAUDE_DIR/settings.json'"
+  fi
+elif [[ "$claude_source" == sessions ]]; then
+  case "$claude_rc" in
+    0|4|6) fail "barograph reads session files, but its keys are still in Claude Code's settings; run: barograph claude enable --sessions" ;;
+    *) pass "no Claude Code setting points at barograph (it only reads the session files)" ;;
+  esac
+  if [[ "$(code "$vm/health")" == 200 && -f "$VM_NETRC" ]]; then
+    odd="$(vm_curl -fsS --max-time 5 "$vm/api/v1/query" \
+             --data-urlencode 'query=sum(increase(barograph_claude_reader_lines_total{result=~"unexpected|unparsed"}[1d]))' 2>/dev/null |
+           python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(round(float(r[0]["value"][1])) if r else 0)' 2>/dev/null)"
+    [[ "${odd:-0}" =~ ^[0-9]+$ ]] && (( odd > 0 )) &&
+      note "$odd lines of Claude Code's session files did not match the format barograph knows (last 24 h): a Claude Code update may have changed it"
+  fi
+fi
+
 echo "Files"
 for d in "$BAROGRAPH_VAR" "$BAROGRAPH_SECRETS" "$BAROGRAPH_LOGS"; do
   [[ -d "$d" ]] || continue
   [[ "$(mode_of "$d")" == 700 ]] && pass "$d is private (700)" || fail "$d is mode $(mode_of "$d"); run: chmod 700 '$d'"
 done
-for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_NETRC" "$GRAFANA_METRICS_PASSWORD_FILE" "$GRAFANA_NETRC" "$AGENTS_DIR/$LABEL_PREFIX.telegraf.plist" "$AGENTS_DIR/$LABEL_PREFIX.grafana.plist"; do
+for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_NETRC" "$GRAFANA_METRICS_PASSWORD_FILE" "$GRAFANA_NETRC" "$OTLP_TOKEN_FILE" "$AGENTS_DIR/$LABEL_PREFIX.telegraf.plist" "$AGENTS_DIR/$LABEL_PREFIX.grafana.plist"; do
   [[ -f "$f" ]] || continue
   [[ "$(mode_of "$f")" == 600 ]] && pass "$(basename "$f") is private (600)" || fail "$f is mode $(mode_of "$f"); run: chmod 600 '$f'"
 done

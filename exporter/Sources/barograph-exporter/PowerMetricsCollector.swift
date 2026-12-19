@@ -1,3 +1,4 @@
+import BarographCore
 import Foundation
 
 /// Streams `powermetrics` (root only) and exposes the latest sample:

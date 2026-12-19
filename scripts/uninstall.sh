@@ -78,6 +78,14 @@ for s in "${USER_SERVICES[@]}"; do
   if launchctl print "gui/$uid/$LABEL_PREFIX.$s" >/dev/null 2>&1; then warn "$s is still shutting down"; fi
 done
 
+# Claude Code would keep sending its usage to a port nobody listens on: take
+# barograph's keys out of its settings, as you (never as root).
+if [[ -f "$BAROGRAPH_CLAUDE_DIR/settings.json" ]]; then
+  as_user=(); [[ $EUID -eq 0 ]] && as_user=(sudo -u "$SUDO_USER")
+  ${as_user[@]+"${as_user[@]}"} python3 -I "$BAROGRAPH_HOME/scripts/claude_settings.py" disable --claude-dir "$BAROGRAPH_CLAUDE_DIR" ||
+    warn "could not take barograph's keys out of $BAROGRAPH_CLAUDE_DIR/settings.json; remove its OTEL_ and CLAUDE_CODE_ENABLE_TELEMETRY keys yourself"
+fi
+
 if link="$(command_link)" && [[ -L "$link" && "$(readlink "$link")" == */scripts/barograph ]]; then
   rm -f "$link"
 fi

@@ -30,6 +30,15 @@ for s in victoriametrics telegraf grafana exporter; do
   if [[ "$state" == running* || "$state" == installed* ]]; then ok "$s" "$where, $state"; else bad "$s" "${state:-not loaded}"; fi
 done
 
+claude_source=""
+[[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]] && claude_source="$(head -n 1 "$USAGE_SOURCE_FILE")"
+case "$claude_source" in
+  otlp|sessions)
+    state="$(service_state "gui/$(id -u)" "$LABEL_PREFIX.usage")"
+    if [[ "$state" == running* ]]; then ok "claude code" "user agent, $claude_source, $state"; else bad "claude code" "${state:-not loaded} (source: $claude_source)"; fi ;;
+  *) ok "claude code" "off (barograph claude enable)" ;;
+esac
+
 built="$BAROGRAPH_HOME/exporter/.build/release/barograph-exporter"
 if [[ -f "$ROOT_EXPORTER_PLIST" && -f "$built" ]] && ! cmp -s "$built" "$ROOT_EXPORTER_BIN"; then
   bad "exporter" "root daemon runs an older build; update it: sudo $BAROGRAPH_HOME/scripts/install-root-exporter.sh"
@@ -50,7 +59,9 @@ latest() {   # <metric selector> -> seconds since the newest sample
 # Samples arrive every BAROGRAPH_INTERVAL seconds: allow three intervals (at least a minute).
 fresh="$(freshness_limit)"
 if local_curl -fsS "$vm/health" >/dev/null 2>&1; then
-  for pair in "telegraf:cpu_usage_active" "exporter:barograph_exporter_info" "process metrics:barograph_process_cpu_percent"; do
+  pairs=("telegraf:cpu_usage_active" "exporter:barograph_exporter_info" "process metrics:barograph_process_cpu_percent")
+  [[ "$claude_source" == otlp || "$claude_source" == sessions ]] && pairs+=("claude code:barograph_claude_collector_info")
+  for pair in "${pairs[@]}"; do
     name="${pair%%:*}"; metric="${pair#*:}"
     age="$(latest "$metric")"
     if [[ -n "$age" && "$age" -lt "$fresh" ]]; then ok "$name" "last sample ${age}s ago"
