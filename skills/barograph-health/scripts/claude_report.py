@@ -173,6 +173,8 @@ def build(hours, top):
     for (s, p, t), v in q.inc(P + "session_tokens_total", ("session", "project", "type")).items():
         sess_tok.setdefault((s, p), {})[t] = sess_tok.get((s, p), {}).get(t, 0) + v
     sess_cost = q.inc(P + "session_cost_usd_total", ("session", "project"))
+    # Requests without a session id count in the total only, so this is at most the total.
+    rep["totals"]["spend_in_sessions_usd"] = num(sum(sess_cost.values()), 4)
     proj_tok, proj_cost, proj_sessions = {}, {}, {}
     for (s, p), t in sess_tok.items():
         acc = proj_tok.setdefault(p, {})
@@ -261,6 +263,9 @@ def flags(r):
         f.append({"severity": sev, "topic": topic, "finding": msg})
 
     t, spend = r["totals"], r["totals"]["spend_usd"] or 0
+    if (t.get("spend_in_sessions_usd") or 0) > spend * 1.1 + 0.01:
+        add("info", "collector", "Per-session spend adds to $%.2f but the total is $%.2f: trust the totals, "
+            "not the per-session split, for this window" % (t["spend_in_sessions_usd"], spend))
     context = sum(t["tokens"].get(x, 0) for x in CONTEXT)
     col = r.get("collector", {})
     if (col.get("hours_covered") or r["window_hours"]) < r["window_hours"] * 0.9:

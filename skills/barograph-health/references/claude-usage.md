@@ -35,6 +35,9 @@ what should change". Read this before turning its flags into advice. Each flag's
   hard work: don't recommend a smaller model from that number alone.
 - **Sessions** are labelled by the first 8 characters of their id, projects by their
   folder name. They stay in the conversation: never put them in an issue or post.
+- **Per-session spend** (`spend_in_sessions_usd`) is at most the total: requests
+  without a session id count in the total only. When it is higher, the per-session
+  split is unreliable for that window (a flag says so); use the totals.
 - **Coverage.** `hours_covered` below the window means usage was turned on inside
   it: don't call a week's total low when only a day was recorded.
 

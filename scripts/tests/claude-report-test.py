@@ -120,6 +120,14 @@ class Report(unittest.TestCase):
                                             "tokens_total": 0, "cache_hit_rate": None})
         self.assertEqual([p["project"] for p in r["projects"]], ["web", "api"])
         self.assertTrue(any(f["topic"] == "sessions" for f in r["flags"]))
+        self.assertFalse(any("Per-session spend" in f["finding"] for f in r["flags"]))
+
+    def test_session_spend_above_the_total_is_called_out(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 1.0)]))
+        a.update(inc("session_cost_usd_total", [({"session": "abcd1234", "project": "web"}, 1.6)], ("session", "project")))
+        r = run(a)
+        self.assertTrue(any("Per-session spend adds to $1.60 but the total is $1.00" in f["finding"] for f in r["flags"]))
 
     def test_noisy_tools_are_flagged(self):
         a = collector()
