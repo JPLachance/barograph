@@ -509,11 +509,12 @@ to keep into `dashboards/generate.py`.
 
 CI (`.github/workflows/`) runs the security invariants and the mutation test,
 checks the dashboards and licenses, lints the scripts and workflows
-(shellcheck, zizmor), scans for secrets (TruffleHog) and code issues (CodeQL,
-Semgrep), and tracks the OpenSSF Scorecard. The macOS jobs (exporter build and
-tests, CodeQL for Swift, the end-to-end security test) cost ten times more, so
-they run only on pull requests that change the exporter, scripts or config, or
-on demand. `scripts/tests/local-ci.sh` runs all of it on your Mac. Tagged
+(shellcheck, zizmor), scans for secrets (TruffleHog) and code issues (Semgrep), and tracks the
+OpenSSF Scorecard. CodeQL (Swift, Python and GitHub Actions, extended queries)
+runs through GitHub's default code-scanning setup on every pull request and
+weekly; a ruleset blocks merging on its high-severity alerts. The macOS job
+(exporter build and tests, the end-to-end security test) is slower, so it runs
+only on pull requests that change the exporter, scripts or config, or on demand. `scripts/tests/local-ci.sh` runs all of it on your Mac. Tagged
 releases are built only from commits on `main`, and carry signed SLSA build
 provenance.
 
