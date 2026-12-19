@@ -43,7 +43,7 @@ and never point `core.hooksPath` at `.githooks`.
 - Recorded metrics are private. Issues, PRs and commits may contain aggregate
   numbers, never process lists or timelines.
 
-## Questions about a Mac's health or barograph' overhead
+## Questions about a Mac's health or barograph's overhead
 
 Follow `skills/barograph-health/SKILL.md`. On Macs with 16 GB of memory or less,
 recommend the README's memory-limited install (on-demand Grafana, 30 s interval).

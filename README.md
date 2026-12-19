@@ -270,7 +270,7 @@ Telegraf buffers the same way.
 
 ## What it costs your Mac
 
-Measured with barograph' own metrics on an M1 Max running ~900 processes, with the
+Measured with barograph's own metrics on an M1 Max running ~900 processes, with the
 root exporter enabled and dashboards closed:
 
 | | Total | Breakdown |
@@ -362,7 +362,7 @@ too expensive to keep running?"*
 
 The agent runs `skills/barograph-health/scripts/health_report.py` (standard-library
 Python, read-only), which summarises CPU, memory pressure, swap, thermals, disk,
-battery, sleep, the heaviest processes and barograph' own cost. The agent then explains
+battery, sleep, the heaviest processes and barograph's own cost. The agent then explains
 what is fine, ranks what to change, and calls out the readings that look alarming
 but are normal on macOS.
 
