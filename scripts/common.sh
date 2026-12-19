@@ -163,6 +163,7 @@ safe_to_purge() {
 # other than root or <ok-user> change a file: write, append, delete, add files
 # or folders, or change its attributes, permissions or owner. Mode bits do not
 # show ACLs, so a file can look root-only and still be replaceable.
+# shellcheck disable=SC2120  # ok-user is optional; install-root-exporter.sh's copy is called with it
 acl_writers() {   # [ok-user]
   awk -v ok="${1:-}" '
     NR == 1 || !/ allow / { next }
