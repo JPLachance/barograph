@@ -38,6 +38,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Install before CodeQL starts: its build tracer stays in the environment of
+      # later steps, and Homebrew refuses to run under it ("Cannot install under
+      # Rosetta 2 in ARM default prefix").
+      - name: Install VictoriaMetrics, Grafana and Telegraf
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: brew install victoriametrics grafana telegraf
       # CodeQL watches the build below, so one build serves both.
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
@@ -63,11 +71,6 @@ jobs:
           grep -q '^barograph_memory_used_bytes ' <<<"$out"
       - name: Security helper tests under macOS's own bash 3.2 (Linux covers bash 5)
         run: PATH="/bin:/usr/bin:$PATH" /bin/bash scripts/tests/common-test.sh
-      - name: Install VictoriaMetrics, Grafana and Telegraf
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: brew install victoriametrics grafana telegraf
       - name: End-to-end security test (barograph doctor against a real stack)
         run: scripts/tests/e2e-stack.sh
       - name: CodeQL findings fail the job (after every test has run)
