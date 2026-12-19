@@ -5,21 +5,41 @@ import Foundation
 /// that holds the token), so every length is checked against what is left, a
 /// varint is at most 10 bytes, groups are refused, and nothing recurses: the
 /// decoder only descends into the fixed OTLP message structure, and nested
-/// values (arrays, key-value lists) are skipped, never parsed.
+/// values (arrays, key-value lists) are skipped, never parsed. A request may hold
+/// at most `OTLP.maxItems` decoded items (see `DecodeBudget`).
 struct ProtoError: Error, Equatable {
     let reason: String
+}
+
+/// How many items (resources, metrics, points, records, attributes) one request
+/// may decode into. An empty submessage is 2 bytes on the wire but a struct of a
+/// hundred bytes or more once decoded, so without this cap a body under the size
+/// limit could still take hundreds of megabytes.
+final class DecodeBudget {
+    private(set) var left: Int
+    init(_ items: Int) { left = items }
+    func take() throws {
+        left -= 1
+        guard left >= 0 else { throw ProtoError(reason: "too many items in one request") }
+    }
 }
 
 struct ProtoReader {
     private let bytes: [UInt8]
     private var i: Int
     private let end: Int
+    /// Shared by every reader of one request, so the cap covers the whole body.
+    private let budget: DecodeBudget
 
-    init(_ bytes: [UInt8], _ range: Range<Int>? = nil) {
+    init(_ bytes: [UInt8], _ range: Range<Int>? = nil, budget: DecodeBudget = DecodeBudget(OTLP.maxItems)) {
         self.bytes = bytes
         i = range?.lowerBound ?? 0
         end = range?.upperBound ?? bytes.count
+        self.budget = budget
     }
+
+    /// Counts one decoded item against the request's budget.
+    func take() throws { try budget.take() }
 
     var atEnd: Bool { i >= end }
 
@@ -83,7 +103,7 @@ struct ProtoReader {
         }
     }
 
-    func sub(_ r: Range<Int>) -> ProtoReader { ProtoReader(bytes, r) }
+    func sub(_ r: Range<Int>) -> ProtoReader { ProtoReader(bytes, r, budget: budget) }
 
     func string(_ r: Range<Int>) -> String { String(decoding: bytes[r], as: UTF8.self) }
 }
@@ -125,6 +145,10 @@ enum OTLP {
     /// Longest attribute value kept while decoding; labels are cut shorter later.
     static let maxValueLength = 256
 
+    /// Most items one request may decode into. Claude Code sends at most a few
+    /// thousand (a log batch is up to 512 records of about 30 attributes each).
+    static let maxItems = 100_000
+
     /// ExportMetricsServiceRequest: only Sum metrics (Claude Code's counters).
     static func decodeMetrics(_ bytes: [UInt8]) throws -> [ResourceMetrics] {
         var out: [ResourceMetrics] = []
@@ -149,6 +173,7 @@ enum OTLP {
 
     private static func resourceMetrics(_ m: ProtoReader) throws -> ResourceMetrics {
         var m = m, out = ResourceMetrics()
+        try m.take()
         while let (f, w) = try m.next() {
             switch (f, w) {
             case (1, 2): out.resource = try resource(m.sub(try m.lengthDelimited()))
@@ -168,6 +193,7 @@ enum OTLP {
     /// A Metric, if it is a Sum; other kinds (gauges, histograms) are skipped.
     private static func metric(_ m: ProtoReader) throws -> SumMetric? {
         var m = m, out = SumMetric(), isSum = false
+        try m.take()
         while let (f, w) = try m.next() {
             switch (f, w) {
             case (1, 2): out.name = clip(m.string(try m.lengthDelimited()))
@@ -189,6 +215,7 @@ enum OTLP {
 
     private static func numberPoint(_ p: ProtoReader) throws -> NumberPoint {
         var p = p, out = NumberPoint()
+        try p.take()
         while let (f, w) = try p.next() {
             switch (f, w) {
             case (7, 2): try keyValue(p.sub(try p.lengthDelimited()), into: &out.attributes)
@@ -203,6 +230,7 @@ enum OTLP {
 
     private static func resourceLogs(_ m: ProtoReader) throws -> ResourceLogs {
         var m = m, out = ResourceLogs()
+        try m.take()
         while let (f, w) = try m.next() {
             switch (f, w) {
             case (1, 2): out.resource = try resource(m.sub(try m.lengthDelimited()))
@@ -221,6 +249,7 @@ enum OTLP {
 
     private static func logRecord(_ r: ProtoReader) throws -> LogRecord {
         var r = r, out = LogRecord()
+        try r.take()
         while let (f, w) = try r.next() {
             switch (f, w) {
             case (5, 2): out.body = try anyValue(r.sub(try r.lengthDelimited()))
@@ -242,6 +271,7 @@ enum OTLP {
 
     private static func keyValue(_ kv: ProtoReader, into attributes: inout Attributes) throws {
         var kv = kv, key: String?, value: String?
+        try kv.take()
         while let (f, w) = try kv.next() {
             switch (f, w) {
             case (1, 2): key = clip(kv.string(try kv.lengthDelimited()))

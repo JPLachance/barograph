@@ -121,6 +121,8 @@ mutations=(
   "exporter/Sources/barograph-usage/OTLPServer.swift|s/guard constantTimeEqual(head.headers\[tokenHeader\] ?? \"\", token) else {/guard true else {/"
   "exporter/Sources/barograph-usage/OTLPServer.swift|s/static let maxBodyBytes = 4 << 20/static let maxBodyBytes = Int.max/"
   "exporter/Sources/barograph-usage/OTLPServer.swift|s/static let maxConnections = 16/static let maxConnections = 100_000/"
+  "exporter/Sources/barograph-usage/Protobuf.swift|s/static let maxItems = 100_000/static let maxItems = Int.max/"
+  "exporter/Sources/barograph-usage/Protobuf.swift|s/guard left >= 0 else {/guard true else {/"
   "exporter/Sources/barograph-usage/OTLPServer.swift|s/default: text = \"Error\"/default: text = \"Error\"; _ = \"Access-Control-Allow-Origin: *\"/"
   "exporter/Sources/barograph-usage/OTLPIngest.swift|s/a\[\"skill.name\"\]/a[\"user.email\"]/"
   "exporter/Sources/barograph-usage/UsageStore.swift|s/static let maxSeriesPerFamily = 2000/static let maxSeriesPerFamily = Int.max/"
@@ -136,6 +138,8 @@ mutations=(
   "scripts/claude_settings.py|s/if stat.S_ISLNK(st.st_mode):/if False:/"
   "scripts/claude_settings.py|s/claude_dir = claude_folder(a.claude_dir)/claude_dir = a.claude_dir/"
   "scripts/claude_settings.py|s/os.replace(tmp, path)/shutil.copyfile(tmp, path)/"
+  "scripts/claude_settings.py|s/if keys or file_state(settings_path(claude_dir)) != seen:/if keys:/"
+  "scripts/claude_settings.py|s/if file_state(path) != expect:/if False:/"
   "scripts/claude_settings.py|s/os.O_EXCL | os.O_NOFOLLOW, 0o600/os.O_EXCL | os.O_NOFOLLOW, 0o644/"
   "scripts/claude.sh|s/3) mode=sessions/3) mode=otlp/"
   "scripts/claude.sh|s/settings disable || die/true || die/"
@@ -144,6 +148,7 @@ mutations=(
   "scripts/install.sh|s/--otlp-token-file \"\$OTLP_TOKEN_FILE\"/--otlp-token \"\$(<\"\$OTLP_TOKEN_FILE\")\"/"
   "scripts/doctor.sh|s/Host: attacker.example:\$BAROGRAPH_OTLP_PORT/Host: 127.0.0.1:\$BAROGRAPH_OTLP_PORT/"
   "scripts/uninstall.sh|s/as_user=(sudo -u \"\$SUDO_USER\")/as_user=()/"
+  "scripts/uninstall.sh|s/ rm -f -- \"\$USAGE_SOURCE_FILE\" \"\$USAGE_DIR\/reader-state.json\"$/ :/"
 )
 
 copy_repo() {

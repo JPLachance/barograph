@@ -261,7 +261,20 @@ def detect(claude_dir, port, root="/", environ=None, launchd=None):
     return found
 
 
-def write_settings(claude_dir, data):
+def file_state(path):
+    """What settings.json is right now (None if missing): Claude Code, /config or a
+    company tool can rewrite it while barograph reads, checks and rewrites it."""
+    try:
+        with open(path, "rb") as f:
+            st = os.fstat(f.fileno())
+            return (st.st_ino, st.st_size, st.st_mtime_ns, f.read(MAX_BYTES + 1))
+    except FileNotFoundError:
+        return None
+
+
+def write_settings(claude_dir, data, expect):
+    """Replaces settings.json with data, unless it changed since `expect`
+    (file_state): another writer's endpoint or keys are never overwritten."""
     path = settings_path(claude_dir)
     tmp = "%s.barograph-%d.tmp" % (path, os.getpid())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -271,6 +284,8 @@ def write_settings(claude_dir, data):
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
+        if file_state(path) != expect:
+            raise Refused("%s changed while barograph was updating it: nothing was written, run the command again" % path)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -307,20 +322,28 @@ def enable(claude_dir, port, token, root="/", environ=None, launchd=None):
     if found:
         return found
     token = check_token(token)
+    seen = file_state(settings_path(claude_dir))
     data = load_settings(claude_dir)
     env = dict(settings_env(data))
+    # The file read here is the one that gets rewritten: check it, not only the
+    # one detect() read a moment ago.
+    keys = foreign_keys(env, port)
+    if keys or file_state(settings_path(claude_dir)) != seen:
+        return detect(claude_dir, port, root, environ, launchd) or [
+            "%s changed while barograph was reading it: run the command again" % settings_path(claude_dir)]
     want = ours(port, token)
     if all(env.get(k) == v for k, v in want.items()):
         return []
     backup(claude_dir)
     env.update(want)
     data["env"] = env
-    write_settings(claude_dir, data)
+    write_settings(claude_dir, data, seen)
     return []
 
 
 def disable(claude_dir):
     """Removes the keys that still hold barograph's values. Returns their names."""
+    seen = file_state(settings_path(claude_dir))
     data = load_settings(claude_dir)
     env = settings_env(data)
     if not env:
@@ -338,7 +361,7 @@ def disable(claude_dir):
         data["env"] = env
     else:
         data.pop("env", None)
-    write_settings(claude_dir, data)
+    write_settings(claude_dir, data, seen)
     return drop
 
 

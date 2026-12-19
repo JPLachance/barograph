@@ -177,6 +177,41 @@ class Enable(Base):
         self.assertNotEqual(self.enable(environ=dict(COMPANY)), [], "settings.json would win over the shell's collector")
         self.assertFalse(os.path.exists(self.settings))
 
+    def test_a_setup_written_while_enabling_is_never_overwritten(self):
+        """Claude Code, /config or a company tool can write settings.json between
+        barograph's check and its write: that file wins, untouched."""
+        for when in ("after the check", "just before the write"):
+            self.write_settings({"model": "opus"})
+            real_load, real_state = cs.load_settings, cs.file_state
+            calls = []
+
+            def company_writes(*a, **k):
+                self.write_settings({"model": "opus", "env": dict(COMPANY)})
+                os.utime(self.settings, ns=(1, 1))   # a new mtime even on coarse clocks
+
+            def load(*a, **k):
+                data = real_load(*a, **k)
+                if when == "after the check":
+                    company_writes()
+                return data
+
+            def state(path):
+                calls.append(path)
+                if when == "just before the write" and len(calls) == 3:
+                    company_writes()
+                return real_state(path)
+
+            cs.load_settings, cs.file_state = load, state
+            try:
+                result = self.enable()
+            except cs.Refused as e:
+                result = [str(e)]
+            finally:
+                cs.load_settings, cs.file_state = real_load, real_state
+            self.assertNotEqual(result, [], when)
+            self.assertEqual(self.read_settings(), {"model": "opus", "env": dict(COMPANY)}, when)
+            self.assertEqual([n for n in os.listdir(self.claude) if n.endswith(".tmp")], [], when)
+
     def test_refuses_links_and_broken_files(self):
         target = os.path.join(self.tmp.name, "dotfiles-settings.json")
         with open(target, "w") as f:
@@ -224,6 +259,14 @@ class Disable(Base):
         self.assertEqual(self.read_settings(), {"model": "opus", "env": {"BASH_DEFAULT_TIMEOUT_MS": "60000"}})
         self.assertEqual(cs.disable(self.claude), [])
         self.assertEqual(self.status(), 5)
+
+    def test_a_change_while_disabling_is_never_overwritten(self):
+        self.enable()
+        seen = cs.file_state(self.settings)
+        self.write_settings({"model": "sonnet", "env": cs.ours(PORT, TOKEN)})
+        with self.assertRaises(cs.Refused):
+            cs.write_settings(self.claude, {}, seen)
+        self.assertEqual(self.read_settings()["model"], "sonnet")
 
     def test_drops_an_empty_env_block(self):
         self.enable()

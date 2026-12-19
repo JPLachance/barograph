@@ -21,28 +21,28 @@ P = "barograph_claude_"
 W = "24h"
 
 
-class FakeVM:
-    """Answers exact queries from a table; every other query has no data."""
-    answers = {}
-    auth = "Basic x"
+REAL_VM = cr.VM
+
+
+class FakeVM(REAL_VM):
+    """health_report's client with the HTTP request replaced: exact queries are
+    answered from a table, those in `failing` raise, every other one has no data."""
+    answers, failing = {}, set()
 
     def __init__(self, port, netrc_path):
-        self.queries = []
+        self.auth = "Basic x"
 
-    def vector(self, q):
-        self.queries.append(q)
-        return self.answers.get(q, [])
-
-    def scalar(self, q):
-        v = self.vector(q)
-        return v[0][1] if v else None
-
-    def matrix(self, q, start, step):
-        return []
+    def _get(self, path, params):
+        q = params["query"]
+        if q in self.failing:
+            raise TimeoutError("timed out")
+        if path == "/api/v1/query_range":
+            return []
+        return [{"metric": labels, "value": [0, str(v)]} for labels, v in self.answers.get(q, [])]
 
 
-def run(answers, hours=24):
-    FakeVM.answers = answers
+def run(answers, hours=24, failing=()):
+    FakeVM.answers, FakeVM.failing = answers, set(failing)
     cr.VM, cr.locate = FakeVM, lambda: {"port": "18428", "var": cr.Path("/nonexistent")}
     return cr.build(hours, 10)
 
@@ -64,6 +64,19 @@ class Report(unittest.TestCase):
         r = run({})
         self.assertIn("barograph claude status", r["error"])
         self.assertIn("**Error:**", cr.to_markdown(r))
+
+    def test_an_unreachable_victoriametrics_is_not_reported_as_no_usage(self):
+        r = run({}, failing={"last_over_time(%scollector_info[%s])" % (P, W)})
+        self.assertIn("did not answer (TimeoutError)", r["error"])
+
+    def test_a_failed_query_marks_the_report_incomplete_instead_of_zero(self):
+        a = collector()
+        cost = "sum (increase(%scost_usd_total[%s]))" % (P, W)
+        r = run(a, failing={cost})
+        self.assertIn("1 of the report's queries failed (TimeoutError)", r["incomplete"])
+        self.assertTrue(any(f["severity"] == "high" and "queries failed" in f["finding"] for f in r["flags"]))
+        self.assertIn("**Incomplete:**", cr.to_markdown(r))
+        self.assertNotIn("incomplete", run(a))
 
     def test_collector_alone_renders_without_dividing_by_zero(self):
         r = run(collector())

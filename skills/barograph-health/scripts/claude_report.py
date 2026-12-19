@@ -91,12 +91,25 @@ def build(hours, top):
         vm = VM(loc["port"], loc["var"] / "secrets/vm.netrc")
     except ValueError as e:
         return {"window_hours": hours, "error": "%s. Fix BAROGRAPH_VM_PORT, then run `barograph doctor`." % e}
+    # health_report's client answers a failed query with no data; count failures so
+    # that a timeout or an error never reads as zero usage.
+    failures = []
+    real_get = vm._get
+
+    def counted_get(path, params):
+        try:
+            return real_get(path, params)
+        except Exception as e:
+            failures.append(type(e).__name__)
+            raise
+    vm._get = counted_get
     q = Q(vm, hours)
     rep = {"window_hours": hours, "generated": time.strftime("%Y-%m-%d %H:%M %Z")}
 
     info = vm.vector("last_over_time(%scollector_info[%s])" % (P, q.W))
     if not info:
         why = "the password file is missing or unreadable" if vm.auth is None else \
+            "VictoriaMetrics did not answer (%s): run `barograph status`" % failures[0] if failures else \
             "Claude Code usage is off or recorded nothing in this window"
         rep["error"] = ("No Claude Code usage in barograph's VictoriaMetrics on 127.0.0.1:%s (%s). "
                         "Run `barograph claude status`; `barograph claude enable` turns it on." % (loc["port"], why))
@@ -228,6 +241,8 @@ def build(hours, top):
         "errors_by_status": {k: int(v) for k, v in errors.items() if v > 0},
         "error_rate": num(ratio(sum(errors.values()), requests + sum(errors.values())), 3),
         "refusals": int(q.inc(P + "api_refusals_total")),
+        # Responses whose stream broke or that Claude Code stopped reading.
+        "responses_cut_short": int(q.inc(P + "api_requests_total", where='outcome=~"failed|cancelled"')),
         "latency_p50_s": num(q.quantile(P + "api_request_seconds", 0.5), 2),
         "latency_p95_s": num(q.quantile(P + "api_request_seconds", 0.95), 2),
         "ttft_p50_s": num(q.quantile(P + "api_ttft_seconds", 0.5), 2),
@@ -250,6 +265,10 @@ def build(hours, top):
     # Names past barograph-usage's caps (2,000 series per metric, 200 new sessions a
     # day) are counted under "_other": the rankings above can't name them.
     rep["collector"]["samples_folded"] = int(q.inc(P + "series_folded_total"))
+    if failures:
+        rep["incomplete"] = ("%d of the report's queries failed (%s): numbers can be missing or too low. "
+                             "Run it again; if it keeps failing, run `barograph status`."
+                             % (len(failures), ", ".join(sorted(set(failures)))))
     rep["flags"] = flags(rep)
     return rep
 
@@ -263,6 +282,8 @@ def flags(r):
         f.append({"severity": sev, "topic": topic, "finding": msg})
 
     t, spend = r["totals"], r["totals"]["spend_usd"] or 0
+    if r.get("incomplete"):
+        add("high", "collector", r["incomplete"])
     if (t.get("spend_in_sessions_usd") or 0) > spend * 1.1 + 0.01:
         add("info", "collector", "Per-session spend adds to $%.2f but the total is $%.2f: trust the totals, "
             "not the per-session split, for this window" % (t["spend_in_sessions_usd"], spend))
@@ -350,8 +371,10 @@ def table(rows):
 def to_markdown(r):
     if "error" in r:
         return "# barograph Claude Code usage\n\n**Error:** %s\n" % r["error"]
-    out = ["# barograph Claude Code usage: last %g h (generated %s)" % (r["window_hours"], r["generated"]),
-           "", "Costs are Claude Code's estimates (list price unless an organization set modelPricing).", "", "## flags (mechanical first pass)"]
+    out = ["# barograph Claude Code usage: last %g h (generated %s)" % (r["window_hours"], r["generated"]), ""]
+    if r.get("incomplete"):
+        out += ["**Incomplete:** " + r["incomplete"], ""]
+    out += ["Costs are Claude Code's estimates (list price unless an organization set modelPricing).", "", "## flags (mechanical first pass)"]
     out += ["- [%s] %s: %s" % (x["severity"], x["topic"], x["finding"]) for x in r["flags"]] or ["- none"]
     out += ["", "## collector"] + ["- %s: %s" % (k, fmt(v)) for k, v in r["collector"].items()]
     out += ["", "## totals"] + ["- %s: %s" % (k, ", ".join("%s=%s" % (a, fmt(b)) for a, b in v.items())

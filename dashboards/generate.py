@@ -474,7 +474,8 @@ def hourly(panel, points=56):
     panel["maxDataPoints"] = points
     panel["fieldConfig"]["defaults"]["custom"]["barAlignment"] = 1
     for t in panel["targets"]:
-        assert "[$__interval])" in t["expr"], t["expr"]
+        if "[$__interval])" not in t["expr"]:
+            raise ValueError("hourly panel without [$__interval]: " + t["expr"])
         t["expr"] = t["expr"].replace("[$__interval])", "[$__interval] offset -$__interval)")
     return panel
 

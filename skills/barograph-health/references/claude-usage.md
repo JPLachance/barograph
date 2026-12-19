@@ -40,6 +40,9 @@ what should change". Read this before turning its flags into advice. Each flag's
   split is unreliable for that window (a flag says so); use the totals.
 - **Coverage.** `hours_covered` below the window means usage was turned on inside
   it: don't call a week's total low when only a day was recorded.
+- **Incomplete reports.** When `incomplete` is set, some queries to
+  VictoriaMetrics failed and their numbers are missing or too low: say so, and
+  draw no conclusion from a zero until a rerun completes.
 
 ## Metrics
 
@@ -163,8 +166,11 @@ same call; an allow rule in `/permissions` stops repeated prompts for a safe one
 
 ### api, collector
 
-API errors are retries, rarely a cost lever. Collector flags: run
-`barograph claude status` and `barograph doctor`.
+API errors are retries, rarely a cost lever. `error_rate` is the share of requests that
+failed (`api_error` events, which Claude Code logs apart from answered requests);
+`responses_cut_short` counts answers whose stream failed or was cancelled, which
+Claude Code logs as answered.
+Collector flags: run `barograph claude status` and `barograph doctor`.
 
 ## Claude Code's own views
 

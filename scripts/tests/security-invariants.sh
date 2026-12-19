@@ -224,6 +224,8 @@ require $US/OTLPServer.swift 'guard type == "application/x-protobuf" else' "a we
 require $US/OTLPServer.swift 'guard constantTimeEqual(head.headers[tokenHeader] ?? "", token) else {' "any program can write fake usage"
 require $US/OTLPServer.swift 'static let maxBodyBytes = 4 << 20' "unbounded memory from one request"
 require $US/OTLPServer.swift 'static let maxConnections = 16' "unbounded threads from a connection flood"
+require $US/Protobuf.swift 'static let maxItems = 100_000' "a small request decodes into hundreds of megabytes"
+require $US/Protobuf.swift 'guard left >= 0 else { throw ProtoError(reason: "too many items in one request") }' "a small request decodes into hundreds of megabytes"
 forbid $US/OTLPServer.swift 'Access-Control-Allow' "web pages could send data or read answers (CORS)"
 for f in $US/OTLPIngest.swift $US/ClaudeUsage.swift $US/SessionReader.swift; do
   forbid "$f" '"(user\.(email|id|account_uuid|account_id)|organization\.id|prompt\.id|prompt|cwd|gitBranch)"' "personal data or content becomes labels kept for the retention period"
@@ -242,6 +244,8 @@ require $CS 'remote-settings.json' "a company's server-managed settings go unnot
 require $CS 'claude_dir = claude_folder(a.claude_dir)' "barograph changes settings outside your home folder"
 require $CS 'if stat.S_ISLNK(st.st_mode):' "the token is written through a link, into a dotfiles repository"
 require $CS 'os.replace(tmp, path)' "a crash leaves Claude Code with half a settings file"
+require $CS 'if keys or file_state(settings_path(claude_dir)) != seen:' "barograph overwrites a telemetry setup written while it checks Claude Code's settings"
+require $CS 'if file_state(path) != expect:' "barograph overwrites a telemetry setup written while it updates Claude Code's settings"
 require $CS 'os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600' "the token is readable by other accounts"
 CL=scripts/claude.sh
 require $CL '3) mode=sessions' "barograph takes Claude Code's export from another setup"
@@ -251,6 +255,7 @@ require $C 'path_setting_ok "$BAROGRAPH_CLAUDE_DIR" || die' "an unvalidated Clau
 require $I '--otlp-token-file "$OTLP_TOKEN_FILE"' "the receiver accepts data without a token"
 require scripts/doctor.sh '-H "Host: attacker.example:$BAROGRAPH_OTLP_PORT"' "doctor no longer checks the receiver's DNS-rebinding protection"
 require $U 'as_user=(sudo -u "$SUDO_USER")' "under sudo, uninstall edits Claude Code's settings as root"
+require $U 'rm -f -- "$USAGE_SOURCE_FILE" "$USAGE_DIR/reader-state.json"' "a later install turns Claude Code usage back on after an uninstall"
 
 # --- CI and repository -----------------------------------------------------------
 for wf in .github/workflows/*.yml; do

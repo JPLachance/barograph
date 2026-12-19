@@ -142,6 +142,39 @@ func exposition(_ usage: ClaudeUsage) -> String {
         }
     }
 
+    /// Repeated empty submessages (2 bytes each) decode into structs a hundred
+    /// times larger, so each request has a budget of decoded items.
+    @Test func aRequestWithTooManyItemsIsRefused() throws {
+        func empties(_ tag: UInt8, _ n: Int) -> PB {
+            var m = PB()
+            for _ in 0..<n { m.bytes += [tag, 0x00] }
+            return m
+        }
+        func metrics(points: Int) -> [UInt8] {
+            var metric = PB(); metric.string(1, "claude_code.token.usage"); metric.message(7, empties(0x0A, points))
+            var scope = PB(); scope.message(2, metric)
+            var rm = PB(); rm.message(2, scope)
+            var req = PB(); req.message(1, rm)
+            return req.bytes
+        }
+        let tooMany = ProtoError(reason: "too many items in one request")
+        // One resource, one metric and the points.
+        #expect(try OTLP.decodeMetrics(metrics(points: OTLP.maxItems - 2))[0].sums[0].points.count == OTLP.maxItems - 2)
+        #expect(throws: tooMany) { try OTLP.decodeMetrics(metrics(points: OTLP.maxItems - 1)) }
+
+        // Attributes count too, and the budget covers the whole request.
+        var rec = PB(); rec.bytes = empties(0x32, OTLP.maxItems / 2).bytes
+        var scope = PB(); scope.message(2, rec)
+        var rl = PB(); rl.message(2, scope)
+        var one = PB(); one.message(1, rl)
+        #expect(try OTLP.decodeLogs(one.bytes)[0].records.count == 1)
+        var two = one; two.message(1, rl)
+        #expect(throws: tooMany) { try OTLP.decodeLogs(two.bytes) }
+
+        // The next request starts with a full budget.
+        #expect(try OTLP.decodeMetrics(PB.metrics("claude_code.token.usage", [([("model", "m")], 1, 1)])).count == 1)
+    }
+
     @Test func longValuesAreCut() throws {
         let body = PB.metrics("claude_code.token.usage", [([("model", String(repeating: "x", count: 100_000))], 1, 1)])
         let v = try OTLP.decodeMetrics(body)[0].sums[0].points[0].attributes["model"]!
