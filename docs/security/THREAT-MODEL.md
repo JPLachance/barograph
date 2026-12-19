@@ -142,7 +142,7 @@ Status: **fixed** = changed in this review and guarded by tests;
 | S5 | The password on curl's command line | **fixed**: `--netrc-file`; CI forbids `curl -u` |
 | S6 | `uninstall --purge` deleted any folder under the home folder that `BAROGRAPH_VAR`/`BAROGRAPH_LOGS` named, including the home folder itself (`BAROGRAPH_VAR=~/`) or a shared folder such as `~/Library/Logs` | **fixed**: links resolved, the folder must be strictly inside the home folder and be a default barograph folder or carry the marker `install.sh` writes into folders it creates; under sudo the deletion runs as the user; tests cover each case |
 | S7 | `~/.config/barograph/paths.env` (where the folders are) is user-writable and the root installer and uninstaller read it | **accepted**: read with an allow-list (`BAROGRAPH_VAR`, `BAROGRAPH_LOGS`, absolute paths only), never executed. Root only reads the password through it, which must be owned by the user and pass the content check, and `--purge` deletes as the user, so pointing it elsewhere gains nothing the user did not already have |
-| S8 | **Proxies from the environment**: `vm_curl` and the health report honored `http_proxy`/`ALL_PROXY`, so a proxy set by any program running as the user received the VictoriaMetrics password (security review, 2026-12) | **fixed**: `curl --noproxy '*'` for every request to this Mac (`local_curl`), a proxy-less opener and a validated port in the health report; invariant and behaviour test |
+| S8 | **Proxies from the environment**: `vm_curl` and the health report honored `http_proxy`/`ALL_PROXY`, so a proxy set by any program running as the user received the VictoriaMetrics password (security review, 2026-12) | **fixed**: `curl --noproxy '*'` for every request to this Mac (`local_curl`), a proxy-less opener and a validated port in the health report, which the skill's other scripts (`query.py`, `claude_report.py`) must use; invariant and behaviour test |
 
 ### 7. Build, CI and release (supply chain)
 
@@ -189,7 +189,7 @@ listener (T3).
 | Layer | What it proves | Where it runs |
 |---|---|---|
 | `scripts/tests/security-invariants.sh` | Every measure above is still in the config and scripts | pre-commit (a copy installed from `main`), CI |
-| `scripts/tests/mutation-test.sh` | Removing any one of 126 measures makes the invariants fail | CI |
+| `scripts/tests/mutation-test.sh` | Removing any one of 127 measures makes the invariants fail | CI |
 | `scripts/tests/common-test.sh` | Validation, secrets, `install.env`, `paths.env`, the purge guard, XML escaping, ACL parsing and proxy bypass, with hostile input | CI, `local-ci.sh` |
 | `scripts/tests/claude-settings-test.py` | `barograph claude` never takes the export from another setup (managed settings, MDM, shell, launchd, foreign keys), changes only its six keys, refuses links and broken files | CI, `local-ci.sh` |
 | `scripts/tests/sbom-audit-test.py` | The license gate classifies SPDX expressions (AND/OR/WITH, parentheses, malformed input) conservatively | CI |

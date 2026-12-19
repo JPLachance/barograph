@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True   # leave no __pycache__ in the skill folder
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from health_report import VM, locate  # noqa: E402
 

@@ -238,6 +238,13 @@ imported.
 The cost is Claude Code's own estimate at API prices. On a Pro or Max plan it shows
 what the same work would cost on the API, not what you pay.
 
+To find what to change, ask an agent that has the
+[health check skill](#ask-an-ai-agent-about-your-mac): *"Where did my Claude Code
+tokens go this week, and what should I change?"* Its report ranks spend by model,
+subagent, skill, MCP server, tool output, project and session, flags cache
+rebuilds, oversized contexts and spend while you were away, and points each one at
+the Claude Code habit or setting that addresses it.
+
 ### On-demand Grafana (recommended on a MacBook Air)
 
 Grafana uses about half of the stack's CPU and most of its wakeups, even with no
@@ -403,14 +410,17 @@ metric, open Explore and use the metrics browser.
 `skills/barograph-health` is an [Agent Skill](https://agentskills.io): a folder with
 instructions and a script that teach an AI agent to read your barograph history and
 answer questions like *"How has my Mac been doing the past 48 hours? Anything I
-should change?"*, *"What made it busy yesterday at 3 pm?"* or *"Is barograph itself
-too expensive to keep running?"*
+should change?"*, *"What made it busy yesterday at 3 pm?"*, *"Is barograph itself
+too expensive to keep running?"* or, with Claude Code usage on, *"Where do my Claude
+Code tokens go?"*
 
 The agent runs `skills/barograph-health/scripts/health_report.py` (standard-library
 Python, read-only), which summarises CPU, memory pressure, swap, thermals, disk,
 battery, sleep, the heaviest processes and barograph's own cost. The agent then explains
 what is fine, ranks what to change, and calls out the readings that look alarming
-but are normal on macOS.
+but are normal on macOS. For Claude Code, it runs `claude_report.py` in the same
+folder and follows `references/claude-usage.md`, which maps each finding to the
+command or setting from Claude Code's documentation.
 
 The skill needs an agent that runs **on this Mac** with a shell, because barograph only
 listens on `127.0.0.1`. Cloud chat apps can't reach it.
@@ -529,6 +539,7 @@ cd exporter && swift test                                                      #
 scripts/tests/security-invariants.sh                                           # security measures all in place
 scripts/tests/e2e-stack.sh                                                     # end-to-end security test
 python3 -I skills/barograph-health/scripts/health_report.py --hours 24            # health report from live data
+python3 -I skills/barograph-health/scripts/claude_report.py --hours 168           # Claude Code usage report from live data
 scripts/tests/local-ci.sh                                                      # every CI check, on this Mac
 git show main:scripts/install-hooks.sh | bash -s                                # install the pre-commit hook (main's installer)
 ```

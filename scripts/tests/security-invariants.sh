@@ -183,6 +183,11 @@ HR=skills/barograph-health/scripts/health_report.py
 require $HR 'urllib.request.ProxyHandler({})' "the health report sends the VictoriaMetrics password through a proxy from the environment"
 forbid $HR 'urlopen\(' "the health report must use NO_PROXY_OPENER (no proxy)"
 require $HR 'self.base = "http://127.0.0.1:%d" % int(port)' "the password can be sent to a host other than this Mac"
+# The skill's other scripts reach VictoriaMetrics only through that client.
+for f in skills/barograph-health/scripts/query.py skills/barograph-health/scripts/claude_report.py; do
+  require "$f" 'from health_report import VM, locate' "the skill's scripts must use health_report's client (no proxy, 127.0.0.1 only)"
+  forbid "$f" 'urllib|urlopen|http\.client|socket' "a skill script with its own HTTP client can send the password through a proxy or off the Mac"
+done
 
 # --- Exporter ------------------------------------------------------------------
 P=exporter/Package.swift

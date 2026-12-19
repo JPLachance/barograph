@@ -82,6 +82,7 @@ mutations=(
   "scripts/status.sh|s/local_curl -fsS/curl -fsS/"
   "skills/barograph-health/scripts/health_report.py|s/NO_PROXY_OPENER.open(req/urllib.request.urlopen(req/"
   "skills/barograph-health/scripts/health_report.py|s/self.base = \"http:\/\/127.0.0.1:%d\" % int(port)/self.base = \"http:\/\/127.0.0.1:%s\" % port/"
+  "skills/barograph-health/scripts/claude_report.py|s/^from health_report import VM, locate/import urllib.request; from health_report import VM, locate/"
   # Root-run scripts: fixed interpreter and PATH; ACL-aware checks.
   "scripts/install-root-exporter.sh|1s|^#!/bin/bash|#!/usr/bin/env bash|"
   "scripts/install-root-exporter.sh|s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin$|:|"

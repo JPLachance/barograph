@@ -19,6 +19,10 @@ change is listed under **Changed**.
   `barograph claude disable`, `barograph claude status`, and Claude Code checks in
   `barograph status` and `barograph doctor`.
 - Settings `BAROGRAPH_OTLP_PORT` and `BAROGRAPH_CLAUDE_DIR`.
+- The health check skill answers "where do my Claude Code tokens go?": a new
+  read-only `claude_report.py` ranks spend and flags what to change, and
+  `references/claude-usage.md` maps each flag to the habit or setting from Claude
+  Code's documentation.
 
 ### Changed
 

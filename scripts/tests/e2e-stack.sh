@@ -141,6 +141,11 @@ done
 grew="$(vm_curl -fs "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/query" \
           --data-urlencode 'query=sum(increase(barograph_claude_tokens_total{model="claude-e2e",type="output"}[10m]))' || true)"
 [[ "$grew" == *'"42"'* ]] || { echo "increase() misses the first value of a new Claude Code series: $grew"; exit 1; }
+# The skill's usage report finds the same 42 tokens through its read-only client.
+report="$(BAROGRAPH_VAR="$BAROGRAPH_VAR" python3 -I "$repo/skills/barograph-health/scripts/claude_report.py" --hours 1 --json)" \
+  || { echo "claude_report.py failed: $report"; exit 1; }
+python3 -I -c 'import json, sys; assert json.load(sys.stdin)["totals"]["tokens"]["output"] == 42' <<<"$report" \
+  || { echo "claude_report.py does not see the 42 output tokens: $report"; exit 1; }
 echo "barograph-usage: Claude Code's export is recorded, and refused without the token"
 
 BAROGRAPH_DOCTOR_SKIP_HOST=1 "$repo/scripts/doctor.sh"
