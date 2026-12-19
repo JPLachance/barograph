@@ -98,7 +98,7 @@ mutations=(
   "README.md|s|^git show main:scripts/install-hooks.sh \| bash -s |git config core.hooksPath .githooks|"
   ".githooks/pre-commit|s|Install it with: git show main:scripts/install-hooks.sh \| bash -s|Install it with: scripts/install-hooks.sh|"
   # Workflows: no write token on pull requests; releases only from main.
-  ".github/workflows/codeql.yml|s/actions: read # CodeQL/security-events: write # CodeQL/"
+  ".github/workflows/ci.yml|s/contents: read/security-events: write/"
   ".github/workflows/release.yml|s/git merge-base --is-ancestor/true/"
   # Exporter and SBOM audit.
   "exporter/Sources/barograph-exporter/ProcessCollector.swift|s/let kept = min(live.count, Self.maxScannedPids)/let kept = live.count/"
