@@ -28,31 +28,18 @@ concurrency:
 
 jobs:
   exporter:
-    name: Exporter (build, unit tests, CodeQL Swift, end-to-end security test)
+    name: Exporter (build, unit tests, end-to-end security test)
     runs-on: macos-15
     timeout-minutes: 40
     permissions:
       contents: read
-      actions: read # CodeQL reads the workflow run (required on private repositories)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # CodeQL watches the build below, so one build serves both.
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          languages: swift
-          build-mode: manual
-          queries: security-extended
       - name: Build (warnings are errors)
         working-directory: exporter
         run: swift build -c release -Xswiftc -warnings-as-errors
-      # Analyse right after the build, so the test builds are not traced too.
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          category: /language:swift
-          upload: never
-          output: sarif-results
       - name: Unit tests (label escaping, push target, secret files)
         working-directory: exporter
         run: swift test
@@ -70,7 +57,36 @@ jobs:
         run: brew install victoriametrics grafana telegraf
       - name: End-to-end security test (barograph doctor against a real stack)
         run: scripts/tests/e2e-stack.sh
-      - name: CodeQL findings fail the job (after every test has run)
+
+  # CodeQL runs in its own job: after codeql-action/init, later steps of the same
+  # job run under its x86_64 tracer (Rosetta 2), where Homebrew refuses to install
+  # and the end-to-end test would not test the real arm64 stack.
+  codeql-swift:
+    name: CodeQL (Swift)
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read # CodeQL reads the workflow run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: swift
+          build-mode: manual
+          queries: security-extended
+      - name: Build (traced by CodeQL)
+        working-directory: exporter
+        run: swift build -c release -Xswiftc -warnings-as-errors
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:swift
+          upload: never
+          upload-database: false
+          output: sarif-results
+      - name: CodeQL findings fail the job
         run: |
           filter='.runs[].results[] | select(.level == "error" or .level == "warning")'
           jq -r "$filter | \"\(.ruleId): \(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine // 0) \(.message.text)\"" sarif-results/*.sarif
