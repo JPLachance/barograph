@@ -147,6 +147,23 @@ package final class Pusher {
         }
     }
 
+    /// Sends one body now, without buffering. Returns nil once VictoriaMetrics
+    /// accepted it, or an error description (imports must know).
+    package func send(_ body: String) -> String? {
+        post(Data(body.utf8))
+    }
+
+    /// Asks VictoriaMetrics to drop its cache of query results, after samples
+    /// were written in the past (it caches results for older time ranges).
+    /// `authKey` comes from a file; it only travels in this request.
+    package func resetCache(authKey: String) -> String? {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "bad URL" }
+        c.path = "/internal/resetRollupResultCache"
+        c.queryItems = [URLQueryItem(name: "authKey", value: authKey)]
+        guard let reset = c.url else { return "bad URL" }
+        return post(nil, to: reset)
+    }
+
     private func enqueue(_ data: Data) {
         pending.append(data)
         pendingBytes += data.count
@@ -159,10 +176,10 @@ package final class Pusher {
     }
 
     /// Returns nil on success, or an error description.
-    private func post(_ body: Data) -> String? {
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+    private func post(_ body: Data?, to target: URL? = nil) -> String? {
+        var req = URLRequest(url: target ?? url)
+        req.httpMethod = body == nil ? "GET" : "POST"
+        if body != nil { req.setValue("text/plain", forHTTPHeaderField: "Content-Type") }
         if let authorization { req.setValue(authorization, forHTTPHeaderField: "Authorization") }
         req.httpBody = body
 

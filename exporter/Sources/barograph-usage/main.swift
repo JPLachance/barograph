@@ -29,6 +29,8 @@ struct Options {
     var otlpTokenFile: String?
     var interval: Double = 15
     var source: String?
+    var importPast = false
+    var adminKeyFile: String?
 
     static func parse(_ args: [String]) -> Options {
         var o = Options()
@@ -55,6 +57,8 @@ struct Options {
                 o.interval = v
             case "--source":
                 o.source = value(a)
+            case "--import": o.importPast = true
+            case "--admin-key-file": o.adminKeyFile = value(a)
             case "--version": print(version); exit(0)
             case "-h", "--help":
                 print("""
@@ -69,6 +73,8 @@ struct Options {
                   --push-user <name>         basic-auth user (default barograph)
                   --push-password-file <path>
                   --interval <seconds>       push interval (default 15)
+                  --import                   write past sessions at the times they happened, once, then exit
+                  --admin-key-file <path>    VictoriaMetrics' admin key, to reset its query cache after --import
                 """)
                 exit(0)
             default:
@@ -97,6 +103,20 @@ signal(SIGPIPE, SIG_IGN)
 guard geteuid() != 0 else { log("refusing to run as root: run it as the user whose Claude Code it records"); exit(2) }
 if let problem = validatePushURL(options.pushURL, allowRemote: false) { log(problem); exit(2) }
 guard let stateDir = options.stateDir else { log("--state-dir is required"); exit(2) }
+
+func secret(_ path: String?) -> String? {
+    guard let path else { return nil }
+    switch readSecretFile(path) {
+    case .success(let s): return s
+    case .failure(let e): log("\(e)"); exit(2)
+    }
+}
+
+if options.importPast {
+    let pusher = Pusher(url: options.pushURL, user: options.pushUser, password: secret(options.pushPasswordFile))
+    exit(Importer.run(stateDir: stateDir, claudeDir: options.claudeDir, pusher: pusher,
+                      adminKey: secret(options.adminKeyFile), version: version))
+}
 
 let usage = ClaudeUsage()
 let source = options.source ?? chosenSource(stateDir)

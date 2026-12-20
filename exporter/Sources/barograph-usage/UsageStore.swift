@@ -44,6 +44,113 @@ final class UsageStore {
     private var sessionsToday: Set<String> = []
     private(set) var foldedSamples: Double = 0
 
+    // MARK: History (importing past sessions)
+
+    /// While past sessions are imported, every change is also kept by minute, so
+    /// that each series can be written at the times its value changed rather
+    /// than all at once. Bounded: past `maxHistoryPoints`, a series' later
+    /// changes join its latest minute (the totals stay exact, the times coarsen).
+    static let historyStep: Double = 60
+    static let maxHistoryPoints = 6_000_000
+    private struct Trace {
+        var minutes: [Int64] = []
+        var values: [Double] = []   // counters: change in that minute; gauges: last value
+        var gauge = false
+    }
+    private var history: [Key: Trace]?
+    private var historyPoints = 0
+    private(set) var historyCoarsened = 0
+
+    /// Starts keeping every change by minute (`writeHistory`).
+    func keepHistory() {
+        lock.lock(); defer { lock.unlock() }
+        history = [:]
+    }
+
+    private func traceLocked(_ key: Key, _ value: Double, now: Double, gauge: Bool) {
+        guard history != nil else { return }
+        let minute = Int64((now / Self.historyStep).rounded(.down))
+        var t = history![key] ?? Trace(gauge: gauge)
+        if let last = t.minutes.last, last == minute || historyPoints >= Self.maxHistoryPoints {
+            if last != minute { historyCoarsened += 1 }
+            t.values[t.values.count - 1] = gauge ? value : t.values[t.values.count - 1] + value
+        } else {
+            t.minutes.append(minute)
+            t.values.append(value)
+            historyPoints += 1
+        }
+        history![key] = t
+    }
+
+    /// Writes the kept history, one series after another: for a counter a 0 the
+    /// minute before its first change, then its running total at each minute it
+    /// changed, preceded by the total before it when the minute before had none
+    /// (so `increase()` over any window finds the value the change started
+    /// from); for a gauge its value at each minute. `flush` receives the samples
+    /// in pieces of about `chunkBytes` and returns false to stop.
+    @discardableResult
+    func writeHistory(chunkBytes: Int, _ flush: (MetricSink) -> Bool) -> (series: Int, samples: Int, ok: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        guard let history else { return (0, 0, true) }
+        let step = Int64(Self.historyStep * 1000)
+        var sink = MetricSink(timestampMs: 0)
+        var series = 0, samples = 0
+        for (key, t) in history.sorted(by: { $0.key.name == $1.key.name ? $0.key.labels.lexicographicallyPrecedes($1.key.labels) : $0.key.name < $1.key.name }) {
+            var pairs: [(String, String)] = []
+            var it = key.labels.makeIterator()
+            while let k = it.next(), let v = it.next() { pairs.append((k, v)) }
+            // Files are read one after another, so a series' minutes come out of order.
+            var merged: [(Int64, Double)] = []
+            for (m, v) in zip(t.minutes, t.values).sorted(by: { $0.0 < $1.0 }) {
+                if let last = merged.last, last.0 == m {
+                    merged[merged.count - 1].1 = t.gauge ? v : last.1 + v
+                } else {
+                    merged.append((m, v))
+                }
+            }
+            series += 1
+            var total = 0.0
+            var previous: Int64?
+            for (m, v) in merged {
+                let ms = m * step
+                if t.gauge {
+                    sink.add(key.name, v, pairs, timestampMs: ms)
+                    samples += 1
+                    continue
+                }
+                if previous != m - 1 {
+                    sink.add(key.name, total, pairs, timestampMs: ms - step)
+                    samples += 1
+                }
+                total += v
+                sink.add(key.name, total, pairs, timestampMs: ms)
+                samples += 1
+                previous = m
+            }
+            if sink.bytes >= chunkBytes {
+                guard flush(sink) else { return (series, samples, false) }
+                sink = MetricSink(timestampMs: 0)
+            }
+        }
+        if !sink.lines.isEmpty, !flush(sink) { return (series, samples, false) }
+        return (series, samples, true)
+    }
+
+    /// The minutes at which anything changed (for the collector's own series).
+    func historyMinutes() -> [Int64] {
+        lock.lock(); defer { lock.unlock() }
+        var all = Set<Int64>()
+        for t in (history ?? [:]).values { all.formUnion(t.minutes) }
+        return all.sorted()
+    }
+
+    /// Final totals of the kept history, by metric and labels (tests).
+    func historyTotal(_ name: String, _ labels: [(String, String)]) -> Double? {
+        lock.lock(); defer { lock.unlock() }
+        guard let t = history?[Key(name: name, labels: Self.flatten(labels))] else { return nil }
+        return t.gauge ? t.values.last : t.values.reduce(0, +)
+    }
+
     /// Adds `value` (ignored unless finite and positive) to the counter `name`.
     func add(_ name: String, _ labels: [(String, String)], _ value: Double?, now: Double) {
         guard let value, value.isFinite, value > 0 else { return }
@@ -70,6 +177,7 @@ final class UsageStore {
         guard value.isFinite, value >= 0 else { return }
         lock.lock(); defer { lock.unlock() }
         var key = Key(name: name, labels: Self.flatten(labels))
+        defer { traceLocked(key, value, now: now, gauge: true) }
         if gauges[key] == nil, familySize[name, default: 0] >= Self.maxSeriesPerFamily {
             key = Key(name: name, labels: Self.flatten(labels.map { ($0.0, "_other") }))
             foldedSamples += 1
@@ -94,10 +202,7 @@ final class UsageStore {
     /// Writes every series (each name gets barograph_'s prefix) and forgets idle ones.
     func write(into sink: inout MetricSink, now: Double) {
         lock.lock(); defer { lock.unlock() }
-        for (key, s) in series where now - s.changed > Self.idleSeconds {
-            series[key] = nil
-            familySize[key.name, default: 1] -= 1
-        }
+        forgetIdleLocked(now: now)
         for (key, s) in series.sorted(by: { $0.key.name < $1.key.name }) {
             var pairs: [(String, String)] = []
             var it = key.labels.makeIterator()
@@ -117,6 +222,19 @@ final class UsageStore {
             sink.add(key.name, g.value, pairs)
         }
         sink.add("claude_series_folded_total", foldedSamples)
+    }
+
+    /// Forgets series idle for `idleSeconds` before `now`, freeing their slots.
+    func forgetIdle(now: Double) {
+        lock.lock(); defer { lock.unlock() }
+        forgetIdleLocked(now: now)
+    }
+
+    private func forgetIdleLocked(now: Double) {
+        for (key, s) in series where now - s.changed > Self.idleSeconds {
+            series[key] = nil
+            familySize[key.name, default: 1] -= 1
+        }
     }
 
     var seriesCount: Int {
@@ -159,6 +277,7 @@ final class UsageStore {
         }
         series[key]!.value += value
         series[key]!.changed = now
+        traceLocked(key, value, now: now, gauge: false)
     }
 
     private static func flatten(_ labels: [(String, String)]) -> [String] {

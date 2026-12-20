@@ -5,6 +5,7 @@
 #                                       where another setup already collects it (a company
 #                                       collector, your shell), read Claude Code's session files
 #   barograph claude enable --sessions  read the session files and change no Claude Code setting
+#   barograph claude import             write past sessions at the times they happened (enable does it once)
 #   barograph claude disable            stop, and take barograph's keys out of Claude Code's settings
 #   barograph claude status             which source is on, and when data last arrived
 #
@@ -29,6 +30,34 @@ write_source() {   # otlp | sessions
   chmod 700 "$USAGE_DIR"
   rm -f "$USAGE_SOURCE_FILE"
   (umask 077; printf '%s\n' "$1" > "$USAGE_SOURCE_FILE")
+}
+
+# Past sessions, at the times they happened, once per Mac (barograph-usage --import):
+# it marks the import done in $USAGE_DIR/import.json, which disable and uninstall
+# keep, as VictoriaMetrics keeps what it wrote: a second import would count it twice.
+# The VictoriaMetrics password and admin key travel as files only.
+import_history() {
+  local out rc=0
+  out="$("$BAROGRAPH_VAR/bin/barograph-usage" --import --state-dir "$USAGE_DIR" --claude-dir "$BAROGRAPH_CLAUDE_DIR" \
+           --push-url "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus" \
+           --push-password-file "$VM_PASSWORD_FILE" --admin-key-file "$VM_ADMIN_KEY_FILE" \
+           2>>"$BAROGRAPH_LOGS/usage.log")" || rc=$?
+  [[ -n "$out" ]] && echo "    $out"
+  return "$rc"
+}
+
+import_cmd() {
+  [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+  [[ -x "$BAROGRAPH_VAR/bin/barograph-usage" ]] || die "this needs barograph-usage: run barograph install first"
+  (umask 077; mkdir -p "$USAGE_DIR")
+  # The live reader must not start from scratch while the import writes its state.
+  launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
+  local rc=0
+  import_history || rc=$?
+  if [[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]]; then
+    restart_agent || warn "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
+  fi
+  (( rc == 0 )) || die "could not import past sessions; see $BAROGRAPH_LOGS/usage.log"
 }
 
 restart_agent() {
@@ -82,6 +111,9 @@ enable() {
     settings disable || die "could not take barograph's keys out of Claude Code's settings"
     write_source sessions
   fi
+  # Stopped while past sessions are imported: the import hands over to it where it ended.
+  launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
+  import_history || warn "could not import past sessions (see $BAROGRAPH_LOGS/usage.log); try again with: barograph claude import"
   restart_agent || die "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
 
   if [[ "$mode" == otlp ]]; then
@@ -90,7 +122,7 @@ enable() {
     echo "    Claude Code sessions that are already open keep their old settings: restart them."
   else
     say "barograph now reads Claude Code's session files in $BAROGRAPH_CLAUDE_DIR/projects"
-    echo "    It counts work from now on; earlier sessions are not imported. No Claude Code setting changed."
+    echo "    No Claude Code setting changed."
   fi
   echo "    Dashboard: $BAROGRAPH_URL/d/barograph-claude"
 }
@@ -99,7 +131,8 @@ disable() {
   [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
   launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
   settings disable || warn "could not take barograph's keys out of $BAROGRAPH_CLAUDE_DIR/settings.json; remove the OTEL_ and CLAUDE_CODE_ENABLE_TELEMETRY keys yourself"
-  # A later enable starts again from the end of each session file.
+  # A later enable starts again from the end of each session file. import.json stays:
+  # what the import wrote stays in VictoriaMetrics, and must not be imported twice.
   rm -f "$USAGE_SOURCE_FILE" "$USAGE_DIR/reader-state.json"
   say "Stopped recording Claude Code usage"
   echo "    What was recorded stays until retention ($BAROGRAPH_RETENTION) removes it."
@@ -133,8 +166,9 @@ cmd="${1:-status}"
 [[ $# -gt 0 ]] && shift
 case "$cmd" in
   enable)  enable "$@" ;;
+  import)  import_cmd ;;
   disable) disable ;;
   status)  status ;;
-  -h|--help|help) sed -n '2,9s/^# \{0,1\}//p' "$0" ;;
+  -h|--help|help) sed -n '2,10s/^# \{0,1\}//p' "$0" ;;
   *) die "unknown command '$cmd' (try: barograph claude help)" ;;
 esac

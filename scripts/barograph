@@ -9,7 +9,7 @@
 #   barograph install [...]   re-run the installer (e.g. after changing a setting)
 #   barograph uninstall [...] remove the stack (see uninstall.sh)
 #   barograph doctor          check the security settings of the running stack
-#   barograph claude [...]    record where Claude Code's tokens go (enable | disable | status)
+#   barograph claude [...]    record where Claude Code's tokens go (enable | import | disable | status)
 set -euo pipefail
 
 # Resolve symlinks so the scripts next to the real file are found.

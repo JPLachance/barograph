@@ -227,7 +227,7 @@ require $US/OTLPServer.swift 'static let maxConnections = 16' "unbounded threads
 require $US/Protobuf.swift 'static let maxItems = 100_000' "a small request decodes into hundreds of megabytes"
 require $US/Protobuf.swift 'guard left >= 0 else { throw ProtoError(reason: "too many items in one request") }' "a small request decodes into hundreds of megabytes"
 forbid $US/OTLPServer.swift 'Access-Control-Allow' "web pages could send data or read answers (CORS)"
-for f in $US/OTLPIngest.swift $US/ClaudeUsage.swift $US/SessionReader.swift $US/ContextTracker.swift; do
+for f in $US/OTLPIngest.swift $US/ClaudeUsage.swift $US/SessionReader.swift $US/ContextTracker.swift $US/Importer.swift; do
   forbid "$f" '"(user\.(email|id|account_uuid|account_id)|organization\.id|prompt\.id|prompt|cwd|gitBranch)"' "personal data or content becomes labels kept for the retention period"
 done
 require $US/UsageStore.swift 'static let maxSeriesPerFamily = 2000' "attacker-chosen names (tools, MCP servers) create unbounded series"
@@ -246,6 +246,15 @@ require "$CT" 'f.nodes.count + f.memos.count + f.totals.count + f.requestShapes.
 require "$CT" 'static let maxKeyBytes = 128' "ids and hashes of any length from session files are kept in memory"
 require "$CT" 'static let maxToolsPerShape = 4096' "one request shape with millions of tools pins the agent's memory"
 require $US/SessionReader.swift 'static let maxReplayBytes = 256 << 20' "a restart re-reads gigabytes of session files"
+# Importing past sessions (barograph claude import): the whole history at once.
+forbid $US/SessionReader.swift 'open\(root \+ "/" \+ rel, O_RDONLY \| O_CLOEXEC' "a link in Claude Code's folder makes the import read any file"
+require $US/SessionReader.swift '(st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid() else { return nil }' "the import reads files another account planted"
+require $US/UsageStore.swift 'static let maxHistoryPoints = 6_000_000' "a long history grows the import's memory without bound"
+require $US/Importer.swift 'static let maxRequests = 2_000_000' "a long history grows the import's memory without bound"
+require $US/Importer.swift 'O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600' "the import marker is written through a link planted in its place"
+require $US/main.swift 'adminKey: secret(options.adminKeyFile)' "VictoriaMetrics' admin key is read without the secret-file checks"
+require scripts/claude.sh '--push-password-file "$VM_PASSWORD_FILE" --admin-key-file "$VM_ADMIN_KEY_FILE"' "VictoriaMetrics' password or admin key on the command line"
+forbid scripts/claude.sh 'authKey=' "VictoriaMetrics' admin key in a URL on the command line"
 CS=scripts/claude_settings.py
 require $CS 'OUR_KEYS = ("CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS")' "barograph changes more of Claude Code's settings than its six keys"
 require $CS 'found = detect(claude_dir, port, root, environ, launchd)  # never take the export from another setup' "barograph silently takes Claude Code's export from a company collector"
