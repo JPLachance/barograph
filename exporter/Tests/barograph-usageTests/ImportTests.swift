@@ -230,12 +230,13 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         store.add("x_total", [("k", "v")], 1, now: 300)    // nothing kept before it: joins the first
         store.set("g", [("k", "v")], 7, now: 600)
         store.set("g", [("k", "v")], 9, now: 700)          // a gauge's slot takes the newer value
+        store.set("g", [("k", "v")], 5, now: 650)          // but not an older one read later
         var bodies: [String] = []
         store.writeHistory(chunkBytes: 1 << 20) { bodies.append($0.body); return true }
         #expect(samples(bodies, "x_total", [:]).map { [$0.0, $0.1] } == [[540, 0], [600, 3], [1140, 3], [1200, 4], [1200.001, 0]])
         #expect(samples(bodies, "y_total", [:]).map { [$0.0, $0.1] } == [[840, 0], [900, 1], [900.001, 0]])
         #expect(samples(bodies, "g", [:]).map { [$0.0, $0.1] } == [[600, 9]])
-        #expect(store.historyCoarsened == 3)
+        #expect(store.historyCoarsened == 4)
     }
 
     @Test func pastTheCostLimitTheLiveReaderGoesOnFromTheFinalTotals() {

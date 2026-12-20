@@ -52,13 +52,14 @@ final class UsageStore {
     /// series' kept minute nearest before it (else the first after it), so the
     /// totals stay exact and only the times coarsen; a series seen for the first
     /// time still gets its one minute (series are bounded by `maxSeriesPerFamily`);
-    /// a gauge's slot takes the newer value.
+    /// a gauge's slot takes the value of the latest change it has seen.
     static let historyStep: Double = 60
     static let maxHistoryPoints = 6_000_000
     private struct Trace {
         var minutes: [Int64] = []
         var values: [Double] = []   // counters: change in that minute; gauges: last value
         var gauge = false
+        var newest: [Int: Int64] = [:]   // gauges past the limit: the latest minute a slot's value came from
     }
     private var history: [Key: Trace]?
     private var historyPoints = 0
@@ -76,7 +77,7 @@ final class UsageStore {
         guard history != nil else { return }
         let minute = Int64((now / Self.historyStep).rounded(.down))
         var t = history![key] ?? Trace(gauge: gauge)
-        if let last = t.minutes.last, last == minute {
+        if let last = t.minutes.last, last == minute, t.newest[t.minutes.count - 1] == nil {
             t.values[t.values.count - 1] = gauge ? value : t.values[t.values.count - 1] + value
         } else if historyPoints < historyLimit || t.minutes.isEmpty {
             t.minutes.append(minute)
@@ -86,7 +87,12 @@ final class UsageStore {
             // Past the limit (files come in any order, so search the series' minutes).
             historyCoarsened += 1
             let slot = Self.nearestSlot(t.minutes, minute)
-            t.values[slot] = gauge ? value : t.values[slot] + value
+            if !gauge {
+                t.values[slot] += value
+            } else if minute >= t.newest[slot] ?? t.minutes[slot] {   // an older value never replaces a newer one
+                t.values[slot] = value
+                t.newest[slot] = minute
+            }
         }
         history![key] = t
     }
