@@ -220,23 +220,61 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         #expect(sent.isEmpty)
     }
 
-    @Test func onAMacThatRecordsTheLiveReaderGoesOnFromWhereItStopped() {
+    @Test func onAMacThatRecordsTheLiveReaderGoesOnWithAllItHadNotRead() {
         let fake = FakeClaude()
         let t0 = fake.now
-        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5)])
         let live = ClaudeUsage()
         let agent = fake.reader(live)
-        agent.scan()
+        agent.scan()   // first run, before the session
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5), costState(["claude-opus-5-5": 1.0])])
         fake.now += 60
-        agent.scan()   // read to the end, then stopped for the import
-        fake.now += 5
-        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_2", output: 7)])   // after its last scan
+        agent.scan()   // counts msg_1 and its $1
+        fake.now += 600   // the agent fell 10 minutes behind, then was stopped for the import
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_2", output: 7), costState(["claude-opus-5-5": 1.5])])
+        // A session that started after the agent's last scan.
+        var other = fake.assistant(id: "msg_3", output: 3)
+        other["sessionId"] = "s2-bbbbbbbb"
+        var otherCost = costState(["claude-opus-5-5": 0.25])
+        otherCost["sessionId"] = "s2-bbbbbbbb"
+        fake.append("s2-bbbbbbbb.jsonl", [other, otherCost])
         // barograph records usage and makeup since before t0: the import counts nothing.
-        let (_, ok) = runImport(fake, usageBefore: t0 - 100, contextBefore: t0 - 100, now: fake.now + 30) { _ in true }
+        var bodies: [String] = []
+        let (_, ok) = runImport(fake, usageBefore: t0 - 100, contextBefore: t0 - 100, now: fake.now + 30) { bodies.append($0); return true }
         #expect(ok)
+        #expect(samples(bodies, "claude_tokens_total", [:]).allSatisfy { $0.1 == 0 })
         let usage = ClaudeUsage()
         fake.reader(usage).scan()
-        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 7)
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 10)
+        #expect(usage.store.value("claude_cost_usd_total", opus) == 0.75)
+    }
+
+    @Test func aLineWithoutATimeTakesNoTimeFromAnotherFile() {
+        let fake = FakeClaude()
+        let until = fake.now + 60
+        fake.append("a-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5)])
+        fake.now += 120   // after the end time: the import stops file a here
+        fake.append("a-aaaaaaaa.jsonl", [fake.assistant(id: "msg_late", output: 100)])
+        fake.now -= 100
+        fake.append("b-aaaaaaaa.jsonl", [["type": "summary", "summary": "a title"], fake.assistant(id: "msg_2", output: 7)])
+        var bodies: [String] = []
+        let (_, ok) = runImport(fake, now: until, birthTime: { _ in nil }) { bodies.append($0); return true }
+        #expect(ok)
+        #expect(samples(bodies, "claude_tokens_total", ["type": "output"]).last(where: { $0.1 > 0 })?.1 == 12)
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 100)
+    }
+
+    @Test func theReadLimitsAreKeptBeforeTheHandOver() {
+        let fake = FakeClaude()
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5)])
+        var pending = Importer.Pending(until: fake.now + 60, usageBefore: nil, contextBefore: nil)
+        var kept: [Importer.Pending] = []
+        let (_, ok) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, pending: &pending, version: "test",
+                                          progress: { kept.append($0); return false }) { _ in true }
+        #expect(!ok)
+        #expect(kept.count == 1 && kept[0].ends != nil && !kept[0].adopted)
+        #expect(!FileManager.default.fileExists(atPath: fake.statePath))   // nothing handed over
     }
 
     @Test func aRetryReadsOnlyWhatTheFirstTryRead() {

@@ -54,6 +54,8 @@ final class SessionReader {
     private var state: ReaderState
     private var dirty = false
     private var firstScan = false   // no saved state: files that exist now are read from their end
+    /// A live reader saved its state (an import hands over what it had not read).
+    var hasLiveState: Bool { !firstScan }
     private var replayBudget = 0
     private let replayLimit: Int
     private let tailReplayBytes: Int
@@ -300,9 +302,13 @@ final class SessionReader {
         let fileSession = subagent ? String(parts[1]) : String(parts[1].dropLast(6))
         let session = (obj["sessionId"] as? String) ?? fileSession
         let at = (obj["timestamp"] as? String).flatMap(Self.parseTime)
-        if let log = importing, !replaying, let at { log.now = at }
+        if let log = importing, !replaying {
+            log.lineAt = at
+            if let at { log.now = at }
+        }
         // The import ends at a fixed time: what comes after is the live reader's, from this line on.
-        if let log = importing, !replaying, log.now >= log.until { log.reachedUntil = true; return }
+        // Only a line's own time decides: one without a time would carry another file's.
+        if let log = importing, !replaying, let at, at >= log.until { log.reachedUntil = true; return }
         // An import counts usage, and what requests carried, only from before barograph recorded each.
         let usageOn = importing.map { $0.now < $0.usageBefore } ?? true
         let contextOn = importing.map { $0.now < $0.contextBefore } ?? true
@@ -549,7 +555,7 @@ final class SessionReader {
                     file.offset += pos   // the live reader reads this line and the rest
                     return file
                 }
-                if handover == nil, let log = importing, log.now >= log.recordedFrom { handover = file.offset + pos }
+                if handover == nil, let log = importing, let at = log.lineAt, at >= log.handoverFrom { handover = file.offset + pos }
                 pos = nl + 1
             }
             if n - pos >= Self.maxLineBytes {
@@ -570,23 +576,28 @@ final class SessionReader {
     /// Sessions the import saw requests of but no cost totals yet start from 0
     /// (Claude Code's first totals are all new), unless the live reader already
     /// followed them; the live reader's other session totals are kept.
-    func adoptImport(files: [String: FileState], sessions: [String: SessionCost], costless: Set<String> = [], at now: Double) -> Bool {
+    func adoptImport(files: [String: FileState], sessions: [String: SessionCost], at now: Double) -> Bool {
         let previous = firstScan ? [:] : state.sessions
         let previousFiles = firstScan ? [:] : state.files
         state = ReaderState(started: now)
         for (rel, f) in files {
-            var f = f
-            f.since = now   // the import's end time: later lines are new, not copied history
-            // Where the live reader had read to, so that what it had not read yet when it
-            // stopped is not lost, but never before the first line barograph had recorded
-            // (the import counted what came before). A file it did not know: from the end.
-            if let p = previousFiles[rel], p.dev == f.dev, p.ino == f.ino, !p.skipping {
-                f.offset = max(p.offset, importHandover[rel] ?? f.offset)
+            // A file the live reader was reading: it goes on exactly where it was, as
+            // after any restart (offset, copied-history time, its session totals below),
+            // since the import counted only what came before barograph recorded.
+            if let p = previousFiles[rel], p.dev == f.dev, p.ino == f.ino {
+                state.files[rel] = p
+                continue
             }
+            // Any other file: from its first line barograph had not recorded (where the
+            // import stopped counting), with the session totals the import had there.
+            var f = f
+            f.offset = importHandover[rel] ?? f.offset
+            // Lines older than the file are copied history; without its birth time, the
+            // hand-over line's time (no later line is copied history then).
+            if !f.since.isFinite { f.since = min(importing?.handoverFrom ?? now, now) }
             state.files[rel] = f
         }
-        state.sessions = previous.merging(sessions) { _, imported in imported }
-        for session in costless where state.sessions[session] == nil { state.sessions[session] = SessionCost(seen: now) }
+        state.sessions = sessions.merging(previous) { _, live in live }
         dirty = true
         firstScan = false
         return save()

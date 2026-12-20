@@ -24,6 +24,14 @@ final class ImportLog {
     var reachedUntil = false
     /// From then on barograph had recorded both usage and what requests carried.
     var recordedFrom: Double { max(usageBefore, contextBefore) }
+    /// Where the live reader takes over a file it was not reading, and each
+    /// session's cost: from `recordedFrom` if it had a state (such a file appeared
+    /// after its last scan, so it read none of it), else from the end time (what it
+    /// read is unknown, so it reads nothing past again).
+    var handoverFrom = Double.infinity
+    /// The time the line being read carries; nil for lines without one (cost-state
+    /// lines), whose time is the line before's, possibly in another file.
+    var lineAt: Double?
     /// On a try after a failure, how far the first try read each file.
     var limits: [String: Int]?
     /// When barograph started recording usage (tokens, cost, requests...) and
@@ -37,8 +45,6 @@ final class ImportLog {
     var checkpointLimit = ImportLog.maxCheckpoints
 
     var totalRequests: Int { requestCount }
-    /// Sessions with requests but no cost totals before the import's end.
-    var costless: Set<String> { Set(requests.keys).subtracting(checkpoints.keys) }
 
     func request(session: String, project: String, model: String, priced: Double) {
         guard priced > 0, priced.isFinite, requestCount < Self.maxRequests else { return }
@@ -66,16 +72,18 @@ final class ImportLog {
     /// shared among that model's requests in between (main and subagents) by
     /// their price-weighted tokens, or lands at the cost-state line when none
     /// matches. Only shares before `usageBefore` are recorded (barograph has the
-    /// rest). Returns each session's final totals, which the live reader
-    /// continues from.
+    /// rest). Returns, for every session it read, Claude Code's totals at the
+    /// hand-over (the last before `handoverFrom`; zero if none): a live reader that
+    /// reads the session's lines from there counts the rest of its cost once.
     func spreadCost(into usage: ClaudeUsage, seen: Double) -> [String: SessionReader.SessionCost] {
         var finals: [String: SessionReader.SessionCost] = [:]
         var shares: [Share] = []
-        for session in checkpoints.keys.sorted() {
+        for session in Set(checkpoints.keys).union(requests.keys).sorted() {
             let reqs = (requests[session] ?? []).enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
             let cps = checkpoints[session] ?? []
             let project = projects[session] ?? "none"
             var known = SessionReader.SessionCost(seen: seen)
+            var atHandover = known
             var i = 0
             for cp in cps {
                 let start = i
@@ -101,8 +109,9 @@ final class ImportLog {
                 }
                 known.added = max(known.added, cp.added)
                 known.removed = max(known.removed, cp.removed)
+                if cp.time < handoverFrom { atHandover = known }
             }
-            finals[session] = known
+            finals[session] = atHandover
         }
         // In time order, freeing idle series as time goes on, as the live reader
         // does: otherwise a long history's sessions would fill the series limit.
@@ -273,12 +282,17 @@ enum Importer {
         let reader = SessionReader(claudeDir: claudeDir, statePath: statePath, usage: usage, clock: { log.now })
         reader.importing = log
         if let birthTime { reader.birthTime = birthTime }
+        log.handoverFrom = reader.hasLiveState ? min(log.recordedFrom, log.until) : log.until
         // Handed over on an earlier try, even if that try could not note it.
         if reader.handedOver(at: pending.until) { pending.adopted = true }
 
         let files = reader.listFiles()
         let ends = reader.importFiles(files)
-        if pending.ends == nil { pending.ends = ends.mapValues(\.offset) }
+        if pending.ends == nil {
+            // Kept before the hand-over: a try after it must read no further than this one.
+            pending.ends = ends.mapValues(\.offset)
+            guard progress(pending) else { return (Outcome(), false) }
+        }
         let finals = log.spreadCost(into: usage, seen: pending.until)
 
         var outcome = Outcome()
@@ -292,7 +306,7 @@ enum Importer {
         // The live reader goes on from the end time before anything is sent, so
         // that an agent started after a failed try counts from there, not twice.
         if !pending.adopted {
-            guard reader.adoptImport(files: ends, sessions: finals, costless: log.costless, at: pending.until) else { return (outcome, false) }
+            guard reader.adoptImport(files: ends, sessions: finals, at: pending.until) else { return (outcome, false) }
             pending.adopted = true
             guard progress(pending) else { return (outcome, false) }
         }
@@ -347,18 +361,23 @@ enum Importer {
         return p
     }
 
-    /// Writes `pending`: the first time with `O_EXCL`, after that through a
-    /// temporary file renamed over it; never through a link.
+    /// Writes `pending` through a temporary file: the first time linked into place (never over
+    /// a file already there), later renamed over it; never through a link.
     private static func writeFile(_ path: String, _ pending: Pending, create: Bool) -> Bool {
         guard let data = try? JSONEncoder().encode(pending) else { return false }
-        let target = create ? path : path + ".tmp"
-        let fd = open(target, O_WRONLY | O_CREAT | (create ? O_EXCL : O_TRUNC) | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        // Always through a temporary file: a write that fails half-way never leaves a
+        // progress file that cannot be read, which would stop the import for good.
+        let tmp = path + ".tmp"
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return false }
         let ok = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == data.count
         close(fd)
-        if create { return ok }
-        if ok, rename(target, path) == 0 { return true }
-        unlink(target)
+        // The first write never replaces a file already there (link() fails then, even on a link); later ones do.
+        if ok, (create ? link(tmp, path) : rename(tmp, path)) == 0 {
+            if create { unlink(tmp) }
+            return true
+        }
+        unlink(tmp)
         return false
     }
 
