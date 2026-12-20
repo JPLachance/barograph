@@ -49,7 +49,10 @@ what should change". Read this before turning its flags into advice. Each flag's
   `requests_seen_whole` below about 0.7 means many requests began before barograph
   did (their missing part is `not_in_session_files`). Dollars use each model's own
   rate in the window (its cost over its priced tokens); tool rows use the window's
-  average rate, since tool series carry no model.
+  average rate, since tool series carry no model. `tokens_split_share` is the share
+  of all reported tokens the split covers: below about 0.8 (a flag says so), the
+  dollars by part, lever and tool scale what was split up to the whole spend, so
+  quote shares rather than dollars.
 - **Levers are upper bounds, and they overlap.** `at_stake_usd` is the spend a
   change acts on, not what it saves: a big tool result in a long conversation counts
   under both "start fresh" and "tool output". Rank advice by it, and say "up to".
@@ -112,12 +115,16 @@ The report's `levers` list each change with the dollars it touches. For each:
 - **Start fresh between tasks**: `/clear` when switching to unrelated work
   (`/clear <name>`, `/resume` to come back); `/compact <focus>` when one task runs
   long. Past 100k tokens every reply re-reads everything before it.
-- **Remove tools and MCP servers never called** (`unused_tools`): a bare tool name
-  in `permissions.deny` in `~/.claude/settings.json` removes it from Claude's
-  context (`"deny": ["WebFetch", "mcp__github"]`; `mcp__<server>` or
-  `mcp__<server>__*` for a whole server); or disable the server in `/mcp`. Denying a
-  whole tool rebuilds the cache once. Check `uses` over a week before advising:
-  a tool needed once a month still earns its place if it is cheap.
+- **Remove tools and MCP servers never called** (`unused_tools`): each entry's
+  `deny` is the exact rule for `permissions.deny` in `~/.claude/settings.json`
+  (`"deny": ["WebFetch", "mcp__github"]`). An MCP server none of whose tools was
+  called is one entry, `mcp__<server>`, instructions included (or disable it in
+  `/mcp`); otherwise the tools themselves are listed. A tool counts as called when
+  it was used in the window or its calls are still in the conversations the
+  window's requests carried (`called` in `tool_costs`; `uses` 0 then means "called
+  before the window"). Core tools (Bash, Read, Edit, Write, Glob, Grep, ToolSearch)
+  are never listed. Denying rebuilds the cache once. Check over a week before
+  advising: a tool needed once a month still earns its place if it is cheap.
 - **Keep big tool output out of the conversation**: see "tool output" below; the
   `tool_costs` rows with the largest `results_usd` say which tools.
 - **Avoid cache re-writes**: see "cache" below. `cache_rewrite` is context the

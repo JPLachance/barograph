@@ -170,6 +170,8 @@ class Report(unittest.TestCase):
             ("category", "model", "size", "source")))
         a.update(inc("priced_tokens_by_kind_total", [({"kind": "cache_rewrite", "model": "opus"}, 90e3)], ("kind", "model")))
         a.update(inc("context_requests_total", [({"coverage": "full"}, 90.0), ({"coverage": "partial"}, 10.0)], ("coverage",)))
+        a.update(inc("request_tokens_total", [({"model": "opus"}, 9.5e6)], ("model",)))
+        a.update(inc("tokens_total", [({"model": "opus"}, 10e6)], ("model",)))
         a["sum by (category) (increase(%srequest_tokens_total{kind!=\"output\"}[%s]))" % (P, W)] = [
             ({"category": "tool_definitions"}, 3e6), ({"category": "tool_results"}, 7e6)]
         a.update(inc("tool_priced_tokens_total", [
@@ -177,7 +179,12 @@ class Report(unittest.TestCase):
             ({"tool": "Bash", "server": "builtin", "part": "result"}, 200e3),
             ({"tool": "Monitor", "server": "builtin", "part": "definition"}, 50e3),
             ({"tool": "_server_instructions", "server": "shop", "part": "instructions"}, 40e3),
-            ({"tool": "mcp__shop__orders", "server": "shop", "part": "listing"}, 10e3)], ("tool", "server", "part")))
+            ({"tool": "mcp__shop__orders", "server": "shop", "part": "listing"}, 10e3),
+            # Called before the window: its call is still in the conversation.
+            ({"tool": "WebFetch", "server": "builtin", "part": "definition"}, 20e3),
+            ({"tool": "WebFetch", "server": "builtin", "part": "call"}, 1e3),
+            # Never called, but Claude Code needs it: never suggested.
+            ({"tool": "Read", "server": "builtin", "part": "definition"}, 30e3)], ("tool", "server", "part")))
         a.update(inc("tool_uses_total", [({"tool": "Bash", "server": "builtin"}, 30.0)], ("tool", "server")))
         r = run(a)
         ctx = r["context"]
@@ -192,17 +199,34 @@ class Report(unittest.TestCase):
         self.assertEqual(by["Avoid cache re-writes"]["at_stake_usd"], 0.9)
         self.assertEqual(r["levers"][0]["change"], "Keep big tool output out of the conversation")
         # Tools at the window's average price: $10 / 1.4M priced tokens.
-        unused = {(x["tool"], x["server"]) for x in r["unused_tools"]}
-        self.assertEqual(unused, {("Monitor", "builtin"), ("(server instructions)", "shop"), ("mcp__shop__orders", "shop")})
+        # A server none of whose tools was called is one rule, instructions included.
+        self.assertEqual([(x["deny"], x["always_on_usd"]) for x in r["unused_tools"]],
+                         [("mcp__shop", round(50e3 * 10 / 1.4e6, 4)), ("Monitor", round(50e3 * 10 / 1.4e6, 4))])
         bash = [x for x in r["tool_costs"] if x["tool"] == "Bash"][0]
-        self.assertEqual((bash["uses"], bash["total_usd"]), (30, round(300e3 * 10 / 1.4e6, 4)))
+        self.assertEqual((bash["uses"], bash["total_usd"], bash["called"]), (30, round(300e3 * 10 / 1.4e6, 4), True))
+        webfetch = [x for x in r["tool_costs"] if x["tool"] == "WebFetch"][0]
+        self.assertEqual((webfetch["uses"], webfetch["called"]), (0, True))
         self.assertEqual(r["servers"][0]["server"], "builtin")
         findings = " ".join(f["finding"] for f in r["flags"])
         self.assertIn("re-reading conversations past 100k tokens", findings)
-        self.assertIn("never called (Monitor, mcp__shop, mcp__shop__orders)", findings)
+        self.assertIn("1 MCP servers and 1 tools cost something and were never called (mcp__shop, Monitor)", findings)
+        self.assertNotIn("covers only", findings)
         md = cr.to_markdown(r)
         self.assertIn("## levers", md)
         self.assertIn("## unused_tools", md)
+
+    def test_a_split_that_covers_little_says_so(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 10.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "under_50k", "source": "main"}, 100e3)],
+            ("category", "model", "size", "source")))
+        a.update(inc("request_tokens_total", [({"model": "opus"}, 2e5)], ("model",)))
+        a.update(inc("tokens_total", [({"model": "opus"}, 1e6)], ("model",)))
+        r = run(a)
+        self.assertEqual(r["context"]["tokens_split_share"], 0.2)
+        self.assertTrue(any("covers only 20% of the tokens" in f["finding"] for f in r["flags"]))
 
     def test_no_request_makeup_says_why(self):
         r = run(collector())

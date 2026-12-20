@@ -357,7 +357,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "sum(sum by (model) (increase(barograph_claude_priced_tokens_by_kind_total{kind=\"cache_rewrite\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))) / sum(sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))))",
+          "expr": "(sum(sum by (model) (increase(barograph_claude_priced_tokens_by_kind_total{kind=\"cache_rewrite\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))) or sum(sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))) * 0) / sum(sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))))",
           "legendFormat": "__auto",
           "range": false,
           "instant": true
@@ -413,8 +413,8 @@
     },
     {
       "type": "stat",
-      "title": "Tools never called",
-      "description": "Tools that cost something in the selected range (definition or list entry) and that Claude never called.",
+      "title": "MCP servers never called",
+      "description": "MCP servers whose tools and instructions were sent with requests in the selected range, and none of whose tools Claude called. One rule removes each: mcp__<server> in permissions.deny, or turn it off in /mcp. The tools table names them.",
       "datasource": {
         "type": "prometheus",
         "uid": "barograph-vm"
@@ -426,7 +426,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "count(sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"definition|listing\"}[$__range])) unless on (tool) (sum by (tool) (increase(barograph_claude_tool_uses_total[$__range])) > 0))",
+          "expr": "count(sum by (server) (increase(barograph_claude_tool_priced_tokens_total{server!=\"builtin\"}[$__range])) unless on (server) ((sum by (server) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or (sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0))) or vector(0)",
           "legendFormat": "__auto",
           "range": false,
           "instant": true
@@ -442,8 +442,12 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "text",
+                "color": "green",
                 "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
               }
             ]
           },
@@ -499,7 +503,7 @@
             "uid": "barograph-vm"
           },
           "refId": "B",
-          "expr": "label_set((sum(sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"definition|listing\"}[$__range])) unless on (tool) (sum by (tool) (increase(barograph_claude_tool_uses_total[$__range])) > 0)) + sum(sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=\"instructions\"}[$__range])) unless on (server) (sum by (server) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or vector(0))) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))), \"fix\", \"Remove tools and MCP servers you never call\", \"how\", \"Their definitions and list entries ride along in every request. Deny them in settings (see the tools table below).\")",
+          "expr": "label_set(((sum(sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"definition|listing\",tool!~\"Bash|Read|Edit|MultiEdit|Write|Glob|Grep|ToolSearch|_server_instructions\"}[$__range])) unless on (tool) ((sum by (tool) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or (sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0))) or vector(0)) + (sum(sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=\"instructions\",server!=\"builtin\"}[$__range])) unless on (server) ((sum by (server) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or (sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0))) or vector(0))) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))), \"fix\", \"Remove tools and MCP servers you never call\", \"how\", \"Their definitions and list entries ride along in every request. Deny them in permissions.deny: mcp__<server> for a whole server, or the tool's name (see the tools table below).\")",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -1418,7 +1422,7 @@
         "type": "prometheus",
         "uid": "barograph-vm"
       },
-      "description": "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every later request of the conversation. A tool with no calls and a cost is one to deny: add its name (or mcp__<server>) to permissions.deny in ~/.claude/settings.json.",
+      "description": "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every later request of the conversation. Uses 0: called before the range, its calls are still in the conversations. Never: a tool with a cost Claude never called, one to deny: add its name (or mcp__<server> when no tool of the server was called) to permissions.deny in ~/.claude/settings.json.",
       "targets": [
         {
           "datasource": {
@@ -1426,7 +1430,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "sum by (tool, server) (increase(barograph_claude_tool_uses_total[$__range]))",
+          "expr": "sum by (tool, server) (increase(barograph_claude_tool_uses_total[$__range])) or (sum by (tool, server) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0) * 0",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -2932,7 +2936,72 @@
       "gridPos": {
         "x": 0,
         "y": 81,
-        "w": 8,
+        "w": 6,
+        "h": 8
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Tokens split",
+      "description": "Share of the tokens Claude Code reported that barograph split into what requests carried. Below 100%, the dollars by part, change and tool scale what was split up to the whole spend. Requests from before barograph started, from other machines or from Claude Code's own background calls are not in the split.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "clamp_max(sum(increase(barograph_claude_request_tokens_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_tokens_total{model=~\"$model\"}[$__range])), 1)",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 0.8
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "id": 37,
+      "gridPos": {
+        "x": 6,
+        "y": 81,
+        "w": 4,
         "h": 8
       }
     },
@@ -2989,9 +3058,9 @@
         "textMode": "value",
         "justifyMode": "center"
       },
-      "id": 37,
+      "id": 38,
       "gridPos": {
-        "x": 8,
+        "x": 10,
         "y": 81,
         "w": 4,
         "h": 8
@@ -3050,9 +3119,9 @@
         "textMode": "value",
         "justifyMode": "center"
       },
-      "id": 38,
+      "id": 39,
       "gridPos": {
-        "x": 12,
+        "x": 14,
         "y": 81,
         "w": 4,
         "h": 8
@@ -3120,11 +3189,11 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 39,
+      "id": 40,
       "gridPos": {
-        "x": 16,
+        "x": 18,
         "y": 81,
-        "w": 8,
+        "w": 6,
         "h": 8
       }
     },
@@ -3133,7 +3202,7 @@
       "title": "Tools",
       "collapsed": false,
       "panels": [],
-      "id": 40,
+      "id": 41,
       "gridPos": {
         "x": 0,
         "y": 89,
@@ -3190,7 +3259,7 @@
           "values": false
         }
       },
-      "id": 41,
+      "id": 42,
       "gridPos": {
         "x": 0,
         "y": 90,
@@ -3246,7 +3315,7 @@
           "values": false
         }
       },
-      "id": 42,
+      "id": 43,
       "gridPos": {
         "x": 8,
         "y": 90,
@@ -3303,7 +3372,7 @@
           "values": false
         }
       },
-      "id": 43,
+      "id": 44,
       "gridPos": {
         "x": 16,
         "y": 90,
@@ -3316,7 +3385,7 @@
       "title": "Model latency and errors",
       "collapsed": false,
       "panels": [],
-      "id": 44,
+      "id": 45,
       "gridPos": {
         "x": 0,
         "y": 98,
@@ -3398,7 +3467,7 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 45,
+      "id": 46,
       "gridPos": {
         "x": 0,
         "y": 99,
@@ -3468,7 +3537,7 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 46,
+      "id": 47,
       "gridPos": {
         "x": 12,
         "y": 99,
@@ -3538,7 +3607,7 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 47,
+      "id": 48,
       "gridPos": {
         "x": 18,
         "y": 99,
@@ -3551,7 +3620,7 @@
       "title": "Claude Code on this Mac",
       "collapsed": false,
       "panels": [],
-      "id": 48,
+      "id": 49,
       "gridPos": {
         "x": 0,
         "y": 107,
@@ -3619,7 +3688,7 @@
           "sortDesc": true
         }
       },
-      "id": 49,
+      "id": 50,
       "gridPos": {
         "x": 0,
         "y": 108,
@@ -3687,7 +3756,7 @@
           "sortDesc": true
         }
       },
-      "id": 50,
+      "id": 51,
       "gridPos": {
         "x": 8,
         "y": 108,
@@ -3748,7 +3817,7 @@
         "textMode": "value",
         "justifyMode": "center"
       },
-      "id": 51,
+      "id": 52,
       "gridPos": {
         "x": 16,
         "y": 108,

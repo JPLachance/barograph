@@ -493,6 +493,25 @@ FIXED = "system_prompt|tool_definitions|mcp_tool_definitions|tool_skill_agent_li
 HISTORY = "your_messages|claude_replies|claude_thinking|claude_tool_calls|tool_results|images|attached_files|skills|compaction_summary"
 OUTPUT = "output_.*"
 UNSEEN = "not_in_session_files|other"
+# Tools Claude Code needs to work at all: never counted as ones to deny.
+CORE_TOOLS = "Bash|Read|Edit|MultiEdit|Write|Glob|Grep|ToolSearch"
+
+
+def called(by="tool", r=RANGE):
+    """Tools (or servers) Claude called: in the range, or earlier when their calls and
+    results are still in the conversations the range's requests carried."""
+    return (f'((sum by ({by}) (increase({TOOL_USES}[{r}])) > 0)'
+            f' or (sum by ({by}) (increase({TOOL_PRICED}{{part=~"call|result"}}[{r}])) > 0))')
+
+
+def never_called(r=RANGE):
+    """Priced tokens of what was sent and never called: tools' definitions and list
+    entries (core tools aside), and the instructions of MCP servers none of whose
+    tools was called."""
+    return (f'((sum(sum by (tool) (increase({TOOL_PRICED}{{part=~"definition|listing",tool!~"{CORE_TOOLS}|_server_instructions"}}[{r}]))'
+            f' unless on (tool) {called("tool", r)}) or vector(0))'
+            f' + (sum(sum by (server) (increase({TOOL_PRICED}{{part="instructions",server!="builtin"}}[{r}]))'
+            f' unless on (server) {called("server", r)}) or vector(0)))')
 CATEGORY_NAMES = {
     "system_prompt": "Claude Code's system prompt",
     "tool_definitions": "Built-in tool definitions",
@@ -551,16 +570,14 @@ def fix(expr, fix_text, how):
 
 def fixes_table():
     """Each lever with the dollars it acts on in the selected range."""
-    unused = (f'(sum(sum by (tool) (increase({TOOL_PRICED}{{part=~"definition|listing"}}[{RANGE}]))'
-              f' unless on (tool) (sum by (tool) (increase({TOOL_USES}[{RANGE}])) > 0))'
-              f' + sum(sum by (server) (increase({TOOL_PRICED}{{part="instructions"}}[{RANGE}]))'
-              f' unless on (server) (sum by (server) (increase({TOOL_USES}[{RANGE}])) > 0) or vector(0)))'
+    unused = (f'{never_called()}'
               f' * scalar(sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}])) / sum(increase({PRICED}{CLAUDE_MODEL}[{RANGE}])))')
     rows = [
         (usd(f'category=~"{HISTORY}",size=~"100k_200k|over_200k"'),
          "Start fresh between tasks", "Re-reading conversations past 100k tokens. Run /clear when you switch tasks, /compact <focus> when one runs long."),
         (unused, "Remove tools and MCP servers you never call",
-         "Their definitions and list entries ride along in every request. Deny them in settings (see the tools table below)."),
+         "Their definitions and list entries ride along in every request. Deny them in permissions.deny: mcp__<server> for a whole server, "
+         "or the tool's name (see the tools table below)."),
         (usd('category="tool_results"'), "Keep big tool output out of the conversation",
          "Every result is re-read on each later request. Read with offset/limit, grep instead of cat, let a subagent explore."),
         (usd('kind="cache_rewrite"', metric=PRICED_KIND), "Avoid cache re-writes",
@@ -598,7 +615,9 @@ def fixes_table():
 def tools_table():
     r = RANGE
     tgts = [
-        target(f'sum by (tool, server) (increase({TOOL_USES}[{r}]))', "", "A", True, "table"),
+        # 0 for a tool called before the range (its calls are still in the conversations), no value for one never called.
+        target(f'sum by (tool, server) (increase({TOOL_USES}[{r}]))'
+               f' or (sum by (tool, server) (increase({TOOL_PRICED}{{part=~"call|result"}}[{r}])) > 0) * 0', "", "A", True, "table"),
         target(tool_usd('part=~"definition|listing|instructions"'), "", "B", True, "table"),
         target(tool_usd('part="call"'), "", "C", True, "table"),
         target(tool_usd('part="result"'), "", "D", True, "table"),
@@ -611,8 +630,9 @@ def tools_table():
         "type": "table", "title": "Every tool and MCP server: what it costs, how often Claude used it", "datasource": DS,
         "description": "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; "
                        "sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every "
-                       "later request of the conversation. A tool with no calls and a cost is one to deny: add its name (or mcp__<server>) to "
-                       "permissions.deny in ~/.claude/settings.json.",
+                       "later request of the conversation. Uses 0: called before the range, its calls are still in the conversations. "
+                       "Never: a tool with a cost Claude never called, one to deny: add its name (or mcp__<server> when no tool of the server "
+                       "was called) to permissions.deny in ~/.claude/settings.json.",
         "targets": tgts,
         "transformations": [
             {"id": "merge", "options": {}},
@@ -650,11 +670,13 @@ def claude():
                    "short", decimals=1, desc="Average tokens of system prompt, tool definitions, lists and memory files each request starts with, before any conversation."), 4, 4)
     L.add(stat_now("Average context", f'sum(increase({REQUEST_TOKENS}{{kind!="output",model=~"$model"}}[{RANGE}])) / sum(increase({CONTEXT_REQS}{CLAUDE_MODEL}[{RANGE}]))',
                    "short", decimals=1, desc="Average input tokens per request: everything Claude read to write one reply."), 4, 4)
-    L.add(stat_now("Cache re-writes", usd('kind="cache_rewrite"', metric=PRICED_KIND) + " / " + usd(), "percentunit", decimals=1,
+    L.add(stat_now("Cache re-writes", "(" + usd('kind="cache_rewrite"', metric=PRICED_KIND) + " or " + usd() + " * 0) / " + usd(), "percentunit", decimals=1,
                    thresholds=steps((None, "green"), (0.05, "orange"), (0.15, "red")),
                    desc="Share of spend that paid to write context the cache had already held: after a break longer than its lifetime, or when the model, tools or MCP servers changed."), 4, 4)
-    L.add(stat_now("Tools never called", f'count(sum by (tool) (increase({TOOL_PRICED}{{part=~"definition|listing"}}[{RANGE}])) unless on (tool) (sum by (tool) (increase({TOOL_USES}[{RANGE}])) > 0))',
-                   "short", decimals=0, desc="Tools that cost something in the selected range (definition or list entry) and that Claude never called."), 4, 4)
+    L.add(stat_now("MCP servers never called", f'count(sum by (server) (increase({TOOL_PRICED}{{server!="builtin"}}[{RANGE}])) unless on (server) {called("server")}) or vector(0)',
+                   "short", decimals=0, thresholds=steps((None, "green"), (1, "orange")),
+                   desc="MCP servers whose tools and instructions were sent with requests in the selected range, and none of whose tools Claude called. "
+                        "One rule removes each: mcp__<server> in permissions.deny, or turn it off in /mcp. The tools table names them."), 4, 4)
     L.add(fixes_table(), 24, 9)
     L.add(bars("Where every dollar went", f'sort_desc({usd(by="category")})', "{{category}}", "currencyUSD", decimals=2,
                desc="Spend split by what each request carried. Re-read parts (earlier messages, tool results) are paid again on every request, "
@@ -746,7 +768,12 @@ def claude():
     L.row("Context and cache")
     L.add(hourly(timeseries("Cache hit rate, by model", [target(
         f'sum by (model) (increase({CLAUDE_TOKENS}{{type="cacheRead",model=~"$model"}}[$__interval])) / sum by (model) (increase({CLAUDE_TOKENS}{{type=~"input|cacheRead|cacheCreation",model=~"$model"}}[$__interval]))', "{{model}}")],
-        unit="percentunit", minv=0.5, maxv=1, legend_calcs=("mean", "min")), points=28), 8, 8)
+        unit="percentunit", minv=0.5, maxv=1, legend_calcs=("mean", "min")), points=28), 6, 8)
+    L.add(stat_now("Tokens split", f'clamp_max(sum(increase({REQUEST_TOKENS}{CLAUDE_MODEL}[{RANGE}])) / sum(increase({CLAUDE_TOKENS}{CLAUDE_MODEL}[{RANGE}])), 1)',
+                   "percentunit", decimals=0, thresholds=steps((None, "orange"), (0.8, "green")),
+                   desc="Share of the tokens Claude Code reported that barograph split into what requests carried. Below 100%, the dollars by part, "
+                        "change and tool scale what was split up to the whole spend. Requests from before barograph started, from other "
+                        "machines or from Claude Code's own background calls are not in the split."), 4, 8)
     L.add(stat_now("Split estimated within 10%", f'(sum(increase(barograph_claude_context_estimate_ratio_bucket{{le="1.1"}}[{RANGE}])) - sum(increase(barograph_claude_context_estimate_ratio_bucket{{le="0.9"}}[{RANGE}]))) / sum(increase(barograph_claude_context_estimate_ratio_count[{RANGE}]))',
                    "percentunit", decimals=0,
                    desc="Totals are exact. How a request's tokens split between its parts is estimated from their sizes in the session files, then scaled "
@@ -757,7 +784,7 @@ def claude():
                         "what is missing shows as 'Not in the session files'."), 4, 8)
     L.add(hourly(timeseries("Compactions", [target('sum by (trigger) (increase(barograph_claude_compactions_total[$__interval]))', "{{trigger}}")],
                             unit="short", stack=True, draw="bars", legend_calcs=("sum",),
-                            desc="Each compaction summarises a full context window; frequent ones mean long, heavy sessions.")), 8, 8)
+                            desc="Each compaction summarises a full context window; frequent ones mean long, heavy sessions.")), 6, 8)
 
     L.row("Tools")
     L.add(bars("Tool calls", 'sort_desc(sum by (tool) (increase(barograph_claude_tool_calls_total[$__range])))', "{{tool}}", "short", decimals=0), 8, 8)

@@ -36,6 +36,8 @@ HISTORY = ("your_messages", "claude_replies", "claude_thinking", "claude_tool_ca
            "attached_files", "skills", "compaction_summary")
 ALWAYS_ON = ("definition", "listing", "instructions")
 INSTRUCTIONS = "_server_instructions"
+# Tools Claude Code needs to work at all: never suggested for a deny rule.
+CORE_TOOLS = ("Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "ToolSearch")
 
 
 def num(v, nd=4):
@@ -315,8 +317,13 @@ def context_makeup(q, spend, top):
     tok = q.inc(P + "request_tokens_total", ("category",), 'kind!="output"')
     within = (q.inc(P + "context_estimate_ratio_bucket", where='le="1.1"')
               - q.inc(P + "context_estimate_ratio_bucket", where='le="0.9"'))
+    # Requests the split covers, against every token Claude Code reported: below
+    # 1, the dollar figures scale what was seen up to the whole spend.
+    seen = sum(q.inc(P + "request_tokens_total", ("model",)).values())
+    reported = sum(q.inc(TOKENS, ("model",)).values())
     ctx = {
         "requests": int(n),
+        "tokens_split_share": num(min(1.0, ratio(seen, reported) or 0), 3) if reported else None,
         "requests_seen_whole": num(ratio(reqs.get("full", 0), n), 3),
         "split_estimated_within_10pct": num(ratio(within, q.inc(P + "context_estimate_ratio_count")), 3),
         "avg_context_tokens": int(ratio(sum(tok.values()), n) or 0),
@@ -337,25 +344,42 @@ def context_makeup(q, spend, top):
         d["always_on" if part in ALWAYS_ON else part if part in ("call", "result") else "result"] += v * overall
     for key in uses:
         tools.setdefault(key, {"always_on": 0.0, "call": 0.0, "result": 0.0})
+    # Called: in the window, or earlier (its calls and results are still in the
+    # conversations the window's requests carried).
+    called = {key for key, d in tools.items() if uses.get(key, 0) > 0 or d["call"] > 0 or d["result"] > 0}
+    server_called = {sv for (t, sv) in called}
     rows = []
     for (t, sv), d in tools.items():
         total = sum(d.values())
         u = int(uses.get((t, sv), 0))
         rows.append({"tool": "(server instructions)" if t == INSTRUCTIONS else t, "server": sv, "uses": u,
+                     "called": (t, sv) in called if t != INSTRUCTIONS else sv in server_called,
                      "always_on_usd": num(d["always_on"], 4), "calls_usd": num(d["call"], 4),
                      "results_usd": num(d["result"], 4), "total_usd": num(total, 4),
                      "per_use_usd": num(ratio(total, u), 4),
                      "sent_loaded": int(offered.get((t, sv, "loaded"), 0)),
                      "sent_deferred": int(offered.get((t, sv, "deferred"), 0))})
     rows.sort(key=lambda r: -r["total_usd"])
-    server_uses = {}
-    for (t, sv), v in uses.items():
-        server_uses[sv] = server_uses.get(sv, 0) + v
-    unused = [r for r in rows if r["always_on_usd"] > 0 and (
-        server_uses.get(r["server"], 0) == 0 if r["tool"] == "(server instructions)" else r["uses"] == 0)]
+    # What to deny: an MCP server none of whose tools was called is one rule
+    # (mcp__<server>, its instructions included); otherwise the tools themselves.
+    unused = []
+    for sv in sorted({sv for (t, sv) in tools if sv != "builtin" and sv not in server_called}):
+        always = sum(d["always_on"] for (t, s), d in tools.items() if s == sv)
+        if always > 0:
+            n_tools = sum(1 for (t, s) in tools if s == sv and t != INSTRUCTIONS)
+            unused.append({"deny": "mcp__" + sv, "what": "MCP server, %d tools, none called" % n_tools,
+                           "always_on_usd": num(always, 4)})
+    for (t, sv), d in tools.items():
+        if t == INSTRUCTIONS or (t, sv) in called or t in CORE_TOOLS or d["always_on"] <= 0:
+            continue
+        if sv == "builtin" or sv in server_called:
+            unused.append({"deny": t, "what": "built-in tool, never called" if sv == "builtin"
+                           else "tool of MCP server %s, never called" % sv, "always_on_usd": num(d["always_on"], 4)})
+    unused.sort(key=lambda x: -x["always_on_usd"])
     servers = {}
     for r in rows:
-        d = servers.setdefault(r["server"], {"server": r["server"], "tools": 0, "uses": 0, "always_on_usd": 0.0, "total_usd": 0.0})
+        d = servers.setdefault(r["server"], {"server": r["server"], "called": r["server"] in server_called,
+                                             "tools": 0, "uses": 0, "always_on_usd": 0.0, "total_usd": 0.0})
         d["tools"] += 0 if r["tool"] == "(server instructions)" else 1
         d["uses"] += r["uses"]
         d["always_on_usd"] += r["always_on_usd"]
@@ -367,13 +391,15 @@ def context_makeup(q, spend, top):
     # The levers, each with the dollars it acts on (an upper bound on the saving; they overlap).
     def lever(change, usd, why, how):
         return {"change": change, "at_stake_usd": num(usd, 4), "share": num(ratio(usd, known), 3), "why": why, "how": how}
-    unused_usd = sum(r["always_on_usd"] for r in unused)
+    unused_usd = sum(x["always_on_usd"] for x in unused)
+    unused_servers = sum(1 for x in unused if x["what"].startswith("MCP server"))
     top_results = sorted((r for r in rows if r["results_usd"] > 0), key=lambda r: -r["results_usd"])[:3]
     levers = [
         lever("Start fresh between tasks", dollars(lambda c, z, s: c in HISTORY and z in ("100k_200k", "over_200k")),
               "re-reading conversations past 100k tokens", "/clear when switching tasks; /compact <focus> when one task runs long"),
         lever("Remove tools and MCP servers never called", unused_usd,
-              "%d tools or servers cost something and were never called" % len(unused),
+              "%d MCP servers and %d tools cost something and were never called"
+              % (unused_servers, len(unused) - unused_servers),
               'add them to "permissions": {"deny": [...]} in ~/.claude/settings.json (mcp__<server> for a whole server), '
               "or disable the server in /mcp"),
         lever("Keep big tool output out of the conversation", cats.get("tool_results", 0),
@@ -474,10 +500,9 @@ def flags(r):
                 % (fresh["at_stake_usd"], fresh["share"] * 100))
         unused = by["Remove tools and MCP servers never called"]
         if (unused["share"] or 0) > 0.01:
-            names = ", ".join(x["tool"] if x["tool"] != "(server instructions)" else "mcp__" + x["server"]
-                              for x in r["unused_tools"][:6])
-            add("medium", "tools", "$%.2f (%.1f%%) paid for tools never called (%s): deny them"
-                % (unused["at_stake_usd"], unused["share"] * 100, names))
+            names = ", ".join(x["deny"] for x in r["unused_tools"][:6])
+            add("medium", "tools", "$%.2f (%.1f%%) paid for tools and MCP servers never called: %s (%s). "
+                "Deny them in permissions.deny" % (unused["at_stake_usd"], unused["share"] * 100, unused["why"], names))
         rewrite = by["Avoid cache re-writes"]
         if (rewrite["share"] or 0) > 0.08:
             add("medium", "cache", "$%.2f (%.0f%%) re-wrote context the cache had held (breaks past its lifetime, or a model or tool change)"
@@ -488,6 +513,9 @@ def flags(r):
         if ctx.get("avg_tokens_sent_with_every_request", 0) > 25000:
             add("low", "context", "Every request starts with %dk tokens of system prompt, tools, lists and memory before any conversation"
                 % (ctx["avg_tokens_sent_with_every_request"] / 1000))
+        if ctx.get("tokens_split_share") is not None and ctx["tokens_split_share"] < 0.8:
+            add("medium", "collector", "The split covers only %.0f%% of the tokens Claude Code reported: dollar figures by part, "
+                "lever and tool scale what was seen up to the whole spend" % (ctx["tokens_split_share"] * 100))
         if (ctx.get("requests_seen_whole") or 1) < 0.7:
             add("info", "collector", "Only %.0f%% of requests were seen whole in the session files: the rest count as not_in_session_files"
                 % (ctx["requests_seen_whole"] * 100))

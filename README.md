@@ -245,10 +245,13 @@ dashboard opens with that:
 - **How big each conversation got**, request by request: a compaction shows as a
   drop, `/clear` as a new line.
 - **Every tool and MCP server**: what it costs (always on, calls, results) next to
-  how often Claude called it, so tools that only cost show up as `never`.
+  how often Claude called it, so tools that only cost show up as `never`, and how
+  many MCP servers were sent with every request without Claude calling any of their
+  tools (one `permissions.deny` rule removes each).
 
 Token totals are exact; how they split between parts is estimated from the size of
-each part, and the dashboard shows how close the estimate came.
+each part, and the dashboard shows how close the estimate came and what share of
+the tokens the split covers.
 
 Either way, barograph keeps numbers only: no prompts, code, file paths, email
 addresses or account ids, and session ids cut to 8 characters. What requests
