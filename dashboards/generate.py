@@ -549,11 +549,12 @@ KIND_NAMES = {"cache_read": "Re-read from the cache (0.1x)", "cache_write": "New
 
 def unattributed_cost(r, sel=""):
     """Cost Claude Code recorded without a model (no per-model breakdown), when no
-    priced tokens carry that label: it is shared over every priced token, so the parts
+    priced tokens in the range carry that label (a series that exists but did not
+    grow does not count): it is shared over every priced token, so the parts
     still add up to the whole spend."""
     sel = ",".join(x for x in ('model="unknown"', sel) if x)
     return (f'((sum(increase({CLAUDE_COST}{{{sel}}}[{r}]))'
-            f' unless on () sum(increase({PRICED}{{model="unknown"}}[{r}]))) or vector(0))')
+            f' unless on () (sum(increase({PRICED}{{model="unknown"}}[{r}])) > 0)) or vector(0))')
 
 
 def model_rate(r):
@@ -563,7 +564,7 @@ def model_rate(r):
     that model's spend."""
     unattributed = unattributed_cost(r, 'model=~"$model"')
     return (f'((sum by (model) (increase({CLAUDE_COST}{CLAUDE_MODEL}[{r}]))'
-            f' / sum by (model) (increase({PRICED}{CLAUDE_MODEL}[{r}])))'
+            f' / (sum by (model) (increase({PRICED}{CLAUDE_MODEL}[{r}])) > 0))'
             f' + on () group_left () ({unattributed}'
             f' / scalar(sum(increase({PRICED}[{r}])))))')
 
@@ -572,7 +573,7 @@ def all_models_rate(r):
     """Dollars per priced token over every model: tool series carry no model, so the
     tool panels cover all models whatever the model selector says. A model with cost
     but no priced tokens in the range (its requests not seen) is left out."""
-    return (f'scalar(((sum(sum by (model) (increase({CLAUDE_COST}[{r}])) and on (model) sum by (model) (increase({PRICED}[{r}]))))'
+    return (f'scalar(((sum(sum by (model) (increase({CLAUDE_COST}[{r}])) and on (model) (sum by (model) (increase({PRICED}[{r}])) > 0)))'
             f' or vector(0)) + {unattributed_cost(r)}) / scalar(sum(increase({PRICED}[{r}])))')
 
 
