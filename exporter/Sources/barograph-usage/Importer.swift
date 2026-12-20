@@ -19,6 +19,9 @@ final class ImportLog {
 
     /// The time of the line being read: the clock of the import's metrics.
     var now: Double = 0
+    /// The import's end: lines from then on are left to the live reader.
+    var until = Double.infinity
+    var reachedUntil = false
     /// When barograph started recording usage (tokens, cost, requests...) and
     /// what requests carried: the import counts each only before that.
     var usageBefore = Double.infinity
@@ -27,8 +30,11 @@ final class ImportLog {
     private(set) var checkpoints: [String: [Checkpoint]] = [:]
     private var projects: [String: String] = [:]
     private var requestCount = 0, checkpointCount = 0
+    var checkpointLimit = ImportLog.maxCheckpoints
 
     var totalRequests: Int { requestCount }
+    /// Sessions with requests but no cost totals before the import's end.
+    var costless: Set<String> { Set(requests.keys).subtracting(checkpoints.keys) }
 
     func request(session: String, project: String, model: String, priced: Double) {
         guard priced > 0, priced.isFinite, requestCount < Self.maxRequests else { return }
@@ -38,10 +44,17 @@ final class ImportLog {
     }
 
     func checkpoint(session: String, project: String, models: [String: Double], total: Double, added: Double, removed: Double) {
-        guard checkpointCount < Self.maxCheckpoints else { return }
-        checkpointCount += 1
-        checkpoints[session, default: []].append(Checkpoint(time: now, models: models, total: total, added: added, removed: removed))
+        let cp = Checkpoint(time: now, models: models, total: total, added: added, removed: removed)
         projects[session] = project
+        // Past the limit, a session's latest totals replace its last kept ones: what
+        // they grew by is shared over a longer stretch, and the live reader still
+        // goes on from Claude Code's final totals.
+        if checkpointCount >= checkpointLimit, let last = checkpoints[session]?.indices.last {
+            checkpoints[session]![last] = cp
+            return
+        }
+        checkpointCount += 1   // past the limit only a session's first: bounded by the number of files
+        checkpoints[session, default: []].append(cp)
     }
 
     /// Records each session's cost at the time of its requests: what Claude
@@ -111,80 +124,119 @@ final class ImportLog {
 /// `barograph claude import`): reads Claude Code's past sessions and writes
 /// what they cost at the times it happened, once per Mac.
 ///
-/// - It reads every session file to its end and writes the live reader's state
-///   there (the agent is stopped meanwhile), so the live reader goes on from
-///   where the import ended and never catches up on past lines all at once.
+/// - It reads every session file up to a fixed end time and hands the live
+///   reader its state there (the agent is stopped meanwhile), so the live reader
+///   goes on from that line, and never catches up on past lines all at once.
 /// - On a Mac that already records, it counts only what barograph has not:
 ///   usage (tokens, cost, requests, tools...) before the first sample of any
 ///   source, and what requests carried before its first such sample, whichever
 ///   source recorded them (the OpenTelemetry export, or the session files).
-/// - Samples are written with VictoriaMetrics' import API at their own times,
-///   and checked: the marker that stops a second import, and the live state,
-///   are written only once every sample was accepted.
+/// - Samples are written with VictoriaMetrics' import API at their own times.
+///   Before anything is sent, the end time and both cut-offs are kept in
+///   `import-pending.json`, and each piece VictoriaMetrics accepts is counted
+///   there: an import that stopped half-way computes the same samples again on
+///   the next try and sends only the pieces not yet accepted. `import.json`
+///   marks it done.
 enum Importer {
     static let chunkBytes = 4 << 20
 
     struct Outcome { var files = 0, sessions = 0, requests = 0, series = 0, samples = 0; var first: Double?; var last: Double? }
 
+    /// What an import fixed before sending anything, and how far it got.
+    struct Pending: Codable, Equatable {
+        var until: Double
+        var usageBefore: Double?      // nil: barograph had recorded nothing yet
+        var contextBefore: Double?
+        var adopted = false           // the live reader's state was handed over
+        var sent = 0                  // pieces VictoriaMetrics accepted
+    }
+
     /// Returns the exit status.
     static func run(stateDir: String, claudeDir: String, pusher: Pusher, adminKey: String?, version: String,
                     now: Double = Date().timeIntervalSince1970) -> Int32 {
         let markerPath = stateDir + "/import.json"
+        let pendingPath = stateDir + "/import-pending.json"
         var st = stat()
         if lstat(markerPath, &st) == 0 {
             print("Past Claude Code sessions were already imported (\(markerPath)); nothing to do.")
             return 0
         }
-        // What barograph already recorded, by the first sample of each.
-        var cuts: [Double] = []
-        for q in ["min(tfirst_over_time(barograph_claude_collector_info[3650d]))",
-                  "min(tfirst_over_time(barograph_claude_context_requests_total[3650d]))"] {
-            switch pusher.query(q) {
-            case .success(let first): cuts.append(first ?? .infinity)
-            case .failure(let e):
-                log("import: cannot ask VictoriaMetrics what it already holds (\(e)); nothing imported, so nothing counts twice")
+        var pending: Pending
+        if lstat(pendingPath, &st) == 0 {
+            // An import that stopped half-way: the same end and cut-offs, so the same samples.
+            guard let p = readPending(pendingPath) else {
+                log("import: cannot read \(pendingPath), so nothing was imported")
                 return 1
             }
+            pending = p
+            log("import: going on with the import that stopped after \(p.sent) pieces")
+        } else {
+            // What barograph already recorded, by the first sample of each.
+            var cuts: [Double?] = []
+            for q in ["min(tfirst_over_time(barograph_claude_collector_info[3650d]))",
+                      "min(tfirst_over_time(barograph_claude_context_requests_total[3650d]))"] {
+                switch pusher.query(q) {
+                case .success(let first): cuts.append(first)
+                case .failure(let e):
+                    log("import: cannot ask VictoriaMetrics what it already holds (\(e)); nothing imported, so nothing counts twice")
+                    return 1
+                }
+            }
+            pending = Pending(until: now, usageBefore: cuts[0], contextBefore: cuts[1])
+            guard writeFile(pendingPath, pending, create: true) else {
+                log("import: could not write \(pendingPath); nothing imported"); return 1
+            }
         }
-        let shown = cuts.map { $0.isFinite ? ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: $0)) : "nothing yet" }
+        let shown = [pending.usageBefore, pending.contextBefore].map {
+            $0.map { ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: $0)) } ?? "nothing yet"
+        }
         log("import: barograph has usage from \(shown[0]), what requests carried from \(shown[1])")
-        let outcome: Outcome
-        let ok: Bool
-        (outcome, ok) = importPast(claudeDir: claudeDir, statePath: stateDir + "/reader-state.json", usageBefore: cuts[0],
-                                   contextBefore: cuts[1], version: version, now: now) {
-            if let e = pusher.send($0) { log("import: VictoriaMetrics refused samples (\(e)); nothing was marked as imported"); return false }
+        let (outcome, ok) = importPast(claudeDir: claudeDir, statePath: stateDir + "/reader-state.json", pending: &pending,
+                                       version: version, progress: { writeFile(pendingPath, $0, create: false) }) {
+            if let e = pusher.send($0) { log("import: VictoriaMetrics refused samples (\(e)); barograph claude import goes on from there"); return false }
             return true
         }
-        guard ok else { return 1 }
+        guard ok else {
+            // Nothing was sent before the hand-over: the next try starts afresh, with cut-offs that count what the agent recorded meanwhile.
+            if !pending.adopted { unlink(pendingPath) }
+            return 1
+        }
         if let adminKey, let e = pusher.resetCache(authKey: adminKey) {
             log("import: could not reset VictoriaMetrics' query cache (\(e)); dashboards may show the import after a few minutes")
         }
         guard writeMarker(markerPath, outcome: outcome, now: now) else {
             log("import: could not write \(markerPath)"); return 1
         }
+        unlink(pendingPath)
         let day = { (t: Double?) in t.map { String(ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: $0)).prefix(10)) } ?? "-" }
         print("Imported \(outcome.requests) requests from \(outcome.sessions) sessions (\(outcome.files) files), "
               + "\(day(outcome.first)) to \(day(outcome.last)): \(outcome.samples) samples in \(outcome.series) series.")
         return 0
     }
 
-    /// The import itself, writing through `send` (false stops it). Separate for tests.
-    static func importPast(claudeDir: String, statePath: String, usageBefore: Double = .infinity, contextBefore: Double = .infinity,
-                           version: String, now: Double, birthTime: ((stat) -> Double?)? = nil,
-                           send: (String) -> Bool) -> (Outcome, Bool) {
+    /// The import itself, writing through `send` (false stops it). `progress`
+    /// keeps how far it got before each next step (false stops it). Separate for tests.
+    static func importPast(claudeDir: String, statePath: String, pending: inout Pending, version: String,
+                           birthTime: ((stat) -> Double?)? = nil, historyLimit: Int = UsageStore.maxHistoryPoints,
+                           checkpointLimit: Int = ImportLog.maxCheckpoints, chunkBytes: Int = Importer.chunkBytes,
+                           progress: (Pending) -> Bool = { _ in true }, send: (String) -> Bool) -> (Outcome, Bool) {
         let log = ImportLog()
-        log.usageBefore = usageBefore
-        log.contextBefore = contextBefore
+        log.until = pending.until
+        log.usageBefore = min(pending.usageBefore ?? .infinity, pending.until)
+        log.contextBefore = min(pending.contextBefore ?? .infinity, pending.until)
+        log.checkpointLimit = checkpointLimit
         let store = UsageStore()
-        store.keepHistory()
+        store.keepHistory(limit: historyLimit)
         let usage = ClaudeUsage(store: store, clock: { log.now })
         let reader = SessionReader(claudeDir: claudeDir, statePath: statePath, usage: usage, clock: { log.now })
         reader.importing = log
         if let birthTime { reader.birthTime = birthTime }
+        // Handed over on an earlier try, even if that try could not note it.
+        if reader.handedOver(at: pending.until) { pending.adopted = true }
 
         let files = reader.listFiles()
         let ends = reader.importFiles(files)
-        let finals = log.spreadCost(into: usage, seen: now)
+        let finals = log.spreadCost(into: usage, seen: pending.until)
 
         var outcome = Outcome()
         outcome.files = ends.count
@@ -193,24 +245,68 @@ enum Importer {
         let minutes = store.historyMinutes()
         outcome.first = minutes.first.map { Double($0) * UsageStore.historyStep }
         outcome.last = minutes.last.map { Double($0) * UsageStore.historyStep }
-        let written = store.writeHistory(chunkBytes: chunkBytes) { send($0.body) }
+
+        // The live reader goes on from the end time before anything is sent, so
+        // that an agent started after a failed try counts from there, not twice.
+        if !pending.adopted {
+            guard reader.adoptImport(files: ends, sessions: finals, costless: log.costless, at: pending.until) else { return (outcome, false) }
+            pending.adopted = true
+            guard progress(pending) else { return (outcome, false) }
+        }
+        // Pieces come out the same on every try (same files, end time and cut-offs):
+        // those VictoriaMetrics already accepted are skipped.
+        var piece = 0
+        func deliver(_ body: String) -> Bool {
+            defer { piece += 1 }
+            guard piece >= pending.sent else { return true }
+            guard send(body) else { return false }
+            pending.sent = piece + 1
+            return progress(pending)
+        }
+        let written = store.writeHistory(chunkBytes: chunkBytes) { deliver($0.body) }
         outcome.series = written.series
         outcome.samples = written.samples
         guard written.ok else { return (outcome, false) }
         // The collector's own series, at each minute something happened, so reports see the time covered.
         var sink = MetricSink(timestampMs: 0)
         // Only before barograph recorded usage: after that, the source that recorded it is the one reports name.
-        for m in minutes where Double(m) * UsageStore.historyStep < usageBefore {
+        for m in minutes where Double(m) * UsageStore.historyStep < log.usageBefore {
             sink.add("claude_collector_info", 1, [("source", "sessions"), ("version", version)], timestampMs: m * Int64(UsageStore.historyStep * 1000))
             if sink.bytes >= chunkBytes {
-                guard send(sink.body) else { return (outcome, false) }
+                guard deliver(sink.body) else { return (outcome, false) }
                 sink = MetricSink(timestampMs: 0)
             }
         }
-        if !sink.lines.isEmpty, !send(sink.body) { return (outcome, false) }
+        if !sink.lines.isEmpty, !deliver(sink.body) { return (outcome, false) }
         outcome.samples += minutes.count
-        if !reader.adoptImport(files: ends, sessions: finals, at: now) { return (outcome, false) }
         return (outcome, true)
+    }
+
+    static func readPending(_ path: String) -> Pending? {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid(), st.st_size < 4096 else { return nil }
+        var buffer = [UInt8](repeating: 0, count: Int(st.st_size))
+        guard read(fd, &buffer, buffer.count) == buffer.count,
+              let p = try? JSONDecoder().decode(Pending.self, from: Data(buffer)), p.until.isFinite, p.sent >= 0 else { return nil }
+        return p
+    }
+
+    /// Writes `pending`: the first time with `O_EXCL`, after that through a
+    /// temporary file renamed over it; never through a link.
+    private static func writeFile(_ path: String, _ pending: Pending, create: Bool) -> Bool {
+        guard let data = try? JSONEncoder().encode(pending) else { return false }
+        let target = create ? path : path + ".tmp"
+        let fd = open(target, O_WRONLY | O_CREAT | (create ? O_EXCL : O_TRUNC) | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        let ok = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == data.count
+        close(fd)
+        if create { return ok }
+        if ok, rename(target, path) == 0 { return true }
+        unlink(target)
+        return false
     }
 
     private static func writeMarker(_ path: String, outcome: Outcome, now: Double) -> Bool {

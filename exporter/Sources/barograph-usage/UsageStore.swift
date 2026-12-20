@@ -48,8 +48,10 @@ final class UsageStore {
 
     /// While past sessions are imported, every change is also kept by minute, so
     /// that each series can be written at the times its value changed rather
-    /// than all at once. Bounded: past `maxHistoryPoints`, a series' later
-    /// changes join its latest minute (the totals stay exact, the times coarsen).
+    /// than all at once. Bounded: past `maxHistoryPoints`, a change joins the
+    /// series' kept minute nearest before it (else the first after it), so the
+    /// totals stay exact and only the times coarsen; a series seen for the first
+    /// time still gets its one minute (series are bounded by `maxSeriesPerFamily`).
     static let historyStep: Double = 60
     static let maxHistoryPoints = 6_000_000
     private struct Trace {
@@ -59,27 +61,44 @@ final class UsageStore {
     }
     private var history: [Key: Trace]?
     private var historyPoints = 0
+    private var historyLimit = UsageStore.maxHistoryPoints
     private(set) var historyCoarsened = 0
 
     /// Starts keeping every change by minute (`writeHistory`).
-    func keepHistory() {
+    func keepHistory(limit: Int = UsageStore.maxHistoryPoints) {
         lock.lock(); defer { lock.unlock() }
         history = [:]
+        historyLimit = min(limit, Self.maxHistoryPoints)
     }
 
     private func traceLocked(_ key: Key, _ value: Double, now: Double, gauge: Bool) {
         guard history != nil else { return }
         let minute = Int64((now / Self.historyStep).rounded(.down))
         var t = history![key] ?? Trace(gauge: gauge)
-        if let last = t.minutes.last, last == minute || historyPoints >= Self.maxHistoryPoints {
-            if last != minute { historyCoarsened += 1 }
+        if let last = t.minutes.last, last == minute {
             t.values[t.values.count - 1] = gauge ? value : t.values[t.values.count - 1] + value
-        } else {
+        } else if historyPoints < historyLimit || t.minutes.isEmpty {
             t.minutes.append(minute)
             t.values.append(value)
             historyPoints += 1
+        } else {
+            // Past the limit (files come in any order, so search the series' minutes).
+            historyCoarsened += 1
+            guard !gauge else { return }   // a gauge keeps the values it has
+            t.values[Self.nearestSlot(t.minutes, minute)] += value
         }
         history![key] = t
+    }
+
+    /// Where a change past the limit goes: the latest kept minute at or before
+    /// it, else the earliest kept minute.
+    static func nearestSlot(_ minutes: [Int64], _ minute: Int64) -> Int {
+        var before: Int?, first = 0
+        for (i, m) in minutes.enumerated() {
+            if m <= minute, before.map({ m > minutes[$0] }) ?? true { before = i }
+            if m < minutes[first] { first = i }
+        }
+        return before ?? first
     }
 
     /// Writes the kept history, one series after another: for a counter a 0 the
@@ -126,6 +145,13 @@ final class UsageStore {
                 sink.add(key.name, total, pairs, timestampMs: ms)
                 samples += 1
                 previous = m
+            }
+            // Back to 0 just after the last change: the live counter that follows
+            // starts again from 0, and without this VictoriaMetrics would count
+            // only what it grew past the imported total.
+            if !t.gauge, let last = previous {
+                sink.add(key.name, 0, pairs, timestampMs: last * step + 1)
+                samples += 1
             }
             if sink.bytes >= chunkBytes {
                 guard flush(sink) else { return (series, samples, false) }

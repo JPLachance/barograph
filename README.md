@@ -270,7 +270,9 @@ tokens, weighted by price; tokens and requests are exact. If you already record,
 `barograph install` imports once too: only what barograph has not recorded yet
 (usage from before you enabled it, and what requests carried from before this
 version), so nothing counts twice. The import runs once per Mac; `disable` and
-`uninstall` keep its marker, since what it wrote stays in VictoriaMetrics.
+`uninstall` keep its marker, since what it wrote stays in VictoriaMetrics. If it
+stops half-way (VictoriaMetrics down, the Mac asleep), `barograph claude import`
+goes on from where it stopped and sends only what VictoriaMetrics did not accept.
 
 It covers Claude Code in a terminal, in an IDE and in the Claude desktop app's
 Code tab (local sessions). Chats in the Claude app, Cowork, cloud sessions (even

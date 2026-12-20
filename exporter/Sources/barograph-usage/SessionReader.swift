@@ -289,6 +289,8 @@ final class SessionReader {
         let session = (obj["sessionId"] as? String) ?? fileSession
         let at = (obj["timestamp"] as? String).flatMap(Self.parseTime)
         if let log = importing, !replaying, let at { log.now = at }
+        // The import ends at a fixed time: what comes after is the live reader's, from this line on.
+        if let log = importing, !replaying, log.now >= log.until { log.reachedUntil = true; return }
         // An import counts usage, and what requests carried, only from before barograph recorded each.
         let usageOn = importing.map { $0.now < $0.usageBefore } ?? true
         let contextOn = importing.map { $0.now < $0.contextBefore } ?? true
@@ -469,11 +471,12 @@ final class SessionReader {
     // MARK: - Import
 
     /// Reads past session lines for `barograph claude import`, each at the time
-    /// it was written (`importing.now`, which the clock returns), to the end of
-    /// each file. Files are read in the order they were created, with the same
-    /// checks as live reading; lines older than a file's creation are copied
-    /// history and count nothing. Returns where each file's reading ended (a
-    /// line boundary), where the live reader goes on.
+    /// it was written (`importing.now`, which the clock returns), up to the
+    /// import's end time (`importing.until`). Files are read in the order they
+    /// were created, with the same checks as live reading; lines older than a
+    /// file's creation are copied history and count nothing. Returns where each
+    /// file's reading stopped (a line boundary: its end, or the first line from
+    /// the end time on), where the live reader goes on.
     func importFiles(_ rels: [String]) -> [String: FileState] {
         guard importing != nil else { return [:] }
         var order: [(rel: String, birth: Double?)] = []
@@ -525,6 +528,11 @@ final class SessionReader {
             }
             while let nl = buffer[pos..<n].firstIndex(of: 10) {
                 if nl > pos { autoreleasepool { line(buffer[pos..<nl], rel: rel, file: file) } }
+                if importing?.reachedUntil == true {
+                    importing?.reachedUntil = false
+                    file.offset += pos   // the live reader reads this line and the rest
+                    return file
+                }
                 pos = nl + 1
             }
             if n - pos >= Self.maxLineBytes {
@@ -542,18 +550,26 @@ final class SessionReader {
     /// ended, each session's cost from Claude Code's totals the import reached.
     /// It replaces any earlier state (the agent is stopped meanwhile), so the
     /// live reader never catches up on past lines at the time it reads them.
-    func adoptImport(files: [String: FileState], sessions: [String: SessionCost], at now: Double) -> Bool {
+    /// Sessions the import saw requests of but no cost totals yet start from 0
+    /// (Claude Code's first totals are all new), unless the live reader already
+    /// followed them; the live reader's other session totals are kept.
+    func adoptImport(files: [String: FileState], sessions: [String: SessionCost], costless: Set<String> = [], at now: Double) -> Bool {
+        let previous = firstScan ? [:] : state.sessions
         state = ReaderState(started: now)
         for (rel, f) in files {
             var f = f
-            f.since = now
+            f.since = now   // the import's end time: later lines are new, not copied history
             state.files[rel] = f
         }
-        state.sessions = sessions
+        state.sessions = previous.merging(sessions) { _, imported in imported }
+        for session in costless where state.sessions[session] == nil { state.sessions[session] = SessionCost(seen: now) }
         dirty = true
         firstScan = false
         return save()
     }
+
+    /// Whether the saved state is the one an import with this end time handed over.
+    func handedOver(at until: Double) -> Bool { !firstScan && state.started == until }
 
     static func birthTime(_ st: stat) -> Double? {
         #if canImport(Darwin)

@@ -31,7 +31,8 @@ change is listed under **Changed**.
   writes into VictoriaMetrics, with each sample's own time, only what barograph
   had not recorded, and hands over to the live reader where it ended, so nothing
   is counted twice. Each session's cost is shared among its requests by their
-  price-weighted tokens.
+  price-weighted tokens. An import that stopped half-way goes on from where it
+  stopped, without sending anything twice.
 - An empty panel on the Claude Code dashboard says why: request timing needs the
   OpenTelemetry source, CPU and memory need barograph's process metrics.
 - Settings `BAROGRAPH_OTLP_PORT` and `BAROGRAPH_CLAUDE_DIR`.

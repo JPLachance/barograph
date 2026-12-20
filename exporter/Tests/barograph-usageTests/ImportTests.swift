@@ -32,6 +32,17 @@ private func linked(_ line: [String: Any], _ uuid: String, after parent: String?
 
 private func minute(_ t: Double) -> Double { (t / 60).rounded(.down) * 60 }
 
+/// A first import ending at `now`, with the cut-offs given.
+@discardableResult
+private func runImport(_ fake: FakeClaude, usageBefore: Double? = nil, contextBefore: Double? = nil, now: Double,
+                       birthTime: ((stat) -> Double?)? = nil, historyLimit: Int = UsageStore.maxHistoryPoints,
+                       checkpointLimit: Int = ImportLog.maxCheckpoints, send: (String) -> Bool) -> (Importer.Outcome, Bool) {
+    var pending = Importer.Pending(until: now, usageBefore: usageBefore, contextBefore: contextBefore)
+    return Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, pending: &pending, version: "test",
+                               birthTime: birthTime, historyLimit: historyLimit, checkpointLimit: checkpointLimit, send: send)
+}
+
+
 private func costState(_ models: [String: Double]) -> [String: Any] {
     ["type": "cost-state", "sessionId": "s1-aaaaaaaa", "totalCostUSD": models.values.reduce(0, +),
      "modelUsage": models.mapValues { ["costUSD": $0] }]
@@ -45,14 +56,14 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         fake.now += 2 * 86400
         fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_2", output: 7)])
         var bodies: [String] = []
-        let (outcome, ok) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, version: "test",
-                                                now: fake.now + 600) { bodies.append($0); return true }
+        let (outcome, ok) = runImport(fake, now: fake.now + 600) { bodies.append($0); return true }
         #expect(ok)
         #expect(outcome.requests == 2)
         let out = samples(bodies, "claude_tokens_total", ["type": "output", "model": "claude-opus-5-5"])
         // A 0 before the first change, the total before each later change, then the new total.
-        #expect(out.map(\.0) == [minute(t0) - 60, minute(t0), minute(fake.now) - 60, minute(fake.now)])
-        #expect(out.map(\.1) == [0, 5, 5, 12])
+        // Then back to 0 just after the last change, where the live counter starts from 0.
+        #expect(out.map(\.0) == [minute(t0) - 60, minute(t0), minute(fake.now) - 60, minute(fake.now), minute(fake.now) + 0.001])
+        #expect(out.map(\.1) == [0, 5, 5, 12, 0])
         // The collector's own series covers the minutes something happened.
         #expect(samples(bodies, "claude_collector_info", ["source": "sessions"]).map(\.0) == [minute(t0), minute(fake.now)])
     }
@@ -60,8 +71,7 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
     @Test func theLiveReaderGoesOnFromWhereTheImportEnded() {
         let fake = FakeClaude()
         fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5), costState(["claude-opus-5-5": 1.25])])
-        let (_, ok) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, version: "test",
-                                          now: fake.now + 60) { _ in true }
+        let (_, ok) = runImport(fake, now: fake.now + 60) { _ in true }
         #expect(ok)
         fake.now += 120
         fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_2", output: 7), costState(["claude-opus-5-5": 1.75])])
@@ -83,17 +93,16 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         fake.append("s1-aaaaaaaa.jsonl", [linked(fake.assistant(id: "msg_3", output: 10), "u3", after: "u2"),
                                           costState(["claude-opus-5-5": 2.25])])
         var bodies: [String] = []
-        let (_, ok) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, usageBefore: t0 + 50,
-                                          contextBefore: t0 + 150, version: "test", now: fake.now + 60) { bodies.append($0); return true }
+        let (_, ok) = runImport(fake, usageBefore: t0 + 50, contextBefore: t0 + 150, now: fake.now + 60) { bodies.append($0); return true }
         #expect(ok)
-        #expect(samples(bodies, "claude_tokens_total", ["type": "output"]).last?.1 == 10)
-        #expect(samples(bodies, "claude_api_requests_total", [:]).last?.1 == 1)
+        #expect(samples(bodies, "claude_tokens_total", ["type": "output"]).last(where: { $0.1 > 0 })?.1 == 10)
+        #expect(samples(bodies, "claude_api_requests_total", [:]).last(where: { $0.1 > 0 })?.1 == 1)
         // The session's cost is shared among all three requests; only the first one's share is new.
-        #expect(samples(bodies, "claude_cost_usd_total", ["model": "claude-opus-5-5"]).last?.1 == 0.75)
+        #expect(samples(bodies, "claude_cost_usd_total", ["model": "claude-opus-5-5"]).last(where: { $0.1 > 0 })?.1 == 0.75)
         // Reports name the source that recorded usage, not the import, once barograph recorded it.
         #expect(samples(bodies, "claude_collector_info", [:]).allSatisfy { $0.0 < t0 + 50 })
         let context = samples(bodies, "claude_context_requests_total", [:])
-        #expect(context.last?.1 == 2)
+        #expect(context.last(where: { $0.1 > 0 })?.1 == 2)
         #expect(context.allSatisfy { $0.0 < t0 + 150 })
         // The live reader continues Claude Code's totals from the end of the file.
         let usage = ClaudeUsage()
@@ -111,7 +120,7 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         var stale = SessionReader.ReaderState(started: fake.now - 86400)
         stale.files[folder + "/s1-aaaaaaaa.jsonl"] = .init(dev: "0", ino: "0", offset: 0, since: fake.now - 86400)
         FileManager.default.createFile(atPath: fake.statePath, contents: try! JSONEncoder().encode(stale))
-        let (_, ok) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, version: "test", now: fake.now + 60) { _ in true }
+        let (_, ok) = runImport(fake, now: fake.now + 60) { _ in true }
         #expect(ok)
         // The live reader starts at the end: nothing past is counted again at the time it reads it.
         let usage = ClaudeUsage()
@@ -128,15 +137,14 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_2", input: 0, output: 30),
                                           costState(["claude-opus-5-5": 2.5, "claude-haiku-5-5": 1.5])])
         var bodies: [String] = []
-        _ = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, version: "test",
-                                now: fake.now + 60) { bodies.append($0); return true }
+        _ = runImport(fake, now: fake.now + 60) { bodies.append($0); return true }
         let opusCost = samples(bodies, "claude_cost_usd_total", ["model": "claude-opus-5-5"]).filter { $0.1 > 0 }
         #expect(opusCost.map(\.0) == [minute(t0), minute(fake.now) - 60, minute(fake.now)])
         #expect(opusCost.map(\.1) == [0.625, 0.625, 2.5])   // output tokens 10 and 30
         // No haiku request in the files (Claude Code's own small calls): at the cost-state line.
         let haiku = samples(bodies, "claude_cost_usd_total", ["model": "claude-haiku-5-5"])
-        #expect(haiku.last?.0 == minute(fake.now))
-        #expect(haiku.last?.1 == 1.5)
+        #expect(haiku.last(where: { $0.1 > 0 })?.0 == minute(fake.now))
+        #expect(haiku.last(where: { $0.1 > 0 })?.1 == 1.5)
     }
 
     @Test func copiedHistoryCountsNothing() {
@@ -146,18 +154,100 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         fake.now += 86400
         fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_new", output: 5)])
         var bodies: [String] = []
-        _ = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, version: "test",
-                                now: fake.now + 60, birthTime: { _ in parentTime + 3600 }) { bodies.append($0); return true }
-        #expect(samples(bodies, "claude_tokens_total", ["type": "output"]).last?.1 == 5)
+        _ = runImport(fake, now: fake.now + 60, birthTime: { _ in parentTime + 3600 }) { bodies.append($0); return true }
+        #expect(samples(bodies, "claude_tokens_total", ["type": "output"]).last(where: { $0.1 > 0 })?.1 == 5)
     }
 
-    @Test func aRefusedPushLeavesNoState() {
+    @Test func aStoppedImportGoesOnWithoutSendingAnythingTwice() {
+        let fake = FakeClaude()
+        for i in 0..<40 {
+            fake.append("s\(i % 4)-aaaaaaaa.jsonl", [fake.assistant(id: "msg_\(i)", output: i + 1)])
+            fake.now += 600
+        }
+        let until = fake.now + 60
+        var full: [String] = []
+        var pending = Importer.Pending(until: until, usageBefore: nil, contextBefore: nil)
+        _ = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath + ".full", pending: &pending, version: "test",
+                                chunkBytes: 2000) { full.append($0); return true }
+        #expect(full.count > 3)
+
+        // The first try: VictoriaMetrics accepts two pieces, then fails.
+        pending = Importer.Pending(until: until, usageBefore: nil, contextBefore: nil)
+        var accepted: [String] = []
+        var saved: [Importer.Pending] = []
+        let (_, ok) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, pending: &pending, version: "test",
+                                          chunkBytes: 2000, progress: { saved.append($0); return true }) {
+            guard accepted.count < 2 else { return false }
+            accepted.append($0); return true
+        }
+        #expect(!ok)
+        #expect(pending.adopted && pending.sent == 2)
+        #expect(saved.last == pending)
+        // The live reader was handed its state before anything was sent; it records meanwhile.
+        fake.now = until + 60
+        fake.append("s0-aaaaaaaa.jsonl", [fake.assistant(id: "msg_live", output: 1000)])
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 1000)
+        let live = FileManager.default.contents(atPath: fake.statePath)
+
+        // The next try sends the rest only, and leaves the live reader's state alone.
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_later", output: 77)])
+        let (_, ok2) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, pending: &pending, version: "test",
+                                           chunkBytes: 2000) { accepted.append($0); return true }
+        #expect(ok2)
+        #expect(accepted == full)
+        #expect(FileManager.default.contents(atPath: fake.statePath) == live)
+    }
+
+    @Test func pastTheHistoryLimitTotalsStayAndTimesStayClose() {
+        let store = UsageStore()
+        store.keepHistory(limit: 2)
+        store.add("x_total", [("k", "v")], 1, now: 600)
+        store.add("x_total", [("k", "v")], 1, now: 1200)
+        store.add("y_total", [("k", "v")], 1, now: 900)    // a series first seen past the limit
+        store.add("x_total", [("k", "v")], 1, now: 1000)   // joins 600, the kept minute before it
+        store.add("x_total", [("k", "v")], 1, now: 300)    // nothing kept before it: joins the first
+        store.set("g", [("k", "v")], 7, now: 600)
+        store.set("g", [("k", "v")], 9, now: 700)          // a gauge keeps what it has
+        var bodies: [String] = []
+        store.writeHistory(chunkBytes: 1 << 20) { bodies.append($0.body); return true }
+        #expect(samples(bodies, "x_total", [:]).map { [$0.0, $0.1] } == [[540, 0], [600, 3], [1140, 3], [1200, 4], [1200.001, 0]])
+        #expect(samples(bodies, "y_total", [:]).map { [$0.0, $0.1] } == [[840, 0], [900, 1], [900.001, 0]])
+        #expect(samples(bodies, "g", [:]).map { [$0.0, $0.1] } == [[600, 7]])
+        #expect(store.historyCoarsened == 3)
+    }
+
+    @Test func pastTheCostLimitTheLiveReaderGoesOnFromTheFinalTotals() {
+        let fake = FakeClaude()
+        for (i, total) in [1.0, 2.0, 3.0].enumerated() {
+            fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_\(i)", output: 10), costState(["claude-opus-5-5": total])])
+            fake.now += 600
+        }
+        var bodies: [String] = []
+        let (_, ok) = runImport(fake, now: fake.now, checkpointLimit: 1) { bodies.append($0); return true }
+        #expect(ok)
+        #expect(samples(bodies, "claude_cost_usd_total", ["model": "claude-opus-5-5"]).last(where: { $0.1 > 0 })?.1 == 3)
+        fake.append("s1-aaaaaaaa.jsonl", [costState(["claude-opus-5-5": 3.5])])
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_cost_usd_total", opus) == 0.5)
+    }
+
+    @Test func theImportStopsAtItsEndTimeAndTheLiveReaderReadsTheRest() {
         let fake = FakeClaude()
         fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5)])
-        let (_, ok) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, version: "test",
-                                          now: fake.now + 60) { _ in false }
-        #expect(!ok)
-        #expect(!FileManager.default.fileExists(atPath: fake.statePath))
+        let until = fake.now + 60
+        fake.now += 120   // written while the import ran
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_2", output: 7), costState(["claude-opus-5-5": 1.5])])
+        var bodies: [String] = []
+        let (_, ok) = runImport(fake, now: until) { bodies.append($0); return true }
+        #expect(ok)
+        #expect(samples(bodies, "claude_tokens_total", ["type": "output"]).last(where: { $0.1 > 0 })?.1 == 5)
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 7)
+        #expect(usage.store.value("claude_cost_usd_total", opus) == 1.5)
     }
 
     @Test func historyIsWrittenOncePerChangedMinute() {
@@ -172,7 +262,7 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         var bodies: [String] = []
         let written = store.writeHistory(chunkBytes: 1 << 20) { bodies.append($0.body); return true }
         #expect(written.series == 2)
-        #expect(samples(bodies, "x_total", [:]).map { [$0.0, $0.1] } == [[540, 0], [600, 3], [660, 6], [840, 6], [900, 10]])
+        #expect(samples(bodies, "x_total", [:]).map { [$0.0, $0.1] } == [[540, 0], [600, 3], [660, 6], [840, 6], [900, 10], [900.001, 0]])
         #expect(samples(bodies, "g", [:]).map { [$0.0, $0.1] } == [[600, 9]])
     }
 }

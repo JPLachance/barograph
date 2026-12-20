@@ -35,6 +35,8 @@ write_source() {   # otlp | sessions
 # Past sessions, at the times they happened, once per Mac (barograph-usage --import):
 # it marks the import done in $USAGE_DIR/import.json, which disable and uninstall
 # keep, as VictoriaMetrics keeps what it wrote: a second import would count it twice.
+# An import that stopped half-way notes how far it got in import-pending.json (also
+# kept), and the next try sends only the rest.
 # The VictoriaMetrics password and admin key travel as files only.
 import_history() {
   local out rc=0
@@ -51,13 +53,27 @@ import_cmd() {
   [[ -x "$BAROGRAPH_VAR/bin/barograph-usage" ]] || die "this needs barograph-usage: run barograph install first"
   (umask 077; mkdir -p "$USAGE_DIR")
   # The live reader must not start from scratch while the import writes its state.
-  launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
+  stop_agent || die "the Claude Code agent did not stop, so nothing was imported; try again in a moment"
   local rc=0
   import_history || rc=$?
   if [[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]]; then
     restart_agent || warn "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
   fi
   (( rc == 0 )) || die "could not import past sessions; see $BAROGRAPH_LOGS/usage.log"
+}
+
+# bootout returns before the agent has stopped: wait until it is gone (at most
+# 10 s), so it cannot save its state or push while an import hands over to it.
+stop_agent() {
+  launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
+  for _ in $(seq 1 50); do
+    if ! launchctl print "$DOMAIN/$AGENT" >/dev/null 2>&1 \
+       && ! pgrep -u "$(id -u)" -f "$BAROGRAPH_VAR/bin/barograph-usage" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 1
 }
 
 restart_agent() {
@@ -112,8 +128,11 @@ enable() {
     write_source sessions
   fi
   # Stopped while past sessions are imported: the import hands over to it where it ended.
-  launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
-  import_history || warn "could not import past sessions (see $BAROGRAPH_LOGS/usage.log); try again with: barograph claude import"
+  if stop_agent; then
+    import_history || warn "could not import past sessions (see $BAROGRAPH_LOGS/usage.log); try again with: barograph claude import"
+  else
+    warn "the Claude Code agent did not stop, so past sessions were not imported; try again with: barograph claude import"
+  fi
   restart_agent || die "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
 
   if [[ "$mode" == otlp ]]; then
