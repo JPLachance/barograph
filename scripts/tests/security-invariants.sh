@@ -246,6 +246,8 @@ require "$CT" 'f.nodes.count + f.memos.count + f.totals.count + f.requestShapes.
 require "$CT" 'static let maxKeyBytes = 128' "ids and hashes of any length from session files are kept in memory"
 require "$CT" 'static let maxToolsPerShape = 4096' "one request shape with millions of tools pins the agent's memory"
 require $US/SessionReader.swift 'static let maxReplayBytes = 256 << 20' "a restart re-reads gigabytes of session files"
+require $US/SessionReader.swift 'static let maxTailReplayBytes = 16 << 20' "a restart re-reads all of a session file too big to replay"
+require $US/SessionReader.swift 'guard file.offset - from <= replayBudget else { return }' "a restart re-reads more session data in one scan than its budget"
 CS=scripts/claude_settings.py
 require $CS 'OUR_KEYS = ("CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS")' "barograph changes more of Claude Code's settings than its six keys"
 require $CS 'found = detect(claude_dir, port, root, environ, launchd)  # never take the export from another setup' "barograph silently takes Claude Code's export from a company collector"

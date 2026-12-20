@@ -542,20 +542,33 @@ KIND_NAMES = {"cache_read": "Re-read from the cache (0.1x)", "cache_write": "New
               "output": "Written by Claude (5x)"}
 
 
+def unattributed_cost(r, sel=""):
+    """Cost Claude Code recorded without a model (no per-model breakdown), when no
+    priced tokens carry that label: it is shared over every priced token, so the parts
+    still add up to the whole spend."""
+    sel = ",".join(x for x in ('model="unknown"', sel) if x)
+    return (f'((sum(increase({CLAUDE_COST}{{{sel}}}[{r}]))'
+            f' unless on () sum(increase({PRICED}{{model="unknown"}}[{r}]))) or vector(0))')
+
+
 def model_rate(r):
     """Dollars per priced token, per model, from Claude Code's own cost estimate. Cost
-    recorded without a model (no per-model breakdown) is shared over every priced
-    token, so the parts still add up to the whole spend."""
+    recorded without a model counts only in the all-models view (it matches the model
+    selector only when every model is selected), so a selected model's parts add up to
+    that model's spend."""
+    unattributed = unattributed_cost(r, 'model=~"$model"')
     return (f'((sum by (model) (increase({CLAUDE_COST}{CLAUDE_MODEL}[{r}]))'
             f' / sum by (model) (increase({PRICED}{CLAUDE_MODEL}[{r}])))'
-            f' + on () group_left () ((sum(increase({CLAUDE_COST}{{model="unknown"}}[{r}])) or vector(0))'
+            f' + on () group_left () ({unattributed}'
             f' / scalar(sum(increase({PRICED}[{r}])))))')
 
 
 def all_models_rate(r):
     """Dollars per priced token over every model: tool series carry no model, so the
-    tool panels cover all models whatever the model selector says."""
-    return f'scalar(sum(increase({CLAUDE_COST}[{r}])) / sum(increase({PRICED}[{r}])))'
+    tool panels cover all models whatever the model selector says. A model with cost
+    but no priced tokens in the range (its requests not seen) is left out."""
+    return (f'scalar(((sum(sum by (model) (increase({CLAUDE_COST}[{r}])) and on (model) sum by (model) (increase({PRICED}[{r}]))))'
+            f' or vector(0)) + {unattributed_cost(r)}) / scalar(sum(increase({PRICED}[{r}])))')
 
 
 def usd(sel="", by="", r=RANGE, metric=PRICED):

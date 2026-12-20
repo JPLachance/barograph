@@ -49,7 +49,10 @@ what should change". Read this before turning its flags into advice. Each flag's
   `requests_seen_whole` below about 0.7 means many requests began before barograph
   did (their missing part is `not_in_session_files`). Dollars use each model's own
   rate in the window (its cost over its priced tokens); tool rows use the window's
-  average rate, since tool series carry no model. `tokens_split_share` is the share
+  average rate, since tool series carry no model. Cost Claude Code recorded without
+  a model (`cost_without_model_usd`) is shared over every priced token; a model with
+  cost but no requests seen in the window stays out of the split, so
+  `spend_covered_usd` is then below the spend. `tokens_split_share` is the share
   of all reported tokens the split covers: below about 0.8 (a flag says so), the
   dollars by part, lever and tool scale what was split up to the whole spend, so
   quote shares rather than dollars.

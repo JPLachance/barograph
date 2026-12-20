@@ -211,6 +211,30 @@ let opus: [(String, String)] = [("model", "claude-opus-5-5"), ("source", "main")
         #expect(second.store.value("claude_tool_calls_total", [("tool", "Bash"), ("outcome", "ok")]) == 1)
     }
 
+    @Test func aBigFileSplitByARestartStillCountsOnce() {
+        let fake = FakeClaude()
+        var reader = fake.reader(ClaudeUsage())
+        reader.scan()
+        let filler = (0..<6).map { i -> [String: Any] in
+            ["type": "user", "timestamp": fake.stamp, "uuid": "u\(i)",
+             "message": ["role": "user", "content": String(repeating: "x", count: 1000)]]
+        }
+        fake.append("s1-aaaaaaaa.jsonl", filler + [fake.assistant(id: "msg_1", output: 5, tool: ("tu_1", "Bash"))])
+        reader.scan()
+        // Too big to read again whole: only its last 2,000 bytes are, which start
+        // inside a filler line and still hold the open response and tool call.
+        let second = ClaudeUsage()
+        reader = SessionReader(claudeDir: fake.claude, statePath: fake.statePath, usage: second, home: fake.home,
+                               clock: { fake.now }, replayLimit: 3000, tailReplayBytes: 2000)
+        reader.scan()
+        fake.now += 2
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 7), fake.toolResult("tu_1")])
+        reader.scan()
+        #expect(second.store.value("claude_tokens_total", opus + [("type", "output")]) == 2)
+        #expect(second.store.value("claude_tool_calls_total", [("tool", "Bash"), ("outcome", "ok")]) == 1)
+        #expect(second.store.value("claude_reader_lines_total", [("result", "unexpected")]) == nil)
+    }
+
     @Test func anIncompleteLineWaitsForTheRest() {
         let fake = FakeClaude()
         let usage = ClaudeUsage()

@@ -138,6 +138,8 @@ mutations=(
   "exporter/Sources/barograph-usage/ContextTracker.swift|s/static let maxToolsPerShape = 4096/static let maxToolsPerShape = Int.max/"
   "exporter/Sources/barograph-usage/ContextTracker.swift|s/obj\[\"parentUuid\"\]/obj[\"cwd\"]/"
   "exporter/Sources/barograph-usage/SessionReader.swift|s/static let maxReplayBytes = 256 << 20/static let maxReplayBytes = Int.max/"
+  "exporter/Sources/barograph-usage/SessionReader.swift|s/static let maxTailReplayBytes = 16 << 20/static let maxTailReplayBytes = Int.max/"
+  "exporter/Sources/barograph-usage/SessionReader.swift|s/guard file.offset - from <= replayBudget else { return }/_ = replayBudget/"
   "scripts/claude_settings.py|s/OUR_KEYS = (\"CLAUDE_CODE_ENABLE_TELEMETRY\",/OUR_KEYS = (\"CLAUDE_CODE_ENABLE_TELEMETRY\", \"ANTHROPIC_BASE_URL\",/"
   "scripts/claude_settings.py|s/found = detect(claude_dir, port, root, environ, launchd)  # never/found = []  # never/"
   "scripts/claude_settings.py|s/            and has_our_keys(env) and is_ours(/            and True or is_ours(/"

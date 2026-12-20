@@ -36,6 +36,11 @@ final class SessionReader {
     /// twice). Bigger files, or more per scan, are not.
     static let maxReplayBytes = 256 << 20
     static let maxReplayBytesPerScan = 512 << 20
+    /// A bigger file is read again over its last part only: enough for the
+    /// responses still being written and the tool calls still waiting for a
+    /// result, so nothing is counted twice or missed (the context it rebuilds
+    /// may be partial, and its requests say so).
+    static let maxTailReplayBytes = 16 << 20
 
     enum Mode { case everything, contextOnly }
 
@@ -50,6 +55,8 @@ final class SessionReader {
     private var dirty = false
     private var firstScan = false   // no saved state: files that exist now are read from their end
     private var replayBudget = 0
+    private let replayLimit: Int
+    private let tailReplayBytes: Int
 
     // Not saved: needed only for the lines being read now.
     private var countedTokens: [String: [Double]] = [:]   // message id -> tokens already counted
@@ -77,8 +84,11 @@ final class SessionReader {
     }
 
     init(claudeDir: String, statePath: String, usage: ClaudeUsage, mode: Mode = .everything, home: String = NSHomeDirectory(),
-         clock: @escaping () -> Double = { Date().timeIntervalSince1970 }) {
+         clock: @escaping () -> Double = { Date().timeIntervalSince1970 },
+         replayLimit: Int = SessionReader.maxReplayBytes, tailReplayBytes: Int = SessionReader.maxTailReplayBytes) {
         root = claudeDir + "/projects"
+        self.replayLimit = min(replayLimit, Self.maxReplayBytes)
+        self.tailReplayBytes = min(tailReplayBytes, Self.maxTailReplayBytes)
         self.mode = mode
         tracker = ContextTracker(usage: usage)
         self.statePath = statePath
@@ -176,9 +186,13 @@ final class SessionReader {
             dirty = true
         }
 
-        if file.offset < size, file.offset > 0, !tracker.hasLedger(rel), file.offset <= min(Self.maxReplayBytes, replayBudget) {
-            replayBudget -= file.offset
-            replay(fd, rel: rel, upTo: file.offset, file: file)
+        if file.offset < size, file.offset > 0, !tracker.hasLedger(rel) {
+            let from = file.offset <= replayLimit ? 0 : file.offset - tailReplayBytes
+            // Over this scan's budget: the file waits for the next scan rather than
+            // be read without what came before.
+            guard file.offset - from <= replayBudget else { return }
+            replayBudget -= file.offset - from
+            replay(fd, rel: rel, from: from, upTo: file.offset, file: file)
         }
 
         var reads = 0
@@ -213,10 +227,11 @@ final class SessionReader {
         }
     }
 
-    /// Reads a file's lines up to `end` again, for the ledger only.
-    private func replay(_ fd: Int32, rel: String, upTo end: Int, file: FileState) {
-        var offset = 0
-        var skipping = false
+    /// Reads a file's lines from `start` up to `end` again, counting nothing. From
+    /// the middle of a file, the first (partial) line is skipped.
+    private func replay(_ fd: Int32, rel: String, from start: Int, upTo end: Int, file: FileState) {
+        var offset = start
+        var skipping = start > 0
         while offset < end {
             let want = min(end - offset, Self.maxLineBytes)
             var buffer = [UInt8](repeating: 0, count: want)
