@@ -97,7 +97,7 @@ done < <(find scripts config .github .githooks README.md -type f \
            ! -path scripts/tests/security-invariants.sh ! -path scripts/tests/mutation-test.sh 2>/dev/null)
 require $I 'ensure_secrets' "VictoriaMetrics has no password"
 require $I '<key>GF_METRICS_BASIC_AUTH_PASSWORD</key><string>\$__file{' "on-demand mode opens Grafana's /metrics with no password, or puts the password in the plist"
-require scripts/common.sh '"$GRAFANA_METRICS_PASSWORD_FILE"; do' "Grafana's /metrics password is never created"
+require scripts/common.sh '"$GRAFANA_METRICS_PASSWORD_FILE" "$OTLP_TOKEN_FILE"; do' "Grafana's /metrics password or Claude Code's OTLP token is never created"
 require scripts/grafana-idle.sh '--netrc-file "$BAROGRAPH_VAR/secrets/grafana.netrc"' "grafana-idle.sh cannot read /metrics, so on-demand Grafana never stops"
 require scripts/doctor.sh "grep -q '^grafana_' <<<\"\$gmetrics\"" "doctor no longer checks that Grafana's /metrics is closed"
 require $I 'chmod 600 "$path"' "plists holding the password are readable"
@@ -173,6 +173,7 @@ acl_fn() { awk '/^acl_writers\(\)/,/^}/' "$1"; }
 for f in scripts/*.sh scripts/barograph; do
   forbid "$f" 'curl[^#]*[[:space:]](-u|--user)[[:space:]]' "passwords on argv are visible in ps"
   forbid "$f" '--push-password[[:space:]]' "passwords on argv are visible in ps"
+  forbid "$f" '--otlp-token[[:space:]]' "the OTLP token on argv is visible in ps"
   # Requests to this Mac's services: through local_curl or vm_curl, never via a proxy.
   [[ "$f" == scripts/sbom.sh ]] && continue   # downloads from GitHub, no secret
   hits="$(grep -nE '(^|[^_[:alnum:]-])curl[[:space:]]' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | grep -v -- "--noproxy '\*'")"
@@ -182,6 +183,11 @@ HR=skills/barograph-health/scripts/health_report.py
 require $HR 'urllib.request.ProxyHandler({})' "the health report sends the VictoriaMetrics password through a proxy from the environment"
 forbid $HR 'urlopen\(' "the health report must use NO_PROXY_OPENER (no proxy)"
 require $HR 'self.base = "http://127.0.0.1:%d" % int(port)' "the password can be sent to a host other than this Mac"
+# The skill's other scripts reach VictoriaMetrics only through that client.
+for f in skills/barograph-health/scripts/query.py skills/barograph-health/scripts/claude_report.py; do
+  require "$f" 'from health_report import VM, locate' "the skill's scripts must use health_report's client (no proxy, 127.0.0.1 only)"
+  forbid "$f" 'urllib|urlopen|http\.client|socket' "a skill script with its own HTTP client can send the password through a proxy or off the Mac"
+done
 
 # --- Exporter ------------------------------------------------------------------
 P=exporter/Package.swift
@@ -189,12 +195,14 @@ forbid $P '\.package\(' "third-party Swift dependencies are not allowed (supply 
 [[ ! -e exporter/Package.resolved ]] || bad "exporter/Package.resolved exists: third-party dependencies are not allowed"
 M=exporter/Sources/barograph-exporter/main.swift
 require $M 'if let problem = validatePushURL(options.pushURL, allowRemote: options.allowRemotePush) {' "metrics can be pushed off the Mac"
-require $M 'delegate: NoRedirects()' "a redirect can carry the password and history elsewhere"
 require $M 'readSecretFile(path)' "password file read without permission checks"
-require $M 'O_RDONLY | O_NOFOLLOW' "the password file can be swapped for a symlink between the checks and the read"
-require $M 'fstat(fd, &st)' "the password file is checked by path, then read by path (swap in between)"
-forbid $M 'hasSuffix\("\.localhost"\)' "*.localhost may go to DNS on macOS: metrics and the password leave the Mac"
-require $M 'connectionProxyDictionary = [:]' "metrics can go through a system proxy"
+# The push and the password file, shared by barograph-exporter and barograph-usage.
+BC=exporter/Sources/BarographCore/Push.swift
+require $BC 'delegate: NoRedirects()' "a redirect can carry the password and history elsewhere"
+require $BC 'O_RDONLY | O_NOFOLLOW' "the password file can be swapped for a symlink between the checks and the read"
+require $BC 'fstat(fd, &st)' "the password file is checked by path, then read by path (swap in between)"
+forbid $BC 'hasSuffix\("\.localhost"\)' "*.localhost may go to DNS on macOS: metrics and the password leave the Mac"
+require $BC 'connectionProxyDictionary = [:]' "metrics can go through a system proxy"
 require exporter/Sources/barograph-exporter/ProcessCollector.swift 'Self.maxProcessKeys' "unbounded series from attacker-chosen process names"
 require exporter/Sources/barograph-exporter/ProcessCollector.swift 'let kept = min(live.count, Self.maxScannedPids)' "a flood of processes makes the root exporter's work and memory unbounded"
 require exporter/Sources/barograph-exporter/ProcessCollector.swift 'return (Array(live.suffix(kept))' "a flood of new processes pushes the real ones out of the scan"
@@ -202,6 +210,52 @@ require exporter/Sources/barograph-exporter/ProcessCollector.swift 'listed.first
 require exporter/Sources/barograph-exporter/ProcessCollector.swift 'admission.admit(' "fresh process names every sample exhaust VictoriaMetrics' hourly series limit"
 require exporter/Sources/barograph-exporter/KeyAdmission.swift '} else if tokens >= 1 {' "new process names are admitted without a rate limit"
 require exporter/Sources/barograph-exporter/PowerMetricsCollector.swift 'buffer.count > 16 << 20' "unbounded memory as root"
+
+# --- Claude Code usage (barograph-usage, barograph claude) --------------------------
+# A listener that web pages, other programs and Claude Code's own settings can
+# reach: see THREAT-MODEL.md section 8.
+US=exporter/Sources/barograph-usage
+require $US/main.swift 'guard geteuid() != 0 else' "run as root, it would read any account's Claude Code files and listen for it"
+require $US/main.swift 'validatePushURL(options.pushURL, allowRemote: false)' "Claude Code usage can be pushed off the Mac"
+require $US/OTLPServer.swift 'addr.sin_addr = in_addr(s_addr: UInt32(0x7F00_0001).bigEndian)' "the receiver is reachable from the network"
+forbid $US/OTLPServer.swift 'INADDR_ANY|0\.0\.0\.0' "the receiver is reachable from the network"
+require $US/OTLPServer.swift 'guard host == "127.0.0.1:\(port)" || host == "localhost:\(port)" else {' "DNS rebinding: a web page writes fake usage"
+require $US/OTLPServer.swift 'guard type == "application/x-protobuf" else' "a web page writes fake usage with a form post (no CORS preflight)"
+require $US/OTLPServer.swift 'guard constantTimeEqual(head.headers[tokenHeader] ?? "", token) else {' "any program can write fake usage"
+require $US/OTLPServer.swift 'static let maxBodyBytes = 4 << 20' "unbounded memory from one request"
+require $US/OTLPServer.swift 'static let maxConnections = 16' "unbounded threads from a connection flood"
+require $US/Protobuf.swift 'static let maxItems = 100_000' "a small request decodes into hundreds of megabytes"
+require $US/Protobuf.swift 'guard left >= 0 else { throw ProtoError(reason: "too many items in one request") }' "a small request decodes into hundreds of megabytes"
+forbid $US/OTLPServer.swift 'Access-Control-Allow' "web pages could send data or read answers (CORS)"
+for f in $US/OTLPIngest.swift $US/ClaudeUsage.swift $US/SessionReader.swift; do
+  forbid "$f" '"(user\.(email|id|account_uuid|account_id)|organization\.id|prompt\.id|prompt|cwd|gitBranch)"' "personal data or content becomes labels kept for the retention period"
+done
+require $US/UsageStore.swift 'static let maxSeriesPerFamily = 2000' "attacker-chosen names (tools, MCP servers) create unbounded series"
+require $US/UsageStore.swift 'static let maxNewSessionsPerDay = 200' "a flood of session ids creates unbounded series"
+require $US/SessionReader.swift 'open(root + "/" + rel, O_RDONLY | O_NOFOLLOW' "a link in Claude Code's folder makes it read any file"
+require $US/SessionReader.swift '(st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid() else { return }' "it reads files another account planted"
+CS=scripts/claude_settings.py
+require $CS 'OUR_KEYS = ("CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS")' "barograph changes more of Claude Code's settings than its six keys"
+require $CS 'found = detect(claude_dir, port, root, environ, launchd)  # never take the export from another setup' "barograph silently takes Claude Code's export from a company collector"
+require $CS 'and has_our_keys(env) and is_ours("OTEL_EXPORTER_OTLP_ENDPOINT", env.get("OTEL_EXPORTER_OTLP_ENDPOINT"), 0, any_port=True))' "the pass-through exception hides a company's telemetry flag before barograph is on"
+require $CS 'MANAGED_DIR = "Library/Application Support/ClaudeCode"' "a company's managed settings go unnoticed"
+require $CS 'MDM_DOMAIN = "com.anthropic.claudecode.plist"' "a company's device profile goes unnoticed"
+require $CS 'remote-settings.json' "a company's server-managed settings go unnoticed"
+require $CS 'claude_dir = claude_folder(a.claude_dir)' "barograph changes settings outside your home folder"
+require $CS 'if stat.S_ISLNK(st.st_mode):' "the token is written through a link, into a dotfiles repository"
+require $CS 'os.replace(tmp, path)' "a crash leaves Claude Code with half a settings file"
+require $CS 'if keys or file_state(settings_path(claude_dir)) != seen:' "barograph overwrites a telemetry setup written while it checks Claude Code's settings"
+require $CS 'if file_state(path) != expect:' "barograph overwrites a telemetry setup written while it updates Claude Code's settings"
+require $CS 'os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600' "the token is readable by other accounts"
+CL=scripts/claude.sh
+require $CL '3) mode=sessions' "barograph takes Claude Code's export from another setup"
+require $CL 'settings disable || die' "barograph's endpoint stays in Claude Code's settings next to another setup"
+require $C '4317|4318|9464) die' "the receiver takes an OpenTelemetry collector's port"
+require $C 'path_setting_ok "$BAROGRAPH_CLAUDE_DIR" || die' "an unvalidated Claude Code folder reaches the plist"
+require $I '--otlp-token-file "$OTLP_TOKEN_FILE"' "the receiver accepts data without a token"
+require scripts/doctor.sh '-H "Host: attacker.example:$BAROGRAPH_OTLP_PORT"' "doctor no longer checks the receiver's DNS-rebinding protection"
+require $U 'as_user=(sudo -u "$SUDO_USER")' "under sudo, uninstall edits Claude Code's settings as root"
+require $U 'rm -f -- "$USAGE_SOURCE_FILE" "$USAGE_DIR/reader-state.json"' "a later install turns Claude Code usage back on after an uninstall"
 
 # --- CI and repository -----------------------------------------------------------
 for wf in .github/workflows/*.yml; do

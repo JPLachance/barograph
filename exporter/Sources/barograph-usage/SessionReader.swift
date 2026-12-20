@@ -1,0 +1,401 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+import Foundation
+
+/// Reads Claude Code's session files (`~/.claude/projects/<project>/<session>.jsonl`
+/// and their `subagents/` files) for Macs where a company already collects
+/// Claude Code's telemetry: barograph then changes no Claude Code setting and
+/// runs side by side with the company's collector.
+///
+/// The files hold whole conversations, and any secret a tool printed. The reader
+/// keeps only numbers (tokens, cost, durations, sizes) and names (model, tool,
+/// project folder) from each line; it never logs, stores or sends any text.
+/// It only opens regular files that belong to this user, never through a
+/// symbolic link, and reads each line once: its offsets are saved, and files
+/// that existed when it first ran are read from their end.
+///
+/// The format is not documented by Anthropic, so the reader is strict: a line it
+/// cannot understand is counted (`claude_reader_lines_total{result="unexpected"}`)
+/// and skipped, never guessed at; `barograph doctor` reports such lines.
+final class SessionReader {
+    static let maxLineBytes = 16 << 20
+    static let maxReadsPerFilePerScan = 4
+    static let maxFiles = 50_000
+    static let maxRemembered = 50_000
+    /// Lines older than this before a file was first seen are copies of earlier
+    /// sessions (a forked session starts with its parent's history): skipped.
+    static let copiedHistorySlack: Double = 300
+
+    let root: String
+    private let statePath: String
+    private let usage: ClaudeUsage
+    private let projects: Projects
+    private let clock: () -> Double
+    private var state: ReaderState
+    private var dirty = false
+    private var firstScan = false   // no saved state: files that exist now are read from their end
+
+    // Not saved: needed only for the lines being read now.
+    private var countedTokens: [String: [Double]] = [:]   // message id -> tokens already counted
+    private var pendingTools: [String: (name: String, start: Double?)] = [:]
+
+    struct FileState: Codable {
+        var dev: String
+        var ino: String
+        var offset: Int
+        var skipping = false          // inside a line longer than maxLineBytes
+        var since: Double             // when barograph first saw the file
+    }
+    struct SessionCost: Codable {
+        var cost: Double = 0
+        var models: [String: Double] = [:]
+        var added: Double = 0
+        var removed: Double = 0
+        var seen: Double
+    }
+    struct ReaderState: Codable {
+        var version = 1
+        var started: Double
+        var files: [String: FileState] = [:]
+        var sessions: [String: SessionCost] = [:]
+    }
+
+    init(claudeDir: String, statePath: String, usage: ClaudeUsage, home: String = NSHomeDirectory(),
+         clock: @escaping () -> Double = { Date().timeIntervalSince1970 }) {
+        root = claudeDir + "/projects"
+        self.statePath = statePath
+        self.usage = usage
+        self.clock = clock
+        projects = Projects(root: root, home: home)
+        if let data = FileManager.default.contents(atPath: statePath),
+           let saved = try? JSONDecoder().decode(ReaderState.self, from: data), saved.version == 1 {
+            state = saved
+        } else {
+            state = ReaderState(started: clock())
+            dirty = true
+            firstScan = true
+        }
+    }
+
+    /// Reads what was appended since the last scan and saves the offsets.
+    func scan() {
+        let now = clock()
+        let firstRun = firstScan
+        firstScan = false
+        var seen = Set<String>()
+        for rel in listFiles() {
+            seen.insert(rel)
+            read(rel, firstRun: firstRun, now: now)
+        }
+        for rel in state.files.keys where !seen.contains(rel) {
+            state.files[rel] = nil
+            dirty = true
+        }
+        for (id, s) in state.sessions where now - s.seen > 40 * 86400 {
+            state.sessions[id] = nil
+            dirty = true
+        }
+        if dirty { save() }
+    }
+
+    /// Relative paths of the session files: `<project>/<session>.jsonl` and
+    /// `<project>/<session>/subagents/<agent>.jsonl`.
+    func listFiles() -> [String] {
+        var out: [String] = []
+        guard SessionReader.ownedDirectory(root) else { return out }
+        for project in Projects.listDirectory(root).sorted() where Projects.isPlainDirectory(root + "/" + project) {
+            for entry in Projects.listDirectory(root + "/" + project).sorted() {
+                guard out.count < Self.maxFiles else { return out }
+                if entry.hasSuffix(".jsonl") && !entry.contains(".orphaned-") {
+                    out.append(project + "/" + entry)
+                } else if Projects.isPlainDirectory(root + "/" + project + "/" + entry),
+                          Projects.isPlainDirectory(root + "/" + project + "/" + entry + "/subagents") {
+                    for f in Projects.listDirectory(root + "/" + project + "/" + entry + "/subagents").sorted()
+                    where f.hasSuffix(".jsonl") && out.count < Self.maxFiles {
+                        out.append(project + "/" + entry + "/subagents/" + f)
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /// The projects folder itself may be a link (dotfiles), but must belong to this user.
+    static func ownedDirectory(_ path: String) -> Bool {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return false }
+        return (st.st_mode & S_IFMT) == S_IFDIR && st.st_uid == geteuid()
+    }
+
+    private func read(_ rel: String, firstRun: Bool, now: Double) {
+        let fd = open(root + "/" + rel, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid() else { return }
+        let size = Int(st.st_size)
+        let dev = String(UInt64(truncatingIfNeeded: st.st_dev)), ino = String(UInt64(truncatingIfNeeded: st.st_ino))  // dev_t is signed on macOS
+
+        var file: FileState
+        if let known = state.files[rel], known.dev == dev, known.ino == ino, known.offset <= size {
+            file = known
+        } else if let known = state.files[rel] {
+            // Replaced or truncated: read on from its end rather than count anything twice.
+            state.files[rel] = FileState(dev: dev, ino: ino, offset: size, since: known.since)
+            dirty = true
+            return
+        } else {
+            // A file that existed when barograph started is read from its end;
+            // a new one (a new session) from its start.
+            let fromStart = !firstRun
+            file = FileState(dev: dev, ino: ino, offset: fromStart ? 0 : size, since: now)
+            if fromStart { started(rel, now: now) }
+            state.files[rel] = file
+            dirty = true
+        }
+
+        var reads = 0
+        while file.offset < size, reads < Self.maxReadsPerFilePerScan {
+            reads += 1
+            let want = min(size - file.offset, Self.maxLineBytes)
+            var buffer = [UInt8](repeating: 0, count: want)
+            let n = buffer.withUnsafeMutableBytes { pread(fd, $0.baseAddress, want, off_t(file.offset)) }
+            guard n > 0 else { break }
+            var pos = 0
+            if file.skipping {
+                guard let nl = buffer[0..<n].firstIndex(of: 10) else { file.offset += n; continue }
+                pos = nl + 1
+                file.skipping = false
+                count("skipped_long")
+            }
+            while let nl = buffer[pos..<n].firstIndex(of: 10) {
+                // Each line's parsed JSON is released before the next one (lines can be megabytes).
+                if nl > pos { autoreleasepool { line(buffer[pos..<nl], rel: rel, file: file) } }
+                pos = nl + 1
+            }
+            if n - pos >= Self.maxLineBytes {
+                file.skipping = true
+                pos = n
+            }
+            if pos == 0 { break }   // an incomplete last line: wait for the rest
+            file.offset += pos
+        }
+        if file.offset != state.files[rel]?.offset || file.skipping != state.files[rel]?.skipping {
+            state.files[rel] = file
+            dirty = true
+        }
+    }
+
+    // MARK: - Lines
+
+    private func started(_ rel: String, now: Double) {
+        let parts = rel.split(separator: "/")
+        if parts.count == 2 {
+            let session = String(parts[1].dropLast(6))
+            if state.sessions[session] == nil { state.sessions[session] = SessionCost(seen: now) }
+            usage.sessionStarted(startType: "new")
+        } else {
+            usage.subagentRun(agent: nil, toolUses: nil, seconds: nil)
+        }
+    }
+
+    private func count(_ result: String) {
+        usage.store.add("claude_reader_lines_total", [("result", result)], 1, now: clock())
+    }
+
+    private func line(_ bytes: ArraySlice<UInt8>, rel: String, file: FileState) {
+        guard let obj = (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any] else {
+            return count("unparsed")
+        }
+        let parts = rel.split(separator: "/")
+        let subagent = parts.count > 2
+        let project = projects.label(forFolder: String(parts[0]))
+        let fileSession = subagent ? String(parts[1]) : String(parts[1].dropLast(6))
+        let session = (obj["sessionId"] as? String) ?? fileSession
+        let at = (obj["timestamp"] as? String).flatMap(Self.parseTime)
+        if let at, at < file.since - Self.copiedHistorySlack { return count("ignored") }
+
+        switch obj["type"] as? String {
+        case "assistant":
+            count(assistant(obj, session: session, project: project, subagent: subagent, at: at) ? "used" : "unexpected")
+        case "user":
+            count(user(obj, subagent: subagent, at: at) ? "used" : "unexpected")
+        case "system":
+            if obj["subtype"] as? String == "compact_boundary", let meta = obj["compactMetadata"] as? [String: Any] {
+                usage.compaction(trigger: meta["trigger"] as? String, before: Self.num(meta["preTokens"]), after: nil)
+                count("used")
+            } else {
+                count("ignored")
+            }
+        case "cost-state":
+            count(costState(obj, session: session, project: project) ? "used" : "unexpected")
+        default:
+            count("ignored")
+        }
+    }
+
+    private func assistant(_ obj: [String: Any], session: String, project: String, subagent: Bool, at: Double?) -> Bool {
+        guard let msg = obj["message"] as? [String: Any] else { return false }
+        let raw = msg["model"] as? String
+        let model = raw == "<synthetic>" ? "none" : UsageStore.clean(raw)
+        if obj["isApiErrorMessage"] as? Bool == true {
+            usage.apiError(model: model, status: Self.text(obj["apiErrorStatus"]))
+            return true
+        }
+        guard let u = msg["usage"] as? [String: Any], let id = (msg["id"] as? String) ?? (obj["requestId"] as? String) else {
+            return false
+        }
+        if raw == "<synthetic>" { return true }   // written by Claude Code itself, no request
+        let current = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].map {
+            Self.num(u[$0]) ?? 0
+        }
+        let a = Attribution(
+            model: model,
+            source: subagent || obj["isSidechain"] as? Bool == true ? "subagent" : "main",
+            effort: UsageStore.clean(obj["perTurnEffort"] as? String),
+            speed: UsageStore.clean(u["speed"] as? String, default: "normal"))
+        // One response is written as several lines (one per content block), each
+        // with the response's usage: count each response once, and only growth.
+        let before = countedTokens[id]
+        if before == nil {
+            if countedTokens.count >= Self.maxRemembered { countedTokens.removeAll() }
+            usage.apiRequest(model: model, source: a.source, outcome: "ok", seconds: nil, ttft: nil)
+        }
+        let types = ["input", "output", "cacheRead", "cacheCreation"]
+        var counted = before ?? [0, 0, 0, 0]
+        for k in 0..<4 where current[k] > counted[k] {
+            usage.tokens(a, type: types[k], current[k] - counted[k], session: session, project: project)
+            counted[k] = current[k]
+        }
+        countedTokens[id] = counted
+        for block in msg["content"] as? [[String: Any]] ?? [] where block["type"] as? String == "tool_use" {
+            guard let toolId = block["id"] as? String else { continue }
+            if pendingTools.count >= Self.maxRemembered { pendingTools.removeAll() }
+            pendingTools[toolId] = (Self.toolName(block["name"] as? String), at)
+        }
+        return true
+    }
+
+    private func user(_ obj: [String: Any], subagent: Bool, at: Double?) -> Bool {
+        guard let msg = obj["message"] as? [String: Any] else { return false }
+        let content = msg["content"]
+        let blocks = content as? [[String: Any]] ?? []
+        let results = blocks.filter { $0["type"] as? String == "tool_result" }
+        for block in results {
+            guard let id = block["tool_use_id"] as? String, let tool = pendingTools.removeValue(forKey: id) else { continue }
+            let seconds = at.flatMap { end in tool.start.map { max(0, end - $0) } }
+            usage.toolCall(tool: tool.name, ok: block["is_error"] as? Bool != true, seconds: seconds,
+                           resultBytes: Self.size(block["content"]), inputBytes: nil)
+        }
+        let typed = content is String || (results.isEmpty && blocks.contains { $0["type"] as? String == "text" })
+        if typed, !subagent, obj["isSidechain"] as? Bool != true, obj["isMeta"] as? Bool != true,
+           obj["isCompactSummary"] as? Bool != true, !Self.isCommandOutput(content) {
+            usage.prompt()
+        }
+        return true
+    }
+
+    /// Claude Code's own running totals for a session: cost and lines changed.
+    private func costState(_ obj: [String: Any], session: String, project: String) -> Bool {
+        guard let total = Self.num(obj["totalCostUSD"]) else { return false }
+        let now = clock()
+        guard var known = state.sessions[session] else {
+            // A session barograph did not see start: its totals include earlier
+            // work, so they become the baseline and count nothing.
+            var base = SessionCost(cost: total, seen: now)
+            base.added = Self.num(obj["totalLinesAdded"]) ?? 0
+            base.removed = Self.num(obj["totalLinesRemoved"]) ?? 0
+            for (m, v) in obj["modelUsage"] as? [String: Any] ?? [:] {
+                base.models[UsageStore.clean(m)] = Self.num((v as? [String: Any])?["costUSD"]) ?? 0
+            }
+            state.sessions[session] = base
+            dirty = true
+            return true
+        }
+        var perModel = 0.0
+        for (m, v) in obj["modelUsage"] as? [String: Any] ?? [:] {
+            let model = UsageStore.clean(m)
+            guard let c = Self.num((v as? [String: Any])?["costUSD"]) else { continue }
+            if c > known.models[model, default: 0] {
+                usage.cost(Attribution(model: model), c - known.models[model, default: 0], session: session, project: project)
+                perModel += c - known.models[model, default: 0]
+                known.models[model] = c
+            }
+        }
+        // Without a per-model breakdown, the total is counted under "unknown".
+        if total > known.cost, perModel == 0 {
+            usage.cost(Attribution(model: "unknown"), total - known.cost, session: session, project: project)
+        }
+        known.cost = max(known.cost, total)
+        if let added = Self.num(obj["totalLinesAdded"]), added > known.added {
+            usage.lines(type: "added", model: nil, added - known.added)
+            known.added = added
+        }
+        if let removed = Self.num(obj["totalLinesRemoved"]), removed > known.removed {
+            usage.lines(type: "removed", model: nil, removed - known.removed)
+            known.removed = removed
+        }
+        known.seen = now
+        state.sessions[session] = known
+        dirty = true
+        return true
+    }
+
+    // MARK: - Helpers
+
+    private func save() {
+        guard let data = try? JSONEncoder().encode(state) else { return }
+        let tmp = statePath + ".tmp"
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        let ok = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == data.count
+        close(fd)
+        if ok, rename(tmp, statePath) == 0 { dirty = false } else { unlink(tmp) }
+    }
+
+    /// MCP tools are named mcp__<server>__<tool>; built-in tools by their name.
+    static func toolName(_ name: String?) -> String {
+        UsageStore.clean(name)
+    }
+
+    static func num(_ v: Any?) -> Double? {
+        if let n = v as? NSNumber, !(v is Bool) { let d = n.doubleValue; return d.isFinite && d >= 0 ? d : nil }
+        if let s = v as? String { return ClaudeUsage.number(s) }
+        return nil
+    }
+
+    static func text(_ v: Any?) -> String? {
+        if let s = v as? String { return s }
+        if let n = v as? NSNumber { return n.stringValue }
+        return nil
+    }
+
+    /// Size in bytes of a tool result's text, without keeping the text.
+    static func size(_ content: Any?) -> Double? {
+        if let s = content as? String { return Double(s.utf8.count) }
+        if let blocks = content as? [[String: Any]] {
+            return Double(blocks.reduce(0) { $0 + (($1["text"] as? String)?.utf8.count ?? 0) })
+        }
+        return nil
+    }
+
+    /// Output of a local command (`!ls`, `/cost`) that Claude Code records as a user line.
+    static func isCommandOutput(_ content: Any?) -> Bool {
+        let text = (content as? String) ?? ((content as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        return text.hasPrefix("<local-command") || text.hasPrefix("<bash-stdout") || text.hasPrefix("[Request interrupted")
+    }
+
+    private static let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let whole = ISO8601DateFormatter()
+
+    static func parseTime(_ s: String) -> Double? {
+        (fractional.date(from: s) ?? whole.date(from: s))?.timeIntervalSince1970
+    }
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Run one PromQL query against barograph' VictoriaMetrics and print a compact table.
+"""Run one PromQL query against barograph's VictoriaMetrics and print a compact table.
 
-Read-only; uses barograph' vm.netrc so the password never appears on a command line.
+Read-only; uses barograph's vm.netrc so the password never appears on a command line.
 Python 3.9+, standard library only.
 
   python3 -I query.py 'topk(5, sum by (app) (avg_over_time(barograph_process_cpu_percent[1h])))'
@@ -13,6 +13,7 @@ import sys
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True   # leave no __pycache__ in the skill folder
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from health_report import VM, locate  # noqa: E402
 
@@ -25,7 +26,7 @@ def seconds(s):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Query barograph' VictoriaMetrics (read-only).")
+    p = argparse.ArgumentParser(description="Query barograph's VictoriaMetrics (read-only).")
     p.add_argument("promql")
     p.add_argument("--range", type=seconds, help="look back this far and return a series (e.g. 48h)")
     p.add_argument("--step", type=seconds, default=3600, help="series resolution (default 1h)")

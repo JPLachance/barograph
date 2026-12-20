@@ -51,6 +51,8 @@ bash5="$(brew --prefix 2>/dev/null)/bin/bash"
 if [[ -x "$bash5" ]]; then step "Security helper tests (Homebrew's bash)" "$bash5" scripts/tests/common-test.sh
 else echo "skipped: bash 5 tests (brew install bash); CI runs them on Linux"; fi
 step "Security helper tests (macOS's bash 3.2)" env PATH="/bin:/usr/bin:$PATH" /bin/bash scripts/tests/common-test.sh
+step "Claude Code settings tests" python3 -I scripts/tests/claude-settings-test.py
+step "Claude Code usage report tests" python3 -I scripts/tests/claude-report-test.py
 step "Shellcheck" lint
 step "Dashboards are up to date" dashboards
 step "License classifier tests" python3 -I scripts/tests/sbom-audit-test.py

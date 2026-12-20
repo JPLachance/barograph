@@ -78,6 +78,18 @@ for s in "${USER_SERVICES[@]}"; do
   if launchctl print "gui/$uid/$LABEL_PREFIX.$s" >/dev/null 2>&1; then warn "$s is still shutting down"; fi
 done
 
+# Claude Code would keep sending its usage to a port nobody listens on: take
+# barograph's keys out of its settings, as you (never as root).
+as_user=(); [[ $EUID -eq 0 ]] && as_user=(sudo -u "$SUDO_USER")
+if [[ -f "$BAROGRAPH_CLAUDE_DIR/settings.json" ]]; then
+  ${as_user[@]+"${as_user[@]}"} python3 -I "$BAROGRAPH_HOME/scripts/claude_settings.py" disable --claude-dir "$BAROGRAPH_CLAUDE_DIR" ||
+    warn "could not take barograph's keys out of $BAROGRAPH_CLAUDE_DIR/settings.json; remove its OTEL_ and CLAUDE_CODE_ENABLE_TELEMETRY keys yourself"
+fi
+# Claude Code usage is opt-in: a later install must not turn it back on (install.sh
+# starts barograph-usage when this marker names a source), as `barograph claude
+# disable` does.
+${as_user[@]+"${as_user[@]}"} rm -f -- "$USAGE_SOURCE_FILE" "$USAGE_DIR/reader-state.json"
+
 if link="$(command_link)" && [[ -L "$link" && "$(readlink "$link")" == */scripts/barograph ]]; then
   rm -f "$link"
 fi

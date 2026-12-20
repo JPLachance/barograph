@@ -3,7 +3,8 @@
 Reviewed component by component in December 2026, against VictoriaMetrics
 1.157, Telegraf 1.40, Grafana 13.3 and macOS 27. Re-review when a component's
 major version changes, when a new listener, root code path or network access
-is added, or once a year.
+is added, or once a year. Section 8 (Claude Code usage, a new listener) was
+added in December 2026.
 
 ## What we protect
 
@@ -14,6 +15,8 @@ is added, or once a year.
 | **The VictoriaMetrics password** | Read and write access to that history. |
 | **Integrity of the history** | People use it to explain incidents ("what ran at 3:14?"); forged or deleted data misleads them. |
 | **The promise that nothing leaves the Mac** | A product claim in the README. |
+| **Claude Code usage history** (opt-in) | Which projects you worked on with Claude Code, when, with which tools, MCP servers and skills, and what it cost. |
+| **A company's own Claude Code telemetry** | Many companies collect Claude Code's OpenTelemetry export. barograph must never redirect it, break it or receive the company's credentials. |
 
 ## Who attacks
 
@@ -46,6 +49,15 @@ unlocked Mac.
                 └────────────┘                      │ + /usr/bin/powermetrics   │    paths of every process
                                                     └───────────────────────────┘
    ══ root boundary ══  sudo install-root-exporter.sh reads the user-writable checkout and install.env
+```
+
+Claude Code usage, after `barograph claude enable` (one source per Mac):
+
+```text
+   Claude Code ──OTLP http/protobuf, x-barograph-token──▶ barograph-usage ──basic auth──▶ VictoriaMetrics
+   (settings.json: 6 keys)                                user agent, 127.0.0.1:14318
+   ── or, where another setup collects that export ──
+   ~/.claude/projects/*.jsonl ──read only──▶ barograph-usage (no listener, no Claude Code setting changed)
 ```
 
 ## Component by component
@@ -130,7 +142,7 @@ Status: **fixed** = changed in this review and guarded by tests;
 | S5 | The password on curl's command line | **fixed**: `--netrc-file`; CI forbids `curl -u` |
 | S6 | `uninstall --purge` deleted any folder under the home folder that `BAROGRAPH_VAR`/`BAROGRAPH_LOGS` named, including the home folder itself (`BAROGRAPH_VAR=~/`) or a shared folder such as `~/Library/Logs` | **fixed**: links resolved, the folder must be strictly inside the home folder and be a default barograph folder or carry the marker `install.sh` writes into folders it creates; under sudo the deletion runs as the user; tests cover each case |
 | S7 | `~/.config/barograph/paths.env` (where the folders are) is user-writable and the root installer and uninstaller read it | **accepted**: read with an allow-list (`BAROGRAPH_VAR`, `BAROGRAPH_LOGS`, absolute paths only), never executed. Root only reads the password through it, which must be owned by the user and pass the content check, and `--purge` deletes as the user, so pointing it elsewhere gains nothing the user did not already have |
-| S8 | **Proxies from the environment**: `vm_curl` and the health report honored `http_proxy`/`ALL_PROXY`, so a proxy set by any program running as the user received the VictoriaMetrics password (security review, 2026-12) | **fixed**: `curl --noproxy '*'` for every request to this Mac (`local_curl`), a proxy-less opener and a validated port in the health report; invariant and behaviour test |
+| S8 | **Proxies from the environment**: `vm_curl` and the health report honored `http_proxy`/`ALL_PROXY`, so a proxy set by any program running as the user received the VictoriaMetrics password (security review, 2026-12) | **fixed**: `curl --noproxy '*'` for every request to this Mac (`local_curl`), a proxy-less opener and a validated port in the health report, which the skill's other scripts (`query.py`, `claude_report.py`) must use; invariant and behaviour test |
 
 ### 7. Build, CI and release (supply chain)
 
@@ -149,16 +161,41 @@ Status: **fixed** = changed in this review and guarded by tests;
 | C11 | **Any pushed `v*` tag publishes a release**; GitHub Free cannot protect tags or require approval on a private repository (security review, 2026-12) | **fixed**: a tag ruleset lets only maintainers create `v*` tags and nobody update or delete them, and the release workflow refuses a tag whose commit is not on `main`. **follow-up**: a protected `release` environment with a required reviewer |
 | C12 | **A reviewed prefix approved unrelated packages**: `github.com/grafana/grafana*` also matched `github.com/grafana/grafana-extra` in the license audit (security review, 2026-12) | **fixed**: a prefix covers the package and what is below it (`/`), never a sibling; tests |
 
+### 8. Claude Code usage (`barograph-usage`, `barograph claude`)
+
+An opt-in user agent with two sources: an OTLP/HTTP receiver on `127.0.0.1:14318`
+for Claude Code's OpenTelemetry export, or a reader of Claude Code's session
+files. It is barograph's own code (dependency-free Swift), so Telegraf keeps no
+listener (T3).
+
+| # | Threat | Now |
+|---|---|---|
+| O1 | **A web page writes fake usage**: a `no-cors` POST to `127.0.0.1:14318` | **fixed**: only `Content-Type: application/x-protobuf` (a form or `text/plain` post gets 415), and only with the `x-barograph-token` header; a page cannot send either without a CORS preflight, and preflights get 405 with no CORS headers |
+| O2 | **DNS rebinding** to the receiver | **fixed**: the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>` (421 otherwise), and the page still lacks the token |
+| O3 | Another account or program sends fake usage | **fixed** for other accounts: a 48-hex-digit token from a `0600` file, compared in constant time. **accepted** for programs running as you: they can read the token, as they can read Claude Code's own files |
+| O4 | The receiver is reachable from the network | **fixed**: bound to `127.0.0.1` by a constant, with no setting to change it; `barograph doctor` checks |
+| O5 | One client exhausts memory or threads: huge or chunked bodies, slow clients, connection floods, compression bombs, malformed protobuf | **fixed**: `Content-Length` required, 4 MiB body, 16 KiB of headers, 10 s per connection, 16 connections, no compression; a bounds-checked protobuf decoder that refuses rather than guesses, and refuses a request that decodes into more than 100,000 items (an empty submessage is 2 bytes on the wire and a hundred or more once decoded); fuzz-style tests with random bytes and mutations |
+| O6 | Cardinality from names Claude Code or a sender chooses (tools, MCP servers, skills, models, session ids) | **fixed**: labels cleaned (control characters, 128 characters), 2,000 series per metric, 200 new sessions a day, series idle for 24 h dropped, the rest folded into `_other`; VictoriaMetrics' own limits behind it (V6) |
+| O7 | **Personal data and content kept for 30 days**: Claude Code's events carry your email, account and organization ids, prompt ids and, when its `OTEL_LOG_*` options are on, prompts, tool parameters and file paths. Session files hold whole conversations | **fixed**: a label allow-list (model, query source, agent, skill, plugin, MCP server and tool names, effort, speed, tool name, outcome, status); session ids cut to 8 characters; projects named by their `~/.claude/projects` folder without your home folder; events become counters and histograms, and no text is stored; an invariant forbids personal attribute names; tests plant fake secrets and check they never appear |
+| O8 | **Taking a company's telemetry**: Claude Code sends its export to one destination, and a value in `settings.json` wins over the shell, so writing barograph's endpoint there would silently cut a company collector configured in the shell off. Splitting signals would send the company's `OTEL_EXPORTER_OTLP_HEADERS` to barograph | **fixed**: `barograph claude enable` detects managed settings (file, drop-ins, MDM profile, the cached server-managed settings), the shell's and launchd's environments, and telemetry keys in `settings.json` it did not write; then it changes no setting and reads the session files instead. `install` and `doctor` warn when such a setup appears after the fact. One exception, guarded by an invariant: an environment whose only telemetry key is `CLAUDE_CODE_ENABLE_TELEMETRY=1` while `settings.json` already points at barograph is not counted, because Claude Code passes that key from barograph's own settings to the commands it runs, and on its own it names no exporter or endpoint. **accepted**: a project's `.claude/settings.json`, or a launcher such as a managed Claude Desktop, can configure telemetry where barograph does not look; managed settings then remove barograph's endpoint, so the company keeps its data and barograph misses it |
+| O9 | Editing Claude Code's settings corrupts them or leaks the token | **fixed**: six keys only, in a Claude Code folder inside your home folder; the token passed on standard input, never argv; refused for links (a dotfiles repository could publish the token), files of another account and invalid JSON; written atomically, mode `0600`, after a one-time backup; `disable` removes only keys that still hold barograph's values, and always takes its token back; when the file changes while `enable` or `disable` reads or writes it, nothing is written, so another tool's setup is not overwritten; `uninstall` removes them as you, never as root. **accepted**: a write that lands between the last check and the atomic rename (well under a millisecond) can still be lost, because POSIX has no compare-and-swap rename and Claude Code and other tools take no lock on the file |
+| O10 | The session-file reader follows a planted link, reads another account's files, or chokes on a huge line or a format change | **fixed**: `O_NOFOLLOW`, regular files owned by you, 16 MiB lines, bounded reads per scan, at most 50,000 files; lines it does not recognize are counted and never guessed (`doctor` warns); its offsets are saved atomically, mode `0600` |
+| O11 | The agent runs as root, or pushes off the Mac | **fixed**: it refuses root; its push target must be loopback (no `--allow-remote-push`); it reuses the exporter's push (E2) and password-file rules (E3) |
+| O12 | The token on a command line | **fixed**: only `--otlp-token-file`; CI forbids `--otlp-token` in scripts |
+| O13 | Another account squats `127.0.0.1:14318` while the agent is down and receives Claude Code's export | **accepted**: it learns token counts, costs and tool names, and the token, which only writes Claude Code usage. Same class as V7 |
+| O14 | Claude Code usage comes back on without asking after an uninstall | **fixed**: collecting it is opt-in, and `uninstall` deletes the marker that names its source (and the reader's offsets), as `barograph claude disable` does, so a later `install` leaves it off |
+
 ## Security regression tests
 
 | Layer | What it proves | Where it runs |
 |---|---|---|
 | `scripts/tests/security-invariants.sh` | Every measure above is still in the config and scripts | pre-commit (a copy installed from `main`), CI |
-| `scripts/tests/mutation-test.sh` | Removing any one of 88 measures makes the invariants fail | CI |
+| `scripts/tests/mutation-test.sh` | Removing any one of 132 measures makes the invariants fail | CI |
 | `scripts/tests/common-test.sh` | Validation, secrets, `install.env`, `paths.env`, the purge guard, XML escaping, ACL parsing and proxy bypass, with hostile input | CI, `local-ci.sh` |
+| `scripts/tests/claude-settings-test.py` | `barograph claude` never takes the export from another setup (managed settings, MDM, shell, launchd, foreign keys), changes only its six keys, refuses links and broken files | CI, `local-ci.sh` |
 | `scripts/tests/sbom-audit-test.py` | The license gate classifies SPDX expressions (AND/OR/WITH, parentheses, malformed input) conservatively | CI |
-| `exporter/Tests` | Label escaping, push-target and secret-file rules | CI (macOS, on pull requests that change the exporter), `local-ci.sh` |
-| `scripts/tests/e2e-stack.sh` | A real VictoriaMetrics and Grafana, started with the shipped config, resist the attacks (`barograph doctor`); Telegraf writes with its password and logs no deprecation warning | CI (macOS, on pull requests that change scripts or config), `local-ci.sh` |
+| `exporter/Tests` | Label escaping, push-target and secret-file rules; the OTLP receiver's request checks, decoder (random and mutated input), label allow-list and caps; the session-file reader | CI (macOS, on pull requests that change the exporter), `local-ci.sh` |
+| `scripts/tests/e2e-stack.sh` | A real VictoriaMetrics and Grafana, started with the shipped config, resist the attacks (`barograph doctor`); Telegraf writes with its password and logs no deprecation warning; barograph-usage records Claude Code's export with the token and refuses it without | CI (macOS, on pull requests that change scripts or config), `local-ci.sh` |
 | Semgrep, zizmor (online audits), TruffleHog; actionlint and gitleaks locally | Known insecure patterns in the code and workflows; secrets in the history | CI, `local-ci.sh` |
 | AI-assisted security reviews (Claude Security scans) | Design flaws no rule finds (the 2026-12 rows came from such a review) | before releases |
 | `barograph doctor` | The same probes against the user's live install | users |

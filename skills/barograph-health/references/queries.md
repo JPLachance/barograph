@@ -6,7 +6,7 @@ happened or *who* caused it.
 ## Connecting
 
 Use the bundled helper. It finds the port and data folder, and authenticates
-through barograph' netrc file, so the password never appears on a command line:
+through barograph's netrc file, so the password never appears on a command line:
 
 ```bash
 Q="<this skill's folder>/scripts/query.py"

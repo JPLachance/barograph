@@ -42,8 +42,10 @@ and the way they configure the third-party components. For example:
 - another local account, a web page, or a program without root reading or
   changing the recorded history, or reaching Grafana or VictoriaMetrics;
 - privilege escalation through the root exporter or the scripts run with sudo;
-- secrets (the VictoriaMetrics password) exposed on the command line, in logs
-  or in files other accounts can read;
+- secrets (the VictoriaMetrics password, the Claude Code OTLP token) exposed on
+  the command line, in logs or in files other accounts can read;
+- `barograph claude` redirecting or breaking a company's Claude Code telemetry,
+  or keeping personal data or content from Claude Code;
 - data leaving the Mac.
 
 Out of scope: vulnerabilities inside VictoriaMetrics, Telegraf, Grafana or
@@ -65,6 +67,10 @@ escalation paths above. See [docs/security/THREAT-MODEL.md](docs/security/THREAT
 - The exporter has no third-party dependencies, refuses push targets off the
   Mac and redirects, and bounds memory and series counts from untrusted
   process names.
+- Claude Code usage is opt-in. Its receiver accepts only Claude Code's binary
+  format, with a token, under its own host name; it never takes over a
+  company's Claude Code telemetry (it reads session files instead) and keeps
+  numbers only.
 - `barograph doctor` probes a running install the way an attacker would.
 - CI fails if any of these measures is removed
   (`scripts/tests/security-invariants.sh`, with a mutation test that proves it
