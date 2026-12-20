@@ -142,6 +142,7 @@ mutations=(
   "exporter/Sources/barograph-usage/SessionReader.swift|s/S_IFREG, st.st_uid == geteuid() else { return nil }/S_IFREG else { return nil }/"
   "exporter/Sources/barograph-usage/UsageStore.swift|s/static let maxHistoryPoints = 6_000_000/static let maxHistoryPoints = Int.max/"
   "exporter/Sources/barograph-usage/Importer.swift|s/static let maxRequests = 2_000_000/static let maxRequests = Int.max/"
+  "exporter/Sources/barograph-usage/Importer.swift|/case .failure(let e):/,/return 1/{/log(\"import: cannot ask/d;s/return 1/cuts.append(.infinity)/;}"
   "exporter/Sources/barograph-usage/Importer.swift|s/O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600/O_CREAT | O_CLOEXEC, 0o644/"
   "exporter/Sources/barograph-usage/Importer.swift|s/(\"source\", \"sessions\")/(\"source\", \"sessions\"), (\"cwd\", \"x\")/"
   "exporter/Sources/barograph-usage/main.swift|s/adminKey: secret(options.adminKeyFile)/adminKey: options.adminKeyFile/"

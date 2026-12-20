@@ -251,6 +251,7 @@ forbid $US/SessionReader.swift 'open\(root \+ "/" \+ rel, O_RDONLY \| O_CLOEXEC'
 require $US/SessionReader.swift '(st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid() else { return nil }' "the import reads files another account planted"
 require $US/UsageStore.swift 'static let maxHistoryPoints = 6_000_000' "a long history grows the import's memory without bound"
 require $US/Importer.swift 'static let maxRequests = 2_000_000' "a long history grows the import's memory without bound"
+require $US/Importer.swift 'nothing imported, so nothing counts twice")' "the import counts again what barograph already recorded when it cannot ask VictoriaMetrics"
 require $US/Importer.swift 'O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600' "the import marker is written through a link planted in its place"
 require $US/main.swift 'adminKey: secret(options.adminKeyFile)' "VictoriaMetrics' admin key is read without the secret-file checks"
 require scripts/claude.sh '--push-password-file "$VM_PASSWORD_FILE" --admin-key-file "$VM_ADMIN_KEY_FILE"' "VictoriaMetrics' password or admin key on the command line"

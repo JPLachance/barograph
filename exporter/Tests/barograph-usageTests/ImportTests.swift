@@ -90,6 +90,8 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         #expect(samples(bodies, "claude_api_requests_total", [:]).last?.1 == 1)
         // The session's cost is shared among all three requests; only the first one's share is new.
         #expect(samples(bodies, "claude_cost_usd_total", ["model": "claude-opus-5-5"]).last?.1 == 0.75)
+        // Reports name the source that recorded usage, not the import, once barograph recorded it.
+        #expect(samples(bodies, "claude_collector_info", [:]).allSatisfy { $0.0 < t0 + 50 })
         let context = samples(bodies, "claude_context_requests_total", [:])
         #expect(context.last?.1 == 2)
         #expect(context.allSatisfy { $0.0 < t0 + 150 })

@@ -199,7 +199,8 @@ enum Importer {
         guard written.ok else { return (outcome, false) }
         // The collector's own series, at each minute something happened, so reports see the time covered.
         var sink = MetricSink(timestampMs: 0)
-        for m in minutes {
+        // Only before barograph recorded usage: after that, the source that recorded it is the one reports name.
+        for m in minutes where Double(m) * UsageStore.historyStep < usageBefore {
             sink.add("claude_collector_info", 1, [("source", "sessions"), ("version", version)], timestampMs: m * Int64(UsageStore.historyStep * 1000))
             if sink.bytes >= chunkBytes {
                 guard send(sink.body) else { return (outcome, false) }
