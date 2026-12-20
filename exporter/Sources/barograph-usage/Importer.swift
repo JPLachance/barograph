@@ -149,6 +149,14 @@ enum Importer {
         var contextBefore: Double?
         var adopted = false           // the live reader's state was handed over
         var sent = 0                  // pieces VictoriaMetrics accepted
+        var digests: [String]? = []   // what each accepted piece held, to see if the files changed since
+    }
+
+    /// A short fingerprint of a piece (FNV-1a): whether a try computed the same piece again.
+    static func digest(_ body: String) -> String {
+        var h: UInt64 = 0xcbf29ce484222325
+        for b in body.utf8 { h = (h ^ UInt64(b)) &* 0x100000001b3 }
+        return String(h, radix: 16)
     }
 
     /// Returns the exit status.
@@ -258,9 +266,18 @@ enum Importer {
         var piece = 0
         func deliver(_ body: String) -> Bool {
             defer { piece += 1 }
-            guard piece >= pending.sent else { return true }
+            if piece < pending.sent {
+                // Accepted on an earlier try: skip it, but only if it came out the same.
+                // Otherwise the session files changed meanwhile, and the rest would not fit what was sent.
+                guard let kept = pending.digests, piece < kept.count, kept[piece] == digest(body) else {
+                    BarographCore.log("import: the session files changed since the import stopped, so the rest cannot be sent without counting some work twice; what was sent stays")
+                    return false
+                }
+                return true
+            }
             guard send(body) else { return false }
             pending.sent = piece + 1
+            pending.digests = (pending.digests ?? []) + [digest(body)]
             return progress(pending)
         }
         let written = store.writeHistory(chunkBytes: chunkBytes) { deliver($0.body) }
@@ -287,7 +304,7 @@ enum Importer {
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid(), st.st_size < 4096 else { return nil }
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid(), st.st_size < 65536 else { return nil }
         var buffer = [UInt8](repeating: 0, count: Int(st.st_size))
         guard read(fd, &buffer, buffer.count) == buffer.count,
               let p = try? JSONDecoder().decode(Pending.self, from: Data(buffer)), p.until.isFinite, p.sent >= 0 else { return nil }

@@ -68,7 +68,7 @@ stop_agent() {
   launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
   for _ in $(seq 1 50); do
     if ! launchctl print "$DOMAIN/$AGENT" >/dev/null 2>&1 \
-       && ! pgrep -u "$(id -u)" -f "$BAROGRAPH_VAR/bin/barograph-usage" >/dev/null 2>&1; then
+       && ! pgrep -u "$(id -u)" -x barograph-usage >/dev/null 2>&1; then   # by name: a path would be a regex
       return 0
     fi
     sleep 0.2

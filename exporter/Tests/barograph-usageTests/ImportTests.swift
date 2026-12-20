@@ -200,6 +200,26 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         #expect(FileManager.default.contents(atPath: fake.statePath) == live)
     }
 
+    @Test func aStoppedImportWhoseFilesChangedSendsNothingMore() {
+        let fake = FakeClaude()
+        for i in 0..<40 {
+            fake.append("s\(i % 4)-aaaaaaaa.jsonl", [fake.assistant(id: "msg_\(i)", output: i + 1)])
+            fake.now += 600
+        }
+        var pending = Importer.Pending(until: fake.now + 60, usageBefore: nil, contextBefore: nil)
+        var accepted = 0
+        let (_, ok) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, pending: &pending, version: "test",
+                                          chunkBytes: 2000) { _ in accepted += 1; return accepted <= 2 }
+        #expect(!ok && pending.sent == 2)
+        // Claude Code deleted an old session file before the next try.
+        #expect((try? FileManager.default.removeItem(atPath: fake.project + "/s1-aaaaaaaa.jsonl")) != nil)
+        var sent: [String] = []
+        let (_, ok2) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, pending: &pending, version: "test",
+                                           chunkBytes: 2000) { sent.append($0); return true }
+        #expect(!ok2)
+        #expect(sent.isEmpty)
+    }
+
     @Test func pastTheHistoryLimitTotalsStayAndTimesStayClose() {
         let store = UsageStore()
         store.keepHistory(limit: 2)
