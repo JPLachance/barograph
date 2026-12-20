@@ -369,7 +369,6 @@ final class SessionReader {
         }
         importing?.request(session: session, project: project, model: model, priced: priced)
         countedTokens[id] = counted
-        guard counting else { return true }
         for block in msg["content"] as? [[String: Any]] ?? [] where block["type"] as? String == "tool_use" {
             guard let toolId = block["id"] as? String else { continue }
             if pendingTools.count >= Self.maxRemembered { pendingTools.removeAll() }
