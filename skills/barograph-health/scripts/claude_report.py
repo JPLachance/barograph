@@ -15,6 +15,7 @@ Usage: python3 -I claude_report.py [--hours 168] [--top 10] [--json]
 """
 import argparse
 import json
+import os
 import re
 import sys
 import time
@@ -326,6 +327,12 @@ def build(hours, top):
     return rep
 
 
+def settings_file():
+    """Claude Code's user settings, where permissions.deny goes."""
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("BAROGRAPH_CLAUDE_DIR") or "~/.claude"
+    return str(Path(base) / "settings.json")
+
+
 def context_makeup(q, spend, top):
     """What requests carried and what each tool costs, in dollars of Claude Code's
     own estimate: priced tokens (uncached-input equivalents) times each model's
@@ -338,8 +345,12 @@ def context_makeup(q, spend, top):
     model_priced = {}
     for (c, m, z, s), v in priced.items():
         model_priced[m] = model_priced.get(m, 0) + v
-    rate = {m: ratio(model_cost.get(m), v) or 0 for m, v in model_priced.items()}
-    overall = ratio(sum(model_cost.get(m, 0) for m in model_priced), sum(model_priced.values())) or 0
+    # Cost Claude Code recorded without a model (no per-model breakdown) is shared
+    # over every priced token, so the parts still add up to the whole spend.
+    unmatched = sum(v for m, v in model_cost.items() if m not in model_priced)
+    extra = ratio(unmatched, sum(model_priced.values())) or 0
+    rate = {m: (ratio(model_cost.get(m), v) or 0) + extra for m, v in model_priced.items()}
+    overall = ratio(sum(model_cost.values()), sum(model_priced.values())) or 0
 
     def dollars(pred):
         return sum(v * rate.get(m, 0) for (c, m, z, s), v in priced.items() if pred(c, z, s))
@@ -427,6 +438,11 @@ def context_makeup(q, spend, top):
             unused.append({"deny": t, "what": "built-in tool, never called" if sv == "builtin"
                            else "tool of MCP server %s, never called" % sv, "always_on_usd": num(d["always_on"], 4)})
     unused.sort(key=lambda x: -x["always_on_usd"])
+    # A request not seen whole may have carried calls of a tool listed here as
+    # never called: suggest nothing to deny unless every request was seen whole.
+    partial = int(n - reqs.get("full", 0))
+    if partial > 0:
+        unused = []
     servers = {}
     for r in rows:
         d = servers.setdefault(r["server"], {"server": r["server"], "called": r["server"] in server_called,
@@ -449,10 +465,12 @@ def context_makeup(q, spend, top):
         lever("Start fresh between tasks", dollars(lambda c, z, s: c in HISTORY and z in ("100k_200k", "over_200k")),
               "re-reading conversations past 100k tokens", "/clear when switching tasks; /compact <focus> when one task runs long"),
         lever("Remove tools and MCP servers never called", unused_usd,
+              ("%d requests were not seen whole, so a tool they called could look unused: nothing to deny until "
+               "every request in the window is seen whole" % partial) if partial else
               "%d MCP servers and %d tools cost something and were never called"
               % (unused_servers, len(unused) - unused_servers),
-              'add them to "permissions": {"deny": [...]} in ~/.claude/settings.json (mcp__<server> for a whole server), '
-              "or disable the server in /mcp"),
+              'add them to "permissions": {"deny": [...]} in %s (mcp__<server> for a whole server), '
+              "or disable the server in /mcp" % settings_file()),
         lever("Keep big tool output out of the conversation", cats.get("tool_results", 0),
               "tool results are re-read on every later request" + (
                   " (most: %s)" % ", ".join(r["tool"] for r in top_results) if top_results else ""),
@@ -470,6 +488,8 @@ def context_makeup(q, spend, top):
               "shorten CLAUDE.md; remove skills, plugins and agents you don't use"),
     ]
     levers.sort(key=lambda x: -(x["at_stake_usd"] or 0))
+    if unmatched > 0:
+        ctx["cost_without_model_usd"] = num(unmatched, 4)   # shared over every model's priced tokens
     return {"context": ctx, "levers": levers, "tool_costs": rows[:top * 3], "unused_tools": unused[:top * 3],
             "servers": server_rows[:top]}
 

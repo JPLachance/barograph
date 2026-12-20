@@ -271,9 +271,18 @@ final class SessionReader {
         // Copied history is part of what later requests carry: the ledger gets it, nothing is counted.
         let understood = tracker.line(obj, file: rel, subagent: subagent, session: session, project: project,
                                       emit: !copied && !replaying, now: clock())
-        if replaying { return }
-        if copied { return count("ignored") }
         let type = obj["type"] as? String
+        if replaying {
+            // What was counted before the restart, so a response's later lines and
+            // the results of its tool calls still count once.
+            if mode == .everything, !copied, type == "assistant" {
+                _ = assistant(obj, session: session, project: project, subagent: subagent, at: at, counting: false)
+            } else if mode == .everything, !copied, type == "user" {
+                _ = user(obj, subagent: subagent, at: at, counting: false)
+            }
+            return
+        }
+        if copied { return count("ignored") }
         if ["attachment", "api-request", "api-request-shape"].contains(type) || mode == .contextOnly {
             let used = ["assistant", "user", "attachment", "api-request", "api-request-shape"].contains(type)
             return count(!understood ? "unexpected" : used ? "used" : "ignored")
@@ -298,12 +307,13 @@ final class SessionReader {
         }
     }
 
-    private func assistant(_ obj: [String: Any], session: String, project: String, subagent: Bool, at: Double?) -> Bool {
+    private func assistant(_ obj: [String: Any], session: String, project: String, subagent: Bool, at: Double?,
+                           counting: Bool = true) -> Bool {
         guard let msg = obj["message"] as? [String: Any] else { return false }
         let raw = msg["model"] as? String
         let model = raw == "<synthetic>" ? "none" : UsageStore.clean(raw)
         if obj["isApiErrorMessage"] as? Bool == true {
-            usage.apiError(model: model, status: Self.text(obj["apiErrorStatus"]))
+            if counting { usage.apiError(model: model, status: Self.text(obj["apiErrorStatus"])) }
             return true
         }
         guard let u = msg["usage"] as? [String: Any], let id = (msg["id"] as? String) ?? (obj["requestId"] as? String) else {
@@ -323,12 +333,12 @@ final class SessionReader {
         let before = countedTokens[id]
         if before == nil {
             if countedTokens.count >= Self.maxRemembered { countedTokens.removeAll() }
-            usage.apiRequest(model: model, source: a.source, outcome: "ok", seconds: nil, ttft: nil)
+            if counting { usage.apiRequest(model: model, source: a.source, outcome: "ok", seconds: nil, ttft: nil) }
         }
         let types = ["input", "output", "cacheRead", "cacheCreation"]
         var counted = before ?? [0, 0, 0, 0]
         for k in 0..<4 where current[k] > counted[k] {
-            usage.tokens(a, type: types[k], current[k] - counted[k], session: session, project: project)
+            if counting { usage.tokens(a, type: types[k], current[k] - counted[k], session: session, project: project) }
             counted[k] = current[k]
         }
         countedTokens[id] = counted
@@ -340,19 +350,19 @@ final class SessionReader {
         return true
     }
 
-    private func user(_ obj: [String: Any], subagent: Bool, at: Double?) -> Bool {
+    private func user(_ obj: [String: Any], subagent: Bool, at: Double?, counting: Bool = true) -> Bool {
         guard let msg = obj["message"] as? [String: Any] else { return false }
         let content = msg["content"]
         let blocks = content as? [[String: Any]] ?? []
         let results = blocks.filter { $0["type"] as? String == "tool_result" }
         for block in results {
-            guard let id = block["tool_use_id"] as? String, let tool = pendingTools.removeValue(forKey: id) else { continue }
+            guard let id = block["tool_use_id"] as? String, let tool = pendingTools.removeValue(forKey: id), counting else { continue }
             let seconds = at.flatMap { end in tool.start.map { max(0, end - $0) } }
             usage.toolCall(tool: tool.name, ok: block["is_error"] as? Bool != true, seconds: seconds,
                            resultBytes: Self.size(block["content"]), inputBytes: nil)
         }
         let typed = content is String || (results.isEmpty && blocks.contains { $0["type"] as? String == "text" })
-        if typed, !subagent, obj["isSidechain"] as? Bool != true, obj["isMeta"] as? Bool != true,
+        if counting, typed, !subagent, obj["isSidechain"] as? Bool != true, obj["isMeta"] as? Bool != true,
            obj["isCompactSummary"] as? Bool != true, !Self.isCommandOutput(content) {
             usage.prompt()
         }

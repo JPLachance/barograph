@@ -543,9 +543,19 @@ KIND_NAMES = {"cache_read": "Re-read from the cache (0.1x)", "cache_write": "New
 
 
 def model_rate(r):
-    """Dollars per priced token, per model, from Claude Code's own cost estimate."""
-    return (f'(sum by (model) (increase({CLAUDE_COST}{CLAUDE_MODEL}[{r}]))'
-            f' / sum by (model) (increase({PRICED}{CLAUDE_MODEL}[{r}])))')
+    """Dollars per priced token, per model, from Claude Code's own cost estimate. Cost
+    recorded without a model (no per-model breakdown) is shared over every priced
+    token, so the parts still add up to the whole spend."""
+    return (f'((sum by (model) (increase({CLAUDE_COST}{CLAUDE_MODEL}[{r}]))'
+            f' / sum by (model) (increase({PRICED}{CLAUDE_MODEL}[{r}])))'
+            f' + on () group_left () ((sum(increase({CLAUDE_COST}{{model="unknown"}}[{r}])) or vector(0))'
+            f' / scalar(sum(increase({PRICED}[{r}])))))')
+
+
+def all_models_rate(r):
+    """Dollars per priced token over every model: tool series carry no model, so the
+    tool panels cover all models whatever the model selector says."""
+    return f'scalar(sum(increase({CLAUDE_COST}[{r}])) / sum(increase({PRICED}[{r}])))'
 
 
 def usd(sel="", by="", r=RANGE, metric=PRICED):
@@ -556,9 +566,8 @@ def usd(sel="", by="", r=RANGE, metric=PRICED):
 
 
 def tool_usd(sel="", by="tool, server", r=RANGE):
-    """Dollars of a tool's share, at the range's average price (tool series carry no model)."""
-    return (f'sum by ({by}) (increase({TOOL_PRICED}{{{sel}}}[{r}]))'
-            f' * scalar(sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{r}])) / sum(increase({PRICED}{CLAUDE_MODEL}[{r}])))')
+    """Dollars of a tool's share, at the range's average price over all models (tool series carry no model)."""
+    return f'sum by ({by}) (increase({TOOL_PRICED}{{{sel}}}[{r}])) * {all_models_rate(r)}'
 
 
 def names(mapping):
@@ -573,14 +582,13 @@ def fix(expr, fix_text, how):
 
 def fixes_table():
     """Each lever with the dollars it acts on in the selected range."""
-    unused = (f'{never_called()}'
-              f' * scalar(sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}])) / sum(increase({PRICED}{CLAUDE_MODEL}[{RANGE}])))')
+    unused = f'{never_called()} * {all_models_rate(RANGE)}'
     rows = [
         (usd(f'category=~"{HISTORY}",size=~"100k_200k|over_200k"'),
          "Start fresh between tasks", "Re-reading conversations past 100k tokens. Run /clear when you switch tasks, /compact <focus> when one runs long."),
         (unused, "Remove tools and MCP servers you never call",
          "Their definitions and list entries ride along in every request. Deny them in permissions.deny: mcp__<server> for a whole server, "
-         "or the tool's name (see the tools table below)."),
+         "or the tool's name (see the tools table below). All models: tool series carry none."),
         (usd('category="tool_results"'), "Keep big tool output out of the conversation",
          "Every result is re-read on each later request. Read with offset/limit, grep instead of cat, let a subagent explore."),
         (usd('kind="cache_rewrite"', metric=PRICED_KIND), "Avoid cache re-writes",
@@ -631,11 +639,14 @@ def tools_table():
         {"id": "unit", "value": "currencyUSD"}, {"id": "decimals", "value": 2}, {"id": "custom.width", "value": 105}]}
     return {
         "type": "table", "title": "Every tool and MCP server: what it costs, how often Claude used it", "datasource": DS,
-        "description": "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; "
+        "description": "All models, whatever the model selector says (tool series carry no model). "
+                       "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; "
                        "sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every "
                        "later request of the conversation. Uses 0: called before the range, its calls are still in the conversations. "
                        "Never: a tool with a cost Claude never called, one to deny: add its name (or mcp__<server> when no tool of the server "
-                       "was called) to permissions.deny in ~/.claude/settings.json. Leave the Claude desktop app's own servers (ccd_...) alone: "
+                       "was called) to permissions.deny in Claude Code's settings.json (~/.claude, or $CLAUDE_CONFIG_DIR). "
+                       "Only once every request in the range was seen whole (\"Requests seen whole\" below): one seen in part may "
+                       "have called a tool listed here as never called. Leave the Claude desktop app's own servers (ccd_...) alone: "
                        "the app needs them. The app names claude.ai connectors by an id, so a connector can appear twice: as claude_ai_<Name> and as an id.",
         "targets": tgts,
         "transformations": [
@@ -714,7 +725,7 @@ def claude():
     L.row("Tools and MCP servers")
     L.add(tools_table(), 16, 11)
     L.add(bars("MCP servers and built-in tools", f'sort_desc({tool_usd(by="server")})', "{{server}}", "currencyUSD", decimals=2,
-               desc="Everything each MCP server's tools cost (definitions, list entries, instructions, calls and results), next to built-in tools as a whole."), 8, 11)
+               desc="Everything each MCP server's tools cost (definitions, list entries, instructions, calls and results), next to built-in tools as a whole. All models."), 8, 11)
 
     L.row("At a glance (selected time range)")
     L.add(stat_now("Spend (estimate)", f'sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}]))', "currencyUSD", decimals=2,

@@ -68,7 +68,9 @@ final class ContextTracker {
     static let maxNodes = 300_000
     static let maxMemosPerFile = 256
     static let maxShapes = 64
+    static let maxToolsPerShape = 4096
     static let maxPerFileMaps = 20_000
+    static let maxKeyBytes = 128   // ids and hashes from session files longer than this are not kept
     static let idleFileSeconds: Double = 24 * 3600
 
     struct Part {
@@ -127,7 +129,9 @@ final class ContextTracker {
 
     let usage: ClaudeUsage
     private var files: [String: FileLedger] = [:]
-    private var nodeCount = 0
+    /// Everything kept across all ledgers (lines, remembered requests, request
+    /// shapes, responses, tool uses), bounded by `maxNodes` as a whole.
+    private var entryCount = 0
     private var shapes: [String: Shape] = [:]
     private var definitionChars: [UInt16: Double] = [:]   // latest shape's size of each tool, for tool search results
     let tools = ToolNames()
@@ -137,17 +141,41 @@ final class ContextTracker {
     func hasLedger(_ file: String) -> Bool { files[file] != nil }
 
     func forget(_ file: String) {
-        if let f = files.removeValue(forKey: file) { nodeCount -= f.nodes.count }
+        if let f = files.removeValue(forKey: file) { entryCount -= Self.entries(f) }
+    }
+
+    private static func entries(_ f: FileLedger) -> Int {
+        f.nodes.count + f.memos.count + f.totals.count + f.requestShapes.count + f.responses.count + f.toolUses.count
     }
 
     /// Drops the ledgers of files not written to for a day, then the least
-    /// recently written ones while there are too many lines in memory.
+    /// recently written ones while too much is kept.
     func trim(now: Double) {
         for (name, f) in files where now - f.lastActive > Self.idleFileSeconds { forget(name) }
-        while nodeCount > Self.maxNodes, let oldest = files.min(by: { $0.value.lastActive < $1.value.lastActive })?.key {
+        evict(keeping: nil)
+    }
+
+    /// Drops the least recently written ledgers (but `keeping`) while more than
+    /// `maxNodes` entries are kept in all.
+    private func evict(keeping: FileLedger?) {
+        while entryCount > Self.maxNodes,
+              let oldest = files.filter({ $0.value !== keeping }).min(by: { $0.value.lastActive < $1.value.lastActive })?.key {
             forget(oldest)
         }
     }
+
+    /// Counts a new entry in `f`, and makes room if needed.
+    private func kept(_ n: Int = 1, in f: FileLedger) {
+        entryCount += n
+        if entryCount > Self.maxNodes { evict(keeping: f) }
+    }
+
+    /// Empties one of a ledger's maps when it is full.
+    private func full<V>(_ map: inout [String: V]) {
+        if map.count >= Self.maxPerFileMaps { entryCount -= map.count; map.removeAll() }
+    }
+
+    private static func fits(_ key: String) -> Bool { key.utf8.count <= maxKeyBytes }
 
     private func ledger(_ file: String, now: Double) -> FileLedger {
         if let f = files[file] { return f }
@@ -170,9 +198,10 @@ final class ContextTracker {
         let f = ledger(file, now: now)
         f.lastActive = now
         if type == "api-request" {
-            guard let id = obj["id"] as? String, let hash = obj["shapeHash"] as? String else { return false }
-            if f.requestShapes.count >= Self.maxPerFileMaps { f.requestShapes.removeAll() }
-            f.requestShapes[id] = hash
+            guard let id = obj["id"] as? String, let hash = obj["shapeHash"] as? String,
+                  Self.fits(id), Self.fits(hash) else { return false }
+            full(&f.requestShapes)
+            if f.requestShapes.updateValue(hash, forKey: id) == nil { kept(in: f) }
             return true
         }
         guard let uuid = obj["uuid"] as? String else { return true }
@@ -185,6 +214,8 @@ final class ContextTracker {
             add(Node(parent: parent, parts: userParts(obj, f: f)), id, to: f)
         case "attachment":
             add(Node(parent: parent, parts: attachmentParts(obj)), id, to: f)
+        case "system" where obj["subtype"] as? String == "compact_boundary":
+            add(Node(parent: 0), id, to: f)   // a compaction starts a new context, whatever its parent
         default:
             add(Node(parent: parent), id, to: f)   // links the chain, adds nothing to the request
         }
@@ -194,23 +225,25 @@ final class ContextTracker {
     private func add(_ node: Node, _ id: UInt64, to f: FileLedger) {
         if f.nodes[id] == nil {
             if f.nodes.count >= Self.maxNodesPerFile {
-                nodeCount -= f.nodes.count
+                entryCount -= f.nodes.count + f.memos.count + f.totals.count
                 f.nodes.removeAll()
                 f.memos.removeAll()
                 f.totals.removeAll()
                 f.memoOrder.removeAll()
             }
-            nodeCount += 1
+            f.nodes[id] = node
+            kept(in: f)
+            return
         }
         f.nodes[id] = node
     }
 
     private func shape(_ obj: [String: Any]) -> Bool {
-        guard let hash = obj["shapeHash"] as? String, let s = obj["shape"] as? [String: Any] else { return false }
+        guard let hash = obj["shapeHash"] as? String, Self.fits(hash), let s = obj["shape"] as? [String: Any] else { return false }
         if shapes[hash] != nil { return true }
         let system = (s["system"] as? [[String: Any]] ?? []).reduce(0.0) { $0 + Self.textLength($1["text"] as? String) }
         var defs: [(UInt16, Double, Bool)] = []
-        for t in s["tools"] as? [[String: Any]] ?? [] {
+        for t in (s["tools"] as? [[String: Any]] ?? []).prefix(Self.maxToolsPerShape) {
             guard let name = t["name"] as? String else { continue }
             let index = tools.index(name)
             let chars = Self.jsonLength(t)
@@ -353,9 +386,9 @@ final class ContextTracker {
                 let tool = tools.index(name ?? "unknown")
                 parts.append(Part(category: UInt8(Category.toolCalls.rawValue), tool: tool, chars: Float(c)))
                 out[2] += c
-                if let useId = b["id"] as? String {
-                    if f.toolUses.count >= Self.maxPerFileMaps { f.toolUses.removeAll() }
-                    f.toolUses[useId] = tool
+                if let useId = b["id"] as? String, Self.fits(useId) {
+                    full(&f.toolUses)
+                    if f.toolUses.updateValue(tool, forKey: useId) == nil { kept(in: f) }
                 }
                 if emit { usage.toolUse(tool: tools.name(tool), server: tools.server(tool)) }
             default:
@@ -364,7 +397,7 @@ final class ContextTracker {
         }
         let raw = msg["model"] as? String
         guard let u = msg["usage"] as? [String: Any], raw != "<synthetic>", obj["isApiErrorMessage"] as? Bool != true,
-              let key = (obj["requestRef"] as? String) ?? (msg["id"] as? String) else {
+              let key = (obj["requestRef"] as? String) ?? (msg["id"] as? String), Self.fits(key) else {
             add(Node(parent: parent, parts: parts), id, to: f)
             return true
         }
@@ -380,12 +413,12 @@ final class ContextTracker {
         // A new request: its context is the chain of lines before this one.
         let context = walk(from: parent, in: f)
         add(Node(parent: parent, isRequest: true, parts: parts), id, to: f)
-        f.memos[id] = context.all
+        if f.memos.updateValue(context.all, forKey: id) == nil { kept(in: f) }
         f.memoOrder.append(id)
         if f.memoOrder.count > Self.maxMemosPerFile {
             let old = f.memoOrder.removeFirst()
-            f.memos[old] = nil
-            f.totals[old] = nil
+            if f.memos.removeValue(forKey: old) != nil { entryCount -= 1 }
+            if f.totals.removeValue(forKey: old) != nil { entryCount -= 1 }
         }
 
         let n = { (k: String) in SessionReader.num(u[k]) ?? 0 }
@@ -393,11 +426,11 @@ final class ContextTracker {
         let split = u["cache_creation"] as? [String: Any]
         let w1h = min(written, split.flatMap { SessionReader.num($0["ephemeral_1h_input_tokens"]) } ?? 0)
         let total = read + written + input
-        f.totals[id] = read + written   // what the cache held after it
+        if f.totals.updateValue(read + written, forKey: id) == nil { kept(in: f) }   // what the cache held after it
         let model = UsageStore.clean(raw)
         let source = subagent || obj["isSidechain"] as? Bool == true ? "subagent" : "main"
         var r = Response(model: model, source: source, size: Self.sizeBand(total))
-        if f.responses.count >= Self.maxPerFileMaps { f.responses.removeAll() }
+        full(&f.responses)
         if emit, total > 0 {
             let shape = f.requestShapes[key].flatMap { shapes[$0] }
             record(context: context, shape: shape, tokens: (read, w1h, written - w1h, input), response: r)
@@ -405,7 +438,7 @@ final class ContextTracker {
         }
         r.outputChars = out
         recordOutput(&r, tokens: n("output_tokens"), emit: emit)
-        f.responses[key] = r
+        if f.responses.updateValue(r, forKey: key) == nil { kept(in: f) }
         return true
     }
 

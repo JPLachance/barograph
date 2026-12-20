@@ -212,6 +212,20 @@ func shopConversation() -> Conversation {
                     - total(before, "claude_tool_tokens_total", [("part", "result")])) < 0.01)
     }
 
+    @Test func aCompactionLinkedToTheConversationStillStartsANewContext() {
+        var c = shopConversation()
+        // Here the boundary names the last line as its parent (Claude Code writes none today).
+        c.link(["type": "system", "subtype": "compact_boundary", "compactMetadata": ["trigger": "auto", "preTokens": 2000]])
+        c.link(["type": "user", "isCompactSummary": true, "message": ["role": "user", "content": "Summary of the work."]])
+        c.request("r3", shape: "h1", read: 0, write: 1500, input: 5, output: 3, content: [["type": "text", "text": "ok"]])
+        let usage = ClaudeUsage()
+        feed(ContextTracker(usage: usage), c)
+        let before = ClaudeUsage()
+        feed(ContextTracker(usage: before), shopConversation())
+        #expect(abs(total(usage, "claude_tool_tokens_total", [("part", "result")])
+                    - total(before, "claude_tool_tokens_total", [("part", "result")])) < 0.01)
+    }
+
     @Test func catchingUpCountsNothing() {
         let usage = ClaudeUsage()
         feed(ContextTracker(usage: usage), shopConversation(), emit: false)

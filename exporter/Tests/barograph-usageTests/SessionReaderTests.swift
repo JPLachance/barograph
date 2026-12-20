@@ -193,6 +193,24 @@ let opus: [(String, String)] = [("model", "claude-opus-5-5"), ("source", "main")
         #expect(second.store.value("claude_tokens_total", opus + [("type", "output")]) == 6)
     }
 
+    @Test func aResponseSplitByARestartCountsOnce() {
+        let fake = FakeClaude()
+        var reader = fake.reader(ClaudeUsage())
+        reader.scan()
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5, tool: ("tu_1", "Bash"))])
+        reader.scan()
+        let second = ClaudeUsage()
+        reader = fake.reader(second)
+        reader.scan()
+        // The rest of the same response, and its tool's result, are written after the restart.
+        fake.now += 2
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 7), fake.toolResult("tu_1")])
+        reader.scan()
+        #expect(second.store.value("claude_tokens_total", opus + [("type", "output")]) == 2)
+        #expect(second.store.value("claude_tokens_total", opus + [("type", "input")]) == nil)
+        #expect(second.store.value("claude_tool_calls_total", [("tool", "Bash"), ("outcome", "ok")]) == 1)
+    }
+
     @Test func anIncompleteLineWaitsForTheRest() {
         let fake = FakeClaude()
         let usage = ClaudeUsage()

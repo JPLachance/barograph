@@ -116,8 +116,11 @@ The report's `levers` list each change with the dollars it touches. For each:
   (`/clear <name>`, `/resume` to come back); `/compact <focus>` when one task runs
   long. Past 100k tokens every reply re-reads everything before it.
 - **Remove tools and MCP servers never called** (`unused_tools`): each entry's
-  `deny` is the exact rule for `permissions.deny` in `~/.claude/settings.json`
-  (`"deny": ["WebFetch", "mcp__github"]`). An MCP server none of whose tools was
+  `deny` is the exact rule for `permissions.deny` in Claude Code's `settings.json`
+  (`~/.claude`, or `$CLAUDE_CONFIG_DIR`; the lever's `how` names the file)
+  (`"deny": ["WebFetch", "mcp__github"]`). The list stays empty while any request
+  in the window was not seen whole (the lever's `why` says how many): one seen in
+  part may have called a tool that would look unused. An MCP server none of whose tools was
   called is one entry, `mcp__<server>`, instructions included (or disable it in
   `/mcp`); otherwise the tools themselves are listed. A tool counts as called when
   it was used in the window or its calls are still in the conversations the

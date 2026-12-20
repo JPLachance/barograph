@@ -169,7 +169,7 @@ class Report(unittest.TestCase):
             ({"category": "tool_results", "model": "haiku", "size": "under_50k", "source": "subagent"}, 500e3)],
             ("category", "model", "size", "source")))
         a.update(inc("priced_tokens_by_kind_total", [({"kind": "cache_rewrite", "model": "opus"}, 90e3)], ("kind", "model")))
-        a.update(inc("context_requests_total", [({"coverage": "full"}, 90.0), ({"coverage": "partial"}, 10.0)], ("coverage",)))
+        a.update(inc("context_requests_total", [({"coverage": "full"}, 100.0)], ("coverage",)))
         a.update(inc("request_tokens_total", [({"model": "opus"}, 9.5e6)], ("model",)))
         a.update(inc("tokens_total", [({"model": "opus"}, 10e6)], ("model",)))
         a["sum by (category) (increase(%srequest_tokens_total{kind!=\"output\"}[%s]))" % (P, W)] = [
@@ -193,7 +193,7 @@ class Report(unittest.TestCase):
         r = run(a)
         ctx = r["context"]
         self.assertEqual(ctx["spend_covered_usd"], 10.0)
-        self.assertEqual(ctx["requests_seen_whole"], 0.9)
+        self.assertEqual(ctx["requests_seen_whole"], 1.0)
         self.assertEqual(ctx["avg_tokens_sent_with_every_request"], 30000)
         parts = {x["part"]: x["spend_usd"] for x in ctx["spend_by_part"]}
         self.assertEqual(parts, {"tool_results": 5.5, "output_claude_thinking": 3.0, "tool_definitions": 1.5})
@@ -219,6 +219,45 @@ class Report(unittest.TestCase):
         md = cr.to_markdown(r)
         self.assertIn("## levers", md)
         self.assertIn("## unused_tools", md)
+
+    def test_requests_not_seen_whole_hold_back_deny_rules(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 10.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "mcp_tool_definitions", "model": "opus", "size": "under_50k", "source": "main"}, 1e6)],
+            ("category", "model", "size", "source")))
+        # One request seen in part: a tool it called could look never called.
+        a.update(inc("context_requests_total", [({"coverage": "full"}, 99.0), ({"coverage": "partial"}, 1.0)], ("coverage",)))
+        a.update(inc("tool_priced_tokens_total", [
+            ({"tool": "mcp__shop__orders", "server": "shop", "part": "definition"}, 100e3)], ("tool", "server", "part")))
+        r = run(a)
+        self.assertEqual(r["unused_tools"], [])
+        lever = {x["change"]: x for x in r["levers"]}["Remove tools and MCP servers never called"]
+        self.assertEqual(lever["at_stake_usd"], 0)
+        self.assertIn("1 requests were not seen whole", lever["why"])
+
+    def test_cost_without_a_model_is_shared_over_every_part(self):
+        a = collector()
+        # Claude Code gave no per-model breakdown for part of the spend.
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 6.0), ({"model": "unknown"}, 4.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "under_50k", "source": "main"}, 1e6)],
+            ("category", "model", "size", "source")))
+        ctx = run(a)["context"]
+        self.assertEqual(ctx["spend_covered_usd"], 10.0)
+        self.assertEqual({x["part"]: x["spend_usd"] for x in ctx["spend_by_part"]}, {"tool_results": 10.0})
+        self.assertEqual(ctx["cost_without_model_usd"], 4.0)
+
+    def test_deny_rules_name_the_settings_claude_code_reads(self):
+        old = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = "/Users/x/claude-work"
+        try:
+            self.assertEqual(cr.settings_file(), "/Users/x/claude-work/settings.json")
+        finally:
+            if old is None:
+                del os.environ["CLAUDE_CONFIG_DIR"]
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = old
 
     def test_connectors_named_by_an_id_join_their_server(self):
         # The desktop app names claude.ai connectors by an id; the terminal, claude_ai_<Name>.
