@@ -480,9 +480,214 @@ def hourly(panel, points=56):
     return panel
 
 
+# What each request carried (ContextTracker in barograph-usage). Priced tokens
+# are uncached-input equivalents of the request's model; joined with Claude
+# Code's own cost per model they become dollars that add up to the spend.
+PRICED = "barograph_claude_priced_tokens_total"
+REQUEST_TOKENS = "barograph_claude_request_tokens_total"
+PRICED_KIND = "barograph_claude_priced_tokens_by_kind_total"
+TOOL_PRICED = "barograph_claude_tool_priced_tokens_total"
+TOOL_USES = "barograph_claude_tool_uses_total"
+CONTEXT_REQS = "barograph_claude_context_requests_total"
+FIXED = "system_prompt|tool_definitions|mcp_tool_definitions|tool_skill_agent_lists|memory_files|reminders"
+HISTORY = "your_messages|claude_replies|claude_thinking|claude_tool_calls|tool_results|images|attached_files|skills|compaction_summary"
+OUTPUT = "output_.*"
+UNSEEN = "not_in_session_files|other"
+CATEGORY_NAMES = {
+    "system_prompt": "Claude Code's system prompt",
+    "tool_definitions": "Built-in tool definitions",
+    "mcp_tool_definitions": "MCP tool definitions",
+    "tool_skill_agent_lists": "Lists of tools, skills, agents, MCP instructions",
+    "memory_files": "CLAUDE.md and memory files",
+    "reminders": "Reminders Claude Code adds",
+    "your_messages": "Your messages",
+    "claude_replies": "Claude's earlier replies",
+    "claude_thinking": "Claude's earlier thinking",
+    "claude_tool_calls": "Claude's earlier tool calls",
+    "tool_results": "Tool results",
+    "images": "Images",
+    "attached_files": "Files you attached or Claude edited",
+    "skills": "Skill instructions in use",
+    "compaction_summary": "Compaction summaries",
+    "output_claude_replies": "Claude writing replies",
+    "output_claude_thinking": "Claude thinking",
+    "output_claude_tool_calls": "Claude writing tool calls",
+    "not_in_session_files": "Not in the session files",
+    "other": "Other",
+}
+KIND_NAMES = {"cache_read": "Re-read from the cache (0.1x)", "cache_write": "New, written to the cache (1.25-2x)",
+              "cache_rewrite": "Sent again after the cache expired or changed (1.25-2x)", "input": "Uncached input (1x)",
+              "output": "Written by Claude (5x)"}
+
+
+def model_rate(r):
+    """Dollars per priced token, per model, from Claude Code's own cost estimate."""
+    return (f'(sum by (model) (increase({CLAUDE_COST}{CLAUDE_MODEL}[{r}]))'
+            f' / sum by (model) (increase({PRICED}{CLAUDE_MODEL}[{r}])))')
+
+
+def usd(sel="", by="", r=RANGE, metric=PRICED):
+    """Dollars of the priced tokens matching sel, summed by the given labels."""
+    sel = ",".join(x for x in (sel, 'model=~"$model"') if x)
+    grouped = f'sum by ({by + ", " if by else ""}model) (increase({metric}{{{sel}}}[{r}])) * on (model) group_left() {model_rate(r)}'
+    return f'sum by ({by}) ({grouped})' if by else f'sum({grouped})'
+
+
+def tool_usd(sel="", by="tool, server", r=RANGE):
+    """Dollars of a tool's share, at the range's average price (tool series carry no model)."""
+    return (f'sum by ({by}) (increase({TOOL_PRICED}{{{sel}}}[{r}]))'
+            f' * scalar(sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{r}])) / sum(increase({PRICED}{CLAUDE_MODEL}[{r}])))')
+
+
+def names(mapping):
+    """Overrides that show readable names for label values in a bar panel."""
+    return [{"matcher": {"id": "byName", "options": k}, "properties": [{"id": "displayName", "value": v}]}
+            for k, v in mapping.items()]
+
+
+def fix(expr, fix_text, how):
+    return f'label_set({expr}, "fix", "{fix_text}", "how", "{how}")'
+
+
+def fixes_table():
+    """Each lever with the dollars it acts on in the selected range."""
+    unused = (f'(sum(sum by (tool) (increase({TOOL_PRICED}{{part=~"definition|listing"}}[{RANGE}]))'
+              f' unless on (tool) (sum by (tool) (increase({TOOL_USES}[{RANGE}])) > 0))'
+              f' + sum(sum by (server) (increase({TOOL_PRICED}{{part="instructions"}}[{RANGE}]))'
+              f' unless on (server) (sum by (server) (increase({TOOL_USES}[{RANGE}])) > 0) or vector(0)))'
+              f' * scalar(sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}])) / sum(increase({PRICED}{CLAUDE_MODEL}[{RANGE}])))')
+    rows = [
+        (usd(f'category=~"{HISTORY}",size=~"100k_200k|over_200k"'),
+         "Start fresh between tasks", "Re-reading conversations past 100k tokens. Run /clear when you switch tasks, /compact <focus> when one runs long."),
+        (unused, "Remove tools and MCP servers you never call",
+         "Their definitions and list entries ride along in every request. Deny them in settings (see the tools table below)."),
+        (usd('category="tool_results"'), "Keep big tool output out of the conversation",
+         "Every result is re-read on each later request. Read with offset/limit, grep instead of cat, let a subagent explore."),
+        (usd('kind="cache_rewrite"', metric=PRICED_KIND), "Avoid cache re-writes",
+         "Pauses past the cache lifetime, or switching model, tools or MCP servers mid-session, make Claude Code send everything again at write prices."),
+        (usd('category="output_claude_thinking"'), "Think less on routine work",
+         "Thinking is billed as output (5x). Use /effort low or medium for simple tasks."),
+        (usd('source="subagent"'), "Pick the model for subagents",
+         "Subagent work, by model in the panel on the right. Set model: in .claude/agents/*.md or CLAUDE_CODE_SUBAGENT_MODEL."),
+        (usd(f'category=~"memory_files|reminders|tool_skill_agent_lists|skills"'), "Trim always-on instructions",
+         "CLAUDE.md, skill and agent lists, MCP instructions. Shorten CLAUDE.md; uninstall skills and plugins you don't use."),
+    ]
+    tgts = [target(fix(e, f, h), "", chr(ord("A") + i), True, "table") for i, (e, f, h) in enumerate(rows)]
+    return {
+        "type": "table", "title": "What to change, ranked by the dollars it touches", "datasource": DS,
+        "description": "Each line is the spend in the selected range that one change acts on: an upper bound on what it saves, not a promise. "
+                       "Lines overlap (a big tool result in a long conversation counts in both). Dollars follow Claude Code's own cost estimate, "
+                       "split by what each request carried (sizes measured in the session files).",
+        "targets": tgts,
+        "transformations": [
+            {"id": "merge", "options": {}},
+            {"id": "organize", "options": {"excludeByName": {"Time": True},
+                                           "indexByName": {"Value": 0, "fix": 1, "how": 2},
+                                           "renameByName": {"Value": "At stake", "fix": "Change", "how": "Why and how"}}},
+            {"id": "sortBy", "options": {"sort": [{"field": "At stake", "desc": True}]}}],
+        "fieldConfig": {"defaults": {"custom": {"align": "auto", "cellOptions": {"type": "auto", "wrapText": True}}}, "overrides": [
+            {"matcher": {"id": "byName", "options": "At stake"}, "properties": [
+                {"id": "unit", "value": "currencyUSD"}, {"id": "decimals", "value": 2}, {"id": "custom.width", "value": 170},
+                {"id": "custom.cellOptions", "value": {"type": "gauge", "mode": "lcd", "valueDisplayMode": "text"}},
+                {"id": "color", "value": {"mode": "continuous-GrYlRd"}}]},
+            {"matcher": {"id": "byName", "options": "Change"}, "properties": [{"id": "custom.width", "value": 290}]}]},
+        "options": {"showHeader": True, "cellHeight": "md"},
+    }
+
+
+def tools_table():
+    r = RANGE
+    tgts = [
+        target(f'sum by (tool, server) (increase({TOOL_USES}[{r}]))', "", "A", True, "table"),
+        target(tool_usd('part=~"definition|listing|instructions"'), "", "B", True, "table"),
+        target(tool_usd('part="call"'), "", "C", True, "table"),
+        target(tool_usd('part="result"'), "", "D", True, "table"),
+        target(tool_usd(), "", "E", True, "table"),
+        target(f'{tool_usd()} / sum by (tool, server) (increase({TOOL_USES}[{r}]))', "", "F", True, "table"),
+    ]
+    money = lambda name: {"matcher": {"id": "byName", "options": name}, "properties": [
+        {"id": "unit", "value": "currencyUSD"}, {"id": "decimals", "value": 2}, {"id": "custom.width", "value": 105}]}
+    return {
+        "type": "table", "title": "Every tool and MCP server: what it costs, how often Claude used it", "datasource": DS,
+        "description": "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; "
+                       "sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every "
+                       "later request of the conversation. A tool with no calls and a cost is one to deny: add its name (or mcp__<server>) to "
+                       "permissions.deny in ~/.claude/settings.json.",
+        "targets": tgts,
+        "transformations": [
+            {"id": "merge", "options": {}},
+            {"id": "organize", "options": {"excludeByName": {"Time": True},
+                                           "indexByName": {"tool": 0, "server": 1, "Value #A": 2, "Value #B": 3, "Value #C": 4, "Value #D": 5, "Value #E": 6, "Value #F": 7},
+                                           "renameByName": {"tool": "Tool", "server": "Server", "Value #A": "Uses", "Value #B": "Always on",
+                                                            "Value #C": "Calls", "Value #D": "Results", "Value #E": "Total", "Value #F": "Per use"}}},
+            {"id": "sortBy", "options": {"sort": [{"field": "Total", "desc": True}]}}],
+        "fieldConfig": {"defaults": {"custom": {"align": "auto"}}, "overrides": [
+            money("Always on"), money("Calls"), money("Results"), money("Per use"),
+            {"matcher": {"id": "byName", "options": "Total"}, "properties": [
+                {"id": "unit", "value": "currencyUSD"}, {"id": "decimals", "value": 2}, {"id": "custom.width", "value": 150},
+                {"id": "custom.cellOptions", "value": {"type": "gauge", "mode": "basic", "valueDisplayMode": "text"}},
+                {"id": "color", "value": {"mode": "continuous-BlPu"}}]},
+            {"matcher": {"id": "byName", "options": "Uses"}, "properties": [
+                {"id": "custom.width", "value": 90}, {"id": "decimals", "value": 0},
+                {"id": "mappings", "value": [{"type": "special", "options": {"match": "null", "result": {"text": "never", "color": "red", "index": 0}}}]},
+                {"id": "custom.cellOptions", "value": {"type": "color-text"}}, {"id": "color", "value": {"mode": "fixed", "fixedColor": "text"}}]},
+            {"matcher": {"id": "byName", "options": "Tool"}, "properties": [
+                {"id": "mappings", "value": [{"type": "value", "options": {"_server_instructions": {"text": "(server instructions)", "index": 0}}}]}]},
+            {"matcher": {"id": "byName", "options": "Server"}, "properties": [{"id": "custom.width", "value": 140}]}]},
+        "options": {"showHeader": True, "cellHeight": "sm"},
+    }
+
+
 def claude():
     """Claude Code usage, recorded by barograph-usage (barograph claude enable)."""
     L = Layout()
+    L.row("Where the money goes, and what to change")
+    L.add(stat_now("Spend (estimate)", f'sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}]))', "currencyUSD", decimals=2,
+                   desc="Claude Code's own cost estimate. On a Pro or Max plan this is what the same work would cost on the API, not what you pay."), 4, 4)
+    L.add(stat_now("Re-reading the conversation", usd(f'category=~"{HISTORY}"') + " / " + usd(), "percentunit", decimals=0,
+                   desc="Share of spend that went to sending earlier messages, tool results and replies again with each new request."), 4, 4)
+    L.add(stat_now("Sent with every request", f'sum(increase({REQUEST_TOKENS}{{category=~"{FIXED}",kind!="output",model=~"$model"}}[{RANGE}])) / sum(increase({CONTEXT_REQS}{CLAUDE_MODEL}[{RANGE}]))',
+                   "short", decimals=1, desc="Average tokens of system prompt, tool definitions, lists and memory files each request starts with, before any conversation."), 4, 4)
+    L.add(stat_now("Average context", f'sum(increase({REQUEST_TOKENS}{{kind!="output",model=~"$model"}}[{RANGE}])) / sum(increase({CONTEXT_REQS}{CLAUDE_MODEL}[{RANGE}]))',
+                   "short", decimals=1, desc="Average input tokens per request: everything Claude read to write one reply."), 4, 4)
+    L.add(stat_now("Cache re-writes", usd('kind="cache_rewrite"', metric=PRICED_KIND) + " / " + usd(), "percentunit", decimals=1,
+                   thresholds=steps((None, "green"), (0.05, "orange"), (0.15, "red")),
+                   desc="Share of spend that paid to write context the cache had already held: after a break longer than its lifetime, or when the model, tools or MCP servers changed."), 4, 4)
+    L.add(stat_now("Tools never called", f'count(sum by (tool) (increase({TOOL_PRICED}{{part=~"definition|listing"}}[{RANGE}])) unless on (tool) (sum by (tool) (increase({TOOL_USES}[{RANGE}])) > 0))',
+                   "short", decimals=0, desc="Tools that cost something in the selected range (definition or list entry) and that Claude never called."), 4, 4)
+    L.add(fixes_table(), 24, 9)
+    L.add(bars("Where every dollar went", f'sort_desc({usd(by="category")})', "{{category}}", "currencyUSD", decimals=2,
+               desc="Spend split by what each request carried. Re-read parts (earlier messages, tool results) are paid again on every request, "
+                    "mostly at cache-read prices. Proportions are estimated from sizes in the session files; totals follow Claude Code's cost."), 12, 11)
+    L.panels[-1]["fieldConfig"]["overrides"] = names(CATEGORY_NAMES)
+    L.add(bars("How it was billed", f'sort_desc({usd(by="kind", metric=PRICED_KIND)})', "{{kind}}", "currencyUSD", decimals=2,
+               desc="Cache reads cost a tenth of uncached input; cache writes 1.25x (5-minute) or 2x (1-hour); output 5x."), 6, 11)
+    L.panels[-1]["fieldConfig"]["overrides"] = names(KIND_NAMES)
+    L.add(bars("Spend by context size", f'sort_desc({usd(by="size")})', "{{size}}", "currencyUSD", decimals=2,
+               desc="Spend of requests by how many tokens they carried. Long conversations cost more per reply: everything before is re-read."), 6, 11)
+    L.panels[-1]["fieldConfig"]["overrides"] = names({"under_50k": "Under 50k tokens", "50k_100k": "50k to 100k", "100k_200k": "100k to 200k", "over_200k": "Over 200k"})
+
+    L.row("Context, request by request")
+    ctx = timeseries("How big each conversation got", [target('max by (project, session) (barograph_claude_session_context_tokens{project=~"$project"})', "{{project}} · {{session}}")],
+                     unit="short", legend_calcs=("max",), fill=0,
+                     desc="Tokens each request of a session carried, as the session went on. Drops are compactions or /clear; a line that keeps climbing is a conversation re-reading more on every reply.")
+    ctx["fieldConfig"]["defaults"]["custom"]["thresholdsStyle"] = {"mode": "dashed"}
+    ctx["fieldConfig"]["defaults"]["thresholds"] = {"mode": "absolute", "steps": steps((None, "transparent"), (100000, "orange"), (200000, "red"))}
+    ctx["fieldConfig"]["defaults"]["color"] = {"mode": "palette-classic"}
+    L.add(ctx, 12, 9)
+    carried = timeseries("What requests carried, over time", [
+        target(usd(f'category=~"{FIXED}"', r="$__interval"), "Sent with every request", "A"),
+        target(usd(f'category=~"{HISTORY}"', r="$__interval"), "Re-reading the conversation", "B"),
+        target(usd(f'category=~"{OUTPUT}"', r="$__interval"), "Claude writing", "C"),
+        target(usd(f'category=~"{UNSEEN}"', r="$__interval"), "Not in the session files", "D")],
+        unit="currencyUSD", stack=True, draw="bars", legend_calcs=("sum",), decimals=2)
+    L.add(hourly(carried), 12, 9)
+
+    L.row("Tools and MCP servers")
+    L.add(tools_table(), 16, 11)
+    L.add(bars("MCP servers and built-in tools", f'sort_desc({tool_usd(by="server")})', "{{server}}", "currencyUSD", decimals=2,
+               desc="Everything each MCP server's tools cost (definitions, list entries, instructions, calls and results), next to built-in tools as a whole."), 8, 11)
+
     L.row("At a glance (selected time range)")
     L.add(stat_now("Spend (estimate)", f'sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}]))', "currencyUSD", decimals=2,
                  desc="Claude Code's own cost estimate (claude_code.cost.usage). On a Pro or Max plan this is what the same work would cost on the API, not what you pay."), 4, 4)
@@ -542,8 +747,14 @@ def claude():
     L.add(hourly(timeseries("Cache hit rate, by model", [target(
         f'sum by (model) (increase({CLAUDE_TOKENS}{{type="cacheRead",model=~"$model"}}[$__interval])) / sum by (model) (increase({CLAUDE_TOKENS}{{type=~"input|cacheRead|cacheCreation",model=~"$model"}}[$__interval]))', "{{model}}")],
         unit="percentunit", minv=0.5, maxv=1, legend_calcs=("mean", "min")), points=28), 8, 8)
-    L.add(bars("What fills the context: tool output", 'sort_desc(sum by (tool) (increase(barograph_claude_tool_result_bytes_total[$__range])))', "{{tool}}", "decbytes",
-               desc="Bytes of tool results sent back to the model (tool_result_size_bytes). Every byte is re-read on each later request of the session, mostly from cache."), 8, 8)
+    L.add(stat_now("Split estimated within 10%", f'(sum(increase(barograph_claude_context_estimate_ratio_bucket{{le="1.1"}}[{RANGE}])) - sum(increase(barograph_claude_context_estimate_ratio_bucket{{le="0.9"}}[{RANGE}]))) / sum(increase(barograph_claude_context_estimate_ratio_count[{RANGE}]))',
+                   "percentunit", decimals=0,
+                   desc="Totals are exact. How a request's tokens split between its parts is estimated from their sizes in the session files, then scaled "
+                        "to the exact total: this is the share of requests whose estimate was already within 10% before scaling."), 4, 8)
+    L.add(stat_now("Requests seen whole", f'sum(increase({CONTEXT_REQS}{{coverage="full"}}[{RANGE}])) / sum(increase({CONTEXT_REQS}[{RANGE}]))',
+                   "percentunit", decimals=0,
+                   desc="Requests whose every part is in the session files. The rest started before barograph did, or their tool list was not written; "
+                        "what is missing shows as 'Not in the session files'."), 4, 8)
     L.add(hourly(timeseries("Compactions", [target('sum by (trigger) (increase(barograph_claude_compactions_total[$__interval]))', "{{trigger}}")],
                             unit="short", stack=True, draw="bars", legend_calcs=("sum",),
                             desc="Each compaction summarises a full context window; frequent ones mean long, heavy sessions.")), 8, 8)

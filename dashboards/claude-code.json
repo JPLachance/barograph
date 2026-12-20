@@ -87,7 +87,7 @@
   "panels": [
     {
       "type": "row",
-      "title": "At a glance (selected time range)",
+      "title": "Where the money goes, and what to change",
       "collapsed": false,
       "panels": [],
       "id": 1,
@@ -101,7 +101,7 @@
     {
       "type": "stat",
       "title": "Spend (estimate)",
-      "description": "Claude Code's own cost estimate (claude_code.cost.usage). On a Pro or Max plan this is what the same work would cost on the API, not what you pay.",
+      "description": "Claude Code's own cost estimate. On a Pro or Max plan this is what the same work would cost on the API, not what you pay.",
       "datasource": {
         "type": "prometheus",
         "uid": "barograph-vm"
@@ -161,6 +161,1730 @@
     },
     {
       "type": "stat",
+      "title": "Re-reading the conversation",
+      "description": "Share of spend that went to sending earlier messages, tool results and replies again with each new request.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sum(sum by (model) (increase(barograph_claude_priced_tokens_total{category=~\"your_messages|claude_replies|claude_thinking|claude_tool_calls|tool_results|images|attached_files|skills|compaction_summary\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))) / sum(sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "id": 3,
+      "gridPos": {
+        "x": 4,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Sent with every request",
+      "description": "Average tokens of system prompt, tool definitions, lists and memory files each request starts with, before any conversation.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sum(increase(barograph_claude_request_tokens_total{category=~\"system_prompt|tool_definitions|mcp_tool_definitions|tool_skill_agent_lists|memory_files|reminders\",kind!=\"output\",model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_context_requests_total{model=~\"$model\"}[$__range]))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Average context",
+      "description": "Average input tokens per request: everything Claude read to write one reply.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sum(increase(barograph_claude_request_tokens_total{kind!=\"output\",model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_context_requests_total{model=~\"$model\"}[$__range]))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Cache re-writes",
+      "description": "Share of spend that paid to write context the cache had already held: after a break longer than its lifetime, or when the model, tools or MCP servers changed.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sum(sum by (model) (increase(barograph_claude_priced_tokens_by_kind_total{kind=\"cache_rewrite\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))) / sum(sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.05
+              },
+              {
+                "color": "red",
+                "value": 0.15
+              }
+            ]
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Tools never called",
+      "description": "Tools that cost something in the selected range (definition or list entry) and that Claude never called.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "count(sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"definition|listing\"}[$__range])) unless on (tool) (sum by (tool) (increase(barograph_claude_tool_uses_total[$__range])) > 0))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "id": 7,
+      "gridPos": {
+        "x": 20,
+        "y": 1,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "table",
+      "title": "What to change, ranked by the dollars it touches",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "description": "Each line is the spend in the selected range that one change acts on: an upper bound on what it saves, not a promise. Lines overlap (a big tool result in a long conversation counts in both). Dollars follow Claude Code's own cost estimate, split by what each request carried (sizes measured in the session files).",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "label_set(sum(sum by (model) (increase(barograph_claude_priced_tokens_total{category=~\"your_messages|claude_replies|claude_thinking|claude_tool_calls|tool_results|images|attached_files|skills|compaction_summary\",size=~\"100k_200k|over_200k\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))), \"fix\", \"Start fresh between tasks\", \"how\", \"Re-reading conversations past 100k tokens. Run /clear when you switch tasks, /compact <focus> when one runs long.\")",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "B",
+          "expr": "label_set((sum(sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"definition|listing\"}[$__range])) unless on (tool) (sum by (tool) (increase(barograph_claude_tool_uses_total[$__range])) > 0)) + sum(sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=\"instructions\"}[$__range])) unless on (server) (sum by (server) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or vector(0))) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))), \"fix\", \"Remove tools and MCP servers you never call\", \"how\", \"Their definitions and list entries ride along in every request. Deny them in settings (see the tools table below).\")",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "C",
+          "expr": "label_set(sum(sum by (model) (increase(barograph_claude_priced_tokens_total{category=\"tool_results\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))), \"fix\", \"Keep big tool output out of the conversation\", \"how\", \"Every result is re-read on each later request. Read with offset/limit, grep instead of cat, let a subagent explore.\")",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "D",
+          "expr": "label_set(sum(sum by (model) (increase(barograph_claude_priced_tokens_by_kind_total{kind=\"cache_rewrite\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))), \"fix\", \"Avoid cache re-writes\", \"how\", \"Pauses past the cache lifetime, or switching model, tools or MCP servers mid-session, make Claude Code send everything again at write prices.\")",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "E",
+          "expr": "label_set(sum(sum by (model) (increase(barograph_claude_priced_tokens_total{category=\"output_claude_thinking\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))), \"fix\", \"Think less on routine work\", \"how\", \"Thinking is billed as output (5x). Use /effort low or medium for simple tasks.\")",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "F",
+          "expr": "label_set(sum(sum by (model) (increase(barograph_claude_priced_tokens_total{source=\"subagent\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))), \"fix\", \"Pick the model for subagents\", \"how\", \"Subagent work, by model in the panel on the right. Set model: in .claude/agents/*.md or CLAUDE_CODE_SUBAGENT_MODEL.\")",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "G",
+          "expr": "label_set(sum(sum by (model) (increase(barograph_claude_priced_tokens_total{category=~\"memory_files|reminders|tool_skill_agent_lists|skills\",model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))), \"fix\", \"Trim always-on instructions\", \"how\", \"CLAUDE.md, skill and agent lists, MCP instructions. Shorten CLAUDE.md; uninstall skills and plugins you don't use.\")",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "Value": 0,
+              "fix": 1,
+              "how": 2
+            },
+            "renameByName": {
+              "Value": "At stake",
+              "fix": "Change",
+              "how": "Why and how"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "At stake",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto",
+              "wrapText": true
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "At stake"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 170
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "lcd",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-GrYlRd"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Change"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 290
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "md"
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 9
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "Where every dollar went",
+      "description": "Spend split by what each request carried. Re-read parts (earlier messages, tool results) are paid again on every request, mostly at cache-read prices. Proportions are estimated from sizes in the session files; totals follow Claude Code's cost.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sort_desc(sum by (category) (sum by (category, model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))))",
+          "legendFormat": "{{category}}",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "system_prompt"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Claude Code's system prompt"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tool_definitions"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Built-in tool definitions"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mcp_tool_definitions"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "MCP tool definitions"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tool_skill_agent_lists"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Lists of tools, skills, agents, MCP instructions"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "memory_files"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "CLAUDE.md and memory files"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "reminders"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Reminders Claude Code adds"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "your_messages"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Your messages"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "claude_replies"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Claude's earlier replies"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "claude_thinking"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Claude's earlier thinking"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "claude_tool_calls"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Claude's earlier tool calls"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "tool_results"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Tool results"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "images"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Images"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "attached_files"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Files you attached or Claude edited"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "skills"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Skill instructions in use"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "compaction_summary"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Compaction summaries"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "output_claude_replies"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Claude writing replies"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "output_claude_thinking"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Claude thinking"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "output_claude_tool_calls"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Claude writing tool calls"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "not_in_session_files"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Not in the session files"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "other"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Other"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "sizing": "manual",
+        "minVizHeight": 18,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 9,
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 11
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "How it was billed",
+      "description": "Cache reads cost a tenth of uncached input; cache writes 1.25x (5-minute) or 2x (1-hour); output 5x.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sort_desc(sum by (kind) (sum by (kind, model) (increase(barograph_claude_priced_tokens_by_kind_total{model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))))",
+          "legendFormat": "{{kind}}",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cache_read"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Re-read from the cache (0.1x)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cache_write"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "New, written to the cache (1.25-2x)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cache_rewrite"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Sent again after the cache expired or changed (1.25-2x)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "input"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Uncached input (1x)"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "output"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Written by Claude (5x)"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "sizing": "manual",
+        "minVizHeight": 18,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 10,
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 6,
+        "h": 11
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "Spend by context size",
+      "description": "Spend of requests by how many tokens they carried. Long conversations cost more per reply: everything before is re-read.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sort_desc(sum by (size) (sum by (size, model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))))",
+          "legendFormat": "{{size}}",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "decimals": 2
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "under_50k"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Under 50k tokens"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "50k_100k"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "50k to 100k"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "100k_200k"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "100k to 200k"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "over_200k"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Over 200k"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "sizing": "manual",
+        "minVizHeight": 18,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 11,
+      "gridPos": {
+        "x": 18,
+        "y": 14,
+        "w": 6,
+        "h": 11
+      }
+    },
+    {
+      "type": "row",
+      "title": "Context, request by request",
+      "collapsed": false,
+      "panels": [],
+      "id": 12,
+      "gridPos": {
+        "x": 0,
+        "y": 25,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "How big each conversation got",
+      "description": "Tokens each request of a session carried, as the session went on. Drops are compactions or /clear; a line that keeps climbing is a conversation re-reading more on every reply.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "max by (project, session) (barograph_claude_session_context_tokens{project=~\"$project\"})",
+          "legendFormat": "{{project}} \u00b7 {{session}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": 30000,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0,
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 100000
+              },
+              {
+                "color": "red",
+                "value": 200000
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "max"
+          ],
+          "sortBy": null,
+          "sortDesc": true
+        }
+      },
+      "id": 13,
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 12,
+        "h": 9
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "What requests carried, over time",
+      "description": "",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sum(sum by (model) (increase(barograph_claude_priced_tokens_total{category=~\"system_prompt|tool_definitions|mcp_tool_definitions|tool_skill_agent_lists|memory_files|reminders\",model=~\"$model\"}[$__interval] offset -$__interval)) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__interval] offset -$__interval)) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__interval] offset -$__interval))))",
+          "legendFormat": "Sent with every request",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "B",
+          "expr": "sum(sum by (model) (increase(barograph_claude_priced_tokens_total{category=~\"your_messages|claude_replies|claude_thinking|claude_tool_calls|tool_results|images|attached_files|skills|compaction_summary\",model=~\"$model\"}[$__interval] offset -$__interval)) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__interval] offset -$__interval)) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__interval] offset -$__interval))))",
+          "legendFormat": "Re-reading the conversation",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "C",
+          "expr": "sum(sum by (model) (increase(barograph_claude_priced_tokens_total{category=~\"output_.*\",model=~\"$model\"}[$__interval] offset -$__interval)) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__interval] offset -$__interval)) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__interval] offset -$__interval))))",
+          "legendFormat": "Claude writing",
+          "range": true,
+          "instant": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "D",
+          "expr": "sum(sum by (model) (increase(barograph_claude_priced_tokens_total{category=~\"not_in_session_files|other\",model=~\"$model\"}[$__interval] offset -$__interval)) * on (model) group_left() (sum by (model) (increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__interval] offset -$__interval)) / sum by (model) (increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__interval] offset -$__interval))))",
+          "legendFormat": "Not in the session files",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 60,
+            "gradientMode": "none",
+            "showPoints": "never",
+            "spanNulls": 30000,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "axisSoftMin": 0,
+            "barAlignment": 1
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "table",
+          "placement": "right",
+          "calcs": [
+            "sum"
+          ],
+          "sortBy": null,
+          "sortDesc": true
+        }
+      },
+      "interval": "1h",
+      "maxDataPoints": 56,
+      "id": 14,
+      "gridPos": {
+        "x": 12,
+        "y": 26,
+        "w": 12,
+        "h": 9
+      }
+    },
+    {
+      "type": "row",
+      "title": "Tools and MCP servers",
+      "collapsed": false,
+      "panels": [],
+      "id": 15,
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "table",
+      "title": "Every tool and MCP server: what it costs, how often Claude used it",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "description": "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every later request of the conversation. A tool with no calls and a cost is one to deny: add its name (or mcp__<server>) to permissions.deny in ~/.claude/settings.json.",
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sum by (tool, server) (increase(barograph_claude_tool_uses_total[$__range]))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "B",
+          "expr": "sum by (tool, server) (increase(barograph_claude_tool_priced_tokens_total{part=~\"definition|listing|instructions\"}[$__range])) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "C",
+          "expr": "sum by (tool, server) (increase(barograph_claude_tool_priced_tokens_total{part=\"call\"}[$__range])) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "D",
+          "expr": "sum by (tool, server) (increase(barograph_claude_tool_priced_tokens_total{part=\"result\"}[$__range])) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "E",
+          "expr": "sum by (tool, server) (increase(barograph_claude_tool_priced_tokens_total{}[$__range])) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range])))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "F",
+          "expr": "sum by (tool, server) (increase(barograph_claude_tool_priced_tokens_total{}[$__range])) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))) / sum by (tool, server) (increase(barograph_claude_tool_uses_total[$__range]))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "tool": 0,
+              "server": 1,
+              "Value #A": 2,
+              "Value #B": 3,
+              "Value #C": 4,
+              "Value #D": 5,
+              "Value #E": 6,
+              "Value #F": 7
+            },
+            "renameByName": {
+              "tool": "Tool",
+              "server": "Server",
+              "Value #A": "Uses",
+              "Value #B": "Always on",
+              "Value #C": "Calls",
+              "Value #D": "Results",
+              "Value #E": "Total",
+              "Value #F": "Per use"
+            }
+          }
+        },
+        {
+          "id": "sortBy",
+          "options": {
+            "sort": [
+              {
+                "field": "Total",
+                "desc": true
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Always on"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Calls"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Results"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Per use"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 105
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Total"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic",
+                  "valueDisplayMode": "text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "continuous-BlPu"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uses"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "special",
+                    "options": {
+                      "match": "null",
+                      "result": {
+                        "text": "never",
+                        "color": "red",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-text"
+                }
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tool"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "_server_instructions": {
+                        "text": "(server instructions)",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Server"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "id": 16,
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 16,
+        "h": 11
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "MCP servers and built-in tools",
+      "description": "Everything each MCP server's tools cost (definitions, list entries, instructions, calls and results), next to built-in tools as a whole.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sort_desc(sum by (server) (increase(barograph_claude_tool_priced_tokens_total{}[$__range])) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))))",
+          "legendFormat": "{{server}}",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "sizing": "manual",
+        "minVizHeight": 18,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 17,
+      "gridPos": {
+        "x": 16,
+        "y": 36,
+        "w": 8,
+        "h": 11
+      }
+    },
+    {
+      "type": "row",
+      "title": "At a glance (selected time range)",
+      "collapsed": false,
+      "panels": [],
+      "id": 18,
+      "gridPos": {
+        "x": 0,
+        "y": 47,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Spend (estimate)",
+      "description": "Claude Code's own cost estimate (claude_code.cost.usage). On a Pro or Max plan this is what the same work would cost on the API, not what you pay.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range]))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "id": 19,
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
       "title": "Tokens",
       "description": "",
       "datasource": {
@@ -212,10 +1936,10 @@
         "textMode": "value",
         "justifyMode": "center"
       },
-      "id": 3,
+      "id": 20,
       "gridPos": {
         "x": 4,
-        "y": 1,
+        "y": 48,
         "w": 4,
         "h": 4
       }
@@ -281,10 +2005,10 @@
         "textMode": "value",
         "justifyMode": "center"
       },
-      "id": 4,
+      "id": 21,
       "gridPos": {
         "x": 8,
-        "y": 1,
+        "y": 48,
         "w": 4,
         "h": 4
       }
@@ -342,10 +2066,10 @@
         "textMode": "value",
         "justifyMode": "center"
       },
-      "id": 5,
+      "id": 22,
       "gridPos": {
         "x": 12,
-        "y": 1,
+        "y": 48,
         "w": 4,
         "h": 4
       }
@@ -403,10 +2127,10 @@
         "textMode": "value",
         "justifyMode": "center"
       },
-      "id": 6,
+      "id": 23,
       "gridPos": {
         "x": 16,
-        "y": 1,
+        "y": 48,
         "w": 4,
         "h": 4
       }
@@ -464,10 +2188,10 @@
         "textMode": "value",
         "justifyMode": "center"
       },
-      "id": 7,
+      "id": 24,
       "gridPos": {
         "x": 20,
-        "y": 1,
+        "y": 48,
         "w": 4,
         "h": 4
       }
@@ -477,10 +2201,10 @@
       "title": "Spend over time",
       "collapsed": false,
       "panels": [],
-      "id": 8,
+      "id": 25,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 52,
         "w": 24,
         "h": 1
       }
@@ -548,10 +2272,10 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 9,
+      "id": 26,
       "gridPos": {
         "x": 0,
-        "y": 6,
+        "y": 53,
         "w": 16,
         "h": 8
       }
@@ -605,10 +2329,10 @@
           "values": false
         }
       },
-      "id": 10,
+      "id": 27,
       "gridPos": {
         "x": 16,
-        "y": 6,
+        "y": 53,
         "w": 8,
         "h": 8
       }
@@ -618,10 +2342,10 @@
       "title": "Where the tokens go",
       "collapsed": false,
       "panels": [],
-      "id": 11,
+      "id": 28,
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 61,
         "w": 24,
         "h": 1
       }
@@ -688,10 +2412,10 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 12,
+      "id": 29,
       "gridPos": {
         "x": 0,
-        "y": 15,
+        "y": 62,
         "w": 12,
         "h": 8
       }
@@ -745,10 +2469,10 @@
           "values": false
         }
       },
-      "id": 13,
+      "id": 30,
       "gridPos": {
         "x": 12,
-        "y": 15,
+        "y": 62,
         "w": 6,
         "h": 8
       }
@@ -813,10 +2537,10 @@
           "values": false
         }
       },
-      "id": 14,
+      "id": 31,
       "gridPos": {
         "x": 18,
-        "y": 15,
+        "y": 62,
         "w": 6,
         "h": 8
       }
@@ -826,10 +2550,10 @@
       "title": "Projects and sessions",
       "collapsed": false,
       "panels": [],
-      "id": 15,
+      "id": 32,
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 70,
         "w": 24,
         "h": 1
       }
@@ -1061,10 +2785,10 @@
         "showHeader": true,
         "cellHeight": "sm"
       },
-      "id": 16,
+      "id": 33,
       "gridPos": {
         "x": 0,
-        "y": 24,
+        "y": 71,
         "w": 15,
         "h": 9
       }
@@ -1118,10 +2842,10 @@
           "values": false
         }
       },
-      "id": 17,
+      "id": 34,
       "gridPos": {
         "x": 15,
-        "y": 24,
+        "y": 71,
         "w": 9,
         "h": 9
       }
@@ -1131,10 +2855,10 @@
       "title": "Context and cache",
       "collapsed": false,
       "panels": [],
-      "id": 18,
+      "id": 35,
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 80,
         "w": 24,
         "h": 1
       }
@@ -1204,18 +2928,18 @@
       },
       "interval": "1h",
       "maxDataPoints": 28,
-      "id": 19,
+      "id": 36,
       "gridPos": {
         "x": 0,
-        "y": 34,
+        "y": 81,
         "w": 8,
         "h": 8
       }
     },
     {
-      "type": "bargauge",
-      "title": "What fills the context: tool output",
-      "description": "Bytes of tool results sent back to the model (tool_result_size_bytes). Every byte is re-read on each later request of the session, mostly from cache.",
+      "type": "stat",
+      "title": "Split estimated within 10%",
+      "description": "Totals are exact. How a request's tokens split between its parts is estimated from their sizes in the session files, then scaled to the exact total: this is the share of requests whose estimate was already within 10% before scaling.",
       "datasource": {
         "type": "prometheus",
         "uid": "barograph-vm"
@@ -1227,44 +2951,110 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "sort_desc(sum by (tool) (increase(barograph_claude_tool_result_bytes_total[$__range])))",
-          "legendFormat": "{{tool}}",
+          "expr": "(sum(increase(barograph_claude_context_estimate_ratio_bucket{le=\"1.1\"}[$__range])) - sum(increase(barograph_claude_context_estimate_ratio_bucket{le=\"0.9\"}[$__range]))) / sum(increase(barograph_claude_context_estimate_ratio_count[$__range]))",
+          "legendFormat": "__auto",
           "range": false,
           "instant": true
         }
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "decbytes",
+          "unit": "percentunit",
           "color": {
-            "mode": "palette-classic"
+            "mode": "thresholds"
           },
-          "min": 0
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
         },
         "overrides": []
       },
       "options": {
-        "orientation": "horizontal",
-        "displayMode": "basic",
-        "valueMode": "text",
-        "showUnfilled": true,
-        "namePlacement": "left",
-        "sizing": "manual",
-        "minVizHeight": 18,
-        "maxVizHeight": 22,
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
           ],
           "fields": "",
           "values": false
-        }
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
       },
-      "id": 20,
+      "id": 37,
       "gridPos": {
         "x": 8,
-        "y": 34,
-        "w": 8,
+        "y": 81,
+        "w": 4,
+        "h": 8
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Requests seen whole",
+      "description": "Requests whose every part is in the session files. The rest started before barograph did, or their tool list was not written; what is missing shows as 'Not in the session files'.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "sum(increase(barograph_claude_context_requests_total{coverage=\"full\"}[$__range])) / sum(increase(barograph_claude_context_requests_total[$__range]))",
+          "legendFormat": "__auto",
+          "range": false,
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "center"
+      },
+      "id": 38,
+      "gridPos": {
+        "x": 12,
+        "y": 81,
+        "w": 4,
         "h": 8
       }
     },
@@ -1330,10 +3120,10 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 21,
+      "id": 39,
       "gridPos": {
         "x": 16,
-        "y": 34,
+        "y": 81,
         "w": 8,
         "h": 8
       }
@@ -1343,10 +3133,10 @@
       "title": "Tools",
       "collapsed": false,
       "panels": [],
-      "id": 22,
+      "id": 40,
       "gridPos": {
         "x": 0,
-        "y": 42,
+        "y": 89,
         "w": 24,
         "h": 1
       }
@@ -1400,10 +3190,10 @@
           "values": false
         }
       },
-      "id": 23,
+      "id": 41,
       "gridPos": {
         "x": 0,
-        "y": 43,
+        "y": 90,
         "w": 8,
         "h": 8
       }
@@ -1456,10 +3246,10 @@
           "values": false
         }
       },
-      "id": 24,
+      "id": 42,
       "gridPos": {
         "x": 8,
-        "y": 43,
+        "y": 90,
         "w": 8,
         "h": 8
       }
@@ -1513,10 +3303,10 @@
           "values": false
         }
       },
-      "id": 25,
+      "id": 43,
       "gridPos": {
         "x": 16,
-        "y": 43,
+        "y": 90,
         "w": 8,
         "h": 8
       }
@@ -1526,10 +3316,10 @@
       "title": "Model latency and errors",
       "collapsed": false,
       "panels": [],
-      "id": 26,
+      "id": 44,
       "gridPos": {
         "x": 0,
-        "y": 51,
+        "y": 98,
         "w": 24,
         "h": 1
       }
@@ -1608,10 +3398,10 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 27,
+      "id": 45,
       "gridPos": {
         "x": 0,
-        "y": 52,
+        "y": 99,
         "w": 12,
         "h": 8
       }
@@ -1678,10 +3468,10 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 28,
+      "id": 46,
       "gridPos": {
         "x": 12,
-        "y": 52,
+        "y": 99,
         "w": 6,
         "h": 8
       }
@@ -1748,10 +3538,10 @@
       },
       "interval": "1h",
       "maxDataPoints": 56,
-      "id": 29,
+      "id": 47,
       "gridPos": {
         "x": 18,
-        "y": 52,
+        "y": 99,
         "w": 6,
         "h": 8
       }
@@ -1761,10 +3551,10 @@
       "title": "Claude Code on this Mac",
       "collapsed": false,
       "panels": [],
-      "id": 30,
+      "id": 48,
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 107,
         "w": 24,
         "h": 1
       }
@@ -1829,10 +3619,10 @@
           "sortDesc": true
         }
       },
-      "id": 31,
+      "id": 49,
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 108,
         "w": 8,
         "h": 7
       }
@@ -1897,10 +3687,10 @@
           "sortDesc": true
         }
       },
-      "id": 32,
+      "id": 50,
       "gridPos": {
         "x": 8,
-        "y": 61,
+        "y": 108,
         "w": 8,
         "h": 7
       }
@@ -1958,10 +3748,10 @@
         "textMode": "value",
         "justifyMode": "center"
       },
-      "id": 33,
+      "id": 51,
       "gridPos": {
         "x": 16,
-        "y": 61,
+        "y": 108,
         "w": 8,
         "h": 7
       }

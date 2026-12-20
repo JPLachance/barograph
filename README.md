@@ -230,20 +230,46 @@ barograph gets the numbers from one of two places:
   on any Mac. The format of these files is not documented, so a Claude Code update
   can change it; `barograph doctor` warns when lines stop matching.
 
+With either source, barograph also reads the session files to split every request
+into what it carried: Claude Code's system prompt, the definitions of built-in and
+MCP tools, the lists of tools, skills and agents, CLAUDE.md and memory files, your
+messages, Claude's earlier replies, thinking and tool calls, and tool results. The
+dashboard opens with that:
+
+- **Where every dollar went**, by what requests carried and how it was billed
+  (cache reads, writes, re-writes after the cache expired, output).
+- **What to change, ranked by the dollars it touches**: start fresh between tasks,
+  deny tools and MCP servers Claude never calls, keep big tool output out of the
+  conversation, avoid cache re-writes, think less on routine work, pick the model
+  for subagents, trim always-on instructions. Each line says why and how.
+- **How big each conversation got**, request by request: a compaction shows as a
+  drop, `/clear` as a new line.
+- **Every tool and MCP server**: what it costs (always on, calls, results) next to
+  how often Claude called it, so tools that only cost show up as `never`.
+
+Token totals are exact; how they split between parts is estimated from the size of
+each part, and the dashboard shows how close the estimate came.
+
 Either way, barograph keeps numbers only: no prompts, code, file paths, email
-addresses or account ids, and session ids cut to 8 characters. Projects are named
-after their folder. Recording starts when you enable it; earlier sessions are not
-imported.
+addresses or account ids, and session ids cut to 8 characters. What requests
+carried is kept as sizes and tool names, in memory. Projects are named after their
+folder. Recording starts when you enable it; earlier sessions are not imported.
+
+It covers Claude Code in a terminal, in an IDE and in the Claude desktop app's
+Code tab (local sessions). Chats in the Claude app, Cowork, cloud sessions (even
+ones started from the desktop app) and sessions on another machine over SSH are not
+recorded.
 
 The cost is Claude Code's own estimate at API prices. On a Pro or Max plan it shows
 what the same work would cost on the API, not what you pay.
 
 To find what to change, ask an agent that has the
 [health check skill](#ask-an-ai-agent-about-your-mac): *"Where did my Claude Code
-tokens go this week, and what should I change?"* Its report ranks spend by model,
-subagent, skill, MCP server, tool output, project and session, flags cache
-rebuilds, oversized contexts and spend while you were away, and points each one at
-the Claude Code habit or setting that addresses it.
+tokens go this week, and what should I change?"* Its report ranks the same changes
+by the dollars they touch, names the tools never called, ranks spend by model,
+subagent, skill, MCP server, tool, project and session, flags cache rebuilds,
+oversized contexts and spend while you were away, and points each one at the
+Claude Code habit or setting that addresses it.
 
 ### On-demand Grafana (recommended on a MacBook Air)
 

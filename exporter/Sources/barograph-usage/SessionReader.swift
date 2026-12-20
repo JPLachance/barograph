@@ -6,9 +6,12 @@ import Glibc
 import Foundation
 
 /// Reads Claude Code's session files (`~/.claude/projects/<project>/<session>.jsonl`
-/// and their `subagents/` files) for Macs where a company already collects
-/// Claude Code's telemetry: barograph then changes no Claude Code setting and
-/// runs side by side with the company's collector.
+/// and their `subagents/` files). With the `sessions` source (Macs where a
+/// company already collects Claude Code's telemetry) it records everything
+/// from them: barograph then changes no Claude Code setting and runs side by
+/// side with the company's collector. With the `otlp` source it records only
+/// what the export does not carry: what each request was made of
+/// (`ContextTracker`).
 ///
 /// The files hold whole conversations, and any secret a tool printed. The reader
 /// keeps only numbers (tokens, cost, durations, sizes) and names (model, tool,
@@ -28,8 +31,17 @@ final class SessionReader {
     /// Lines older than this before a file was first seen are copies of earlier
     /// sessions (a forked session starts with its parent's history): skipped.
     static let copiedHistorySlack: Double = 300
+    /// After a restart, a file being written is read again up to where the
+    /// reader was, to rebuild what its requests carry (nothing is counted
+    /// twice). Bigger files, or more per scan, are not.
+    static let maxReplayBytes = 256 << 20
+    static let maxReplayBytesPerScan = 512 << 20
+
+    enum Mode { case everything, contextOnly }
 
     let root: String
+    let mode: Mode
+    let tracker: ContextTracker
     private let statePath: String
     private let usage: ClaudeUsage
     private let projects: Projects
@@ -37,6 +49,7 @@ final class SessionReader {
     private var state: ReaderState
     private var dirty = false
     private var firstScan = false   // no saved state: files that exist now are read from their end
+    private var replayBudget = 0
 
     // Not saved: needed only for the lines being read now.
     private var countedTokens: [String: [Double]] = [:]   // message id -> tokens already counted
@@ -63,9 +76,11 @@ final class SessionReader {
         var sessions: [String: SessionCost] = [:]
     }
 
-    init(claudeDir: String, statePath: String, usage: ClaudeUsage, home: String = NSHomeDirectory(),
+    init(claudeDir: String, statePath: String, usage: ClaudeUsage, mode: Mode = .everything, home: String = NSHomeDirectory(),
          clock: @escaping () -> Double = { Date().timeIntervalSince1970 }) {
         root = claudeDir + "/projects"
+        self.mode = mode
+        tracker = ContextTracker(usage: usage)
         self.statePath = statePath
         self.usage = usage
         self.clock = clock
@@ -85,6 +100,7 @@ final class SessionReader {
         let now = clock()
         let firstRun = firstScan
         firstScan = false
+        replayBudget = Self.maxReplayBytesPerScan
         var seen = Set<String>()
         for rel in listFiles() {
             seen.insert(rel)
@@ -92,8 +108,10 @@ final class SessionReader {
         }
         for rel in state.files.keys where !seen.contains(rel) {
             state.files[rel] = nil
+            tracker.forget(rel)
             dirty = true
         }
+        tracker.trim(now: now)
         for (id, s) in state.sessions where now - s.seen > 40 * 86400 {
             state.sessions[id] = nil
             dirty = true
@@ -145,6 +163,7 @@ final class SessionReader {
         } else if let known = state.files[rel] {
             // Replaced or truncated: read on from its end rather than count anything twice.
             state.files[rel] = FileState(dev: dev, ino: ino, offset: size, since: known.since)
+            tracker.forget(rel)
             dirty = true
             return
         } else {
@@ -152,9 +171,14 @@ final class SessionReader {
             // a new one (a new session) from its start.
             let fromStart = !firstRun
             file = FileState(dev: dev, ino: ino, offset: fromStart ? 0 : size, since: now)
-            if fromStart { started(rel, now: now) }
+            if fromStart, mode == .everything { started(rel, now: now) }
             state.files[rel] = file
             dirty = true
+        }
+
+        if file.offset < size, file.offset > 0, !tracker.hasLedger(rel), file.offset <= min(Self.maxReplayBytes, replayBudget) {
+            replayBudget -= file.offset
+            replay(fd, rel: rel, upTo: file.offset, file: file)
         }
 
         var reads = 0
@@ -189,6 +213,33 @@ final class SessionReader {
         }
     }
 
+    /// Reads a file's lines up to `end` again, for the ledger only.
+    private func replay(_ fd: Int32, rel: String, upTo end: Int, file: FileState) {
+        var offset = 0
+        var skipping = false
+        while offset < end {
+            let want = min(end - offset, Self.maxLineBytes)
+            var buffer = [UInt8](repeating: 0, count: want)
+            let n = buffer.withUnsafeMutableBytes { pread(fd, $0.baseAddress, want, off_t(offset)) }
+            guard n > 0 else { return }
+            var pos = 0
+            if skipping {
+                guard let nl = buffer[0..<n].firstIndex(of: 10) else { offset += n; continue }
+                pos = nl + 1
+                skipping = false
+            }
+            while let nl = buffer[pos..<n].firstIndex(of: 10) {
+                if nl > pos { autoreleasepool { line(buffer[pos..<nl], rel: rel, file: file, replaying: true) } }
+                pos = nl + 1
+            }
+            if pos == 0 || n - pos >= Self.maxLineBytes {
+                skipping = true
+                pos = n
+            }
+            offset += pos
+        }
+    }
+
     // MARK: - Lines
 
     private func started(_ rel: String, now: Double) {
@@ -206,9 +257,9 @@ final class SessionReader {
         usage.store.add("claude_reader_lines_total", [("result", result)], 1, now: clock())
     }
 
-    private func line(_ bytes: ArraySlice<UInt8>, rel: String, file: FileState) {
+    private func line(_ bytes: ArraySlice<UInt8>, rel: String, file: FileState, replaying: Bool = false) {
         guard let obj = (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any] else {
-            return count("unparsed")
+            return replaying ? () : count("unparsed")
         }
         let parts = rel.split(separator: "/")
         let subagent = parts.count > 2
@@ -216,9 +267,19 @@ final class SessionReader {
         let fileSession = subagent ? String(parts[1]) : String(parts[1].dropLast(6))
         let session = (obj["sessionId"] as? String) ?? fileSession
         let at = (obj["timestamp"] as? String).flatMap(Self.parseTime)
-        if let at, at < file.since - Self.copiedHistorySlack { return count("ignored") }
+        let copied = at.map { $0 < file.since - Self.copiedHistorySlack } ?? false
+        // Copied history is part of what later requests carry: the ledger gets it, nothing is counted.
+        let understood = tracker.line(obj, file: rel, subagent: subagent, session: session, project: project,
+                                      emit: !copied && !replaying, now: clock())
+        if replaying { return }
+        if copied { return count("ignored") }
+        let type = obj["type"] as? String
+        if ["attachment", "api-request", "api-request-shape"].contains(type) || mode == .contextOnly {
+            let used = ["assistant", "user", "attachment", "api-request", "api-request-shape"].contains(type)
+            return count(!understood ? "unexpected" : used ? "used" : "ignored")
+        }
 
-        switch obj["type"] as? String {
+        switch type {
         case "assistant":
             count(assistant(obj, session: session, project: project, subagent: subagent, at: at) ? "used" : "unexpected")
         case "user":

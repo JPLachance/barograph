@@ -33,8 +33,12 @@ final class UsageStore {
         var written = false   // false until the 0 that starts it has been written
     }
 
+    /// A gauge is written while it keeps changing, and for this long after.
+    static let gaugeSeconds: Double = 15 * 60
+
     private let lock = NSLock()
     private var series: [Key: Series] = [:]
+    private var gauges: [Key: (value: Double, changed: Double)] = [:]
     private var familySize: [String: Int] = [:]
     private var sessionDay = ""
     private var sessionsToday: Set<String> = []
@@ -59,6 +63,19 @@ final class UsageStore {
         touchLocked(name + "_bucket", labels + [("le", "+Inf")], 1, now: now)
         touchLocked(name + "_sum", labels, value, now: now)
         touchLocked(name + "_count", labels, 1, now: now)
+    }
+
+    /// Sets the gauge `name` (written until it has not changed for `gaugeSeconds`).
+    func set(_ name: String, _ labels: [(String, String)], _ value: Double, now: Double) {
+        guard value.isFinite, value >= 0 else { return }
+        lock.lock(); defer { lock.unlock() }
+        var key = Key(name: name, labels: Self.flatten(labels))
+        if gauges[key] == nil, familySize[name, default: 0] >= Self.maxSeriesPerFamily {
+            key = Key(name: name, labels: Self.flatten(labels.map { ($0.0, "_other") }))
+            foldedSamples += 1
+        }
+        if gauges[key] == nil { familySize[name, default: 0] += 1 }
+        gauges[key] = (value, now)
     }
 
     /// The label to use for a session: its first eight characters, or `_other`
@@ -88,17 +105,42 @@ final class UsageStore {
             sink.add(key.name, s.written ? s.value : 0, pairs)
         }
         for key in series.keys { series[key]!.written = true }
+        for (key, g) in gauges.sorted(by: { $0.key.name < $1.key.name }) {
+            if now - g.changed > Self.gaugeSeconds {
+                gauges[key] = nil
+                familySize[key.name, default: 1] -= 1
+                continue
+            }
+            var pairs: [(String, String)] = []
+            var it = key.labels.makeIterator()
+            while let k = it.next(), let v = it.next() { pairs.append((k, v)) }
+            sink.add(key.name, g.value, pairs)
+        }
         sink.add("claude_series_folded_total", foldedSamples)
     }
 
     var seriesCount: Int {
         lock.lock(); defer { lock.unlock() }
-        return series.count
+        return series.count + gauges.count
     }
 
     func value(_ name: String, _ labels: [(String, String)]) -> Double? {
         lock.lock(); defer { lock.unlock() }
-        return series[Key(name: name, labels: Self.flatten(labels))]?.value
+        let key = Key(name: name, labels: Self.flatten(labels))
+        return series[key]?.value ?? gauges[key]?.value
+    }
+
+    /// Every series of `name`, as label sets and values (tests).
+    func values(_ name: String) -> [([(String, String)], Double)] {
+        lock.lock(); defer { lock.unlock() }
+        func pairs(_ key: Key) -> [(String, String)] {
+            var out: [(String, String)] = []
+            var it = key.labels.makeIterator()
+            while let k = it.next(), let v = it.next() { out.append((k, v)) }
+            return out
+        }
+        return series.filter { $0.key.name == name }.map { (pairs($0.key), $0.value.value) }
+            + gauges.filter { $0.key.name == name }.map { (pairs($0.key), $0.value.value) }
     }
 
     // MARK: - Private

@@ -121,6 +121,65 @@ final class ClaudeUsage {
         add("claude_subagent_seconds_total", [("agent", agent)], seconds)
     }
 
+    // MARK: - What requests were made of (session files, with either source)
+
+    static let estimateBuckets: [Double] = [0.5, 0.67, 0.8, 0.9, 0.95, 1.05, 1.1, 1.25, 1.5, 2]
+
+    /// A request's tokens by what they carried (`category`) and how they were
+    /// billed (`kind`: cache_read, cache_write, cache_rewrite, input, output).
+    func requestTokens(category: String, kind: String, model: String, source: String, _ v: Double) {
+        add("claude_request_tokens_total", [("category", category), ("kind", kind), ("model", model), ("source", source)], v)
+    }
+
+    /// The same tokens weighted by price, in uncached-input tokens of the
+    /// request's model (cache reads 0.1, cache writes 1.25 or 2, output 5).
+    /// `size` is the request's context size band.
+    func pricedTokens(category: String, model: String, source: String, size: String, _ v: Double) {
+        add("claude_priced_tokens_total", [("category", category), ("model", model), ("source", source), ("size", size)], v)
+    }
+
+    /// The same priced tokens by how they were billed (cache_read, cache_write,
+    /// cache_rewrite, input, output).
+    func pricedTokens(kind: String, model: String, source: String, _ v: Double) {
+        add("claude_priced_tokens_by_kind_total", [("kind", kind), ("model", model), ("source", source)], v)
+    }
+
+    /// One tool's (or MCP server's) share of requests: `part` is definition,
+    /// listing, instructions, call or result.
+    func toolContext(tool: String, server: String, part: String, tokens: Double, priced: Double) {
+        let labels = [("tool", tool), ("server", server), ("part", part)]
+        add("claude_tool_tokens_total", labels, tokens)
+        add("claude_tool_priced_tokens_total", labels, priced)
+    }
+
+    /// A tool was offered to Claude in a request: `state` loaded (its
+    /// definition was sent) or deferred (found on demand).
+    func toolOffered(tool: String, server: String, state: String) {
+        add("claude_tool_offered_total", [("tool", tool), ("server", server), ("state", state)], 1)
+    }
+
+    func toolUse(tool: String, server: String) {
+        add("claude_tool_uses_total", [("tool", tool), ("server", server)], 1)
+    }
+
+    /// `coverage`: full (everything the request carried is in the session
+    /// files), partial (earlier lines missing), no_shape (no tool list).
+    func contextRequest(model: String, source: String, size: String, coverage: String) {
+        add("claude_context_requests_total", [("model", model), ("source", source), ("size", size), ("coverage", coverage)], 1)
+    }
+
+    /// Estimated size of a request's parts over its exact size, before scaling.
+    func contextEstimate(ratio: Double) {
+        observe("claude_context_estimate_ratio", [], ratio, Self.estimateBuckets)
+    }
+
+    /// How big the latest request of a session was: the context it carried.
+    func sessionContext(session: String, project: String, tokens: Double) {
+        guard !session.isEmpty else { return }
+        let short = store.admitSession(session, now: clock())
+        store.set("claude_session_context_tokens", [("session", short), ("project", project)], tokens, now: clock())
+    }
+
     /// Bounds a free-form query source to a few categories.
     static func sourceCategory(_ q: String?) -> String {
         let q = q ?? ""

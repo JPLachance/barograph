@@ -11,6 +11,9 @@ import Foundation
 //   otlp      Claude Code's OpenTelemetry export, received on 127.0.0.1
 //   sessions  Claude Code's session files, read where a company already
 //             collects that export (barograph then changes no Claude Code setting)
+// With either source it also reads the session files for what each request
+// carried (system prompt, tool definitions, history, tool results): sizes and
+// tool names only.
 // Without a source it stays idle. It runs as the user, never as root.
 
 let version = "0.1.0"
@@ -134,7 +137,10 @@ case "otlp":
         },
         count: { reason in usage.store.add("claude_receiver_requests_total", [("result", reason)], 1, now: Date().timeIntervalSince1970) })
     do { try server.start() } catch { log("cannot listen: \(error)"); exit(1) }
-    log("v\(version) receiving Claude Code's OpenTelemetry export on 127.0.0.1:\(options.otlpPort)")
+    // The export says what requests cost, not what they carried: that comes from the session files.
+    reader = SessionReader(claudeDir: options.claudeDir, statePath: stateDir + "/reader-state.json", usage: usage, mode: .contextOnly)
+    log("v\(version) receiving Claude Code's OpenTelemetry export on 127.0.0.1:\(options.otlpPort); "
+        + "reading what requests carried from \(options.claudeDir)/projects")
 case "sessions":
     reader = SessionReader(claudeDir: options.claudeDir, statePath: stateDir + "/reader-state.json", usage: usage)
     log("v\(version) reading Claude Code's session files in \(options.claudeDir)/projects")

@@ -37,7 +37,9 @@ and never point `core.hooksPath` at `.githooks`.
   script free of third-party dependencies, and keep every service on `127.0.0.1`.
 - Claude Code usage (`barograph claude`): never write Claude Code settings while
   another setup configures its telemetry (Claude Code exports to one place, and
-  user settings win over the shell); fall back to the session files. Keep labels
+  user settings win over the shell); fall back to the session files. With either
+  source the session-file reader also runs, for what each request carried
+  (`ContextTracker`): it keeps sizes and tool names only, in memory. Keep labels
   to the allow-list in `OTLPIngest.attribution` (no emails, account or prompt ids,
   paths or text). Test the settings helper with
   `python3 -I scripts/tests/claude-settings-test.py`, and the usage report with

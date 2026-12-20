@@ -79,7 +79,8 @@ python3 -I <this skill's folder>/scripts/claude_report.py --hours 168
 
 Report: one sentence with the window actually covered and the estimated total
 (on a subscription that is plan usage, not a bill). Then at most five changes,
-ranked by the spend they apply to; each gives the evidence, the exact command or
+ranked by the spend they apply to (start from the report's `levers`, and name the
+tools in `unused_tools` when you advise denying some); each gives the evidence, the exact command or
 setting (file, key and value) and what it costs, such as a longer cache lifetime's
 pricier writes. Then what is already fine, such as a high cache hit rate. Don't
 paste the raw report.

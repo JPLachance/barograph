@@ -157,6 +157,59 @@ class Report(unittest.TestCase):
         self.assertEqual([t["rejected"] for t in r["tools"]], [0, 12])
         self.assertTrue(any("WebFetch was refused 12 times" in f["finding"] for f in r["flags"]))
 
+    def test_request_makeup_becomes_dollars_and_levers(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 9.0), ({"model": "haiku"}, 1.0)], ("model",)))
+        # opus: 900k priced tokens for $9 ($0.00001 each); haiku: 500k for $1.
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "over_200k", "source": "main"}, 450e3),
+            ({"category": "tool_definitions", "model": "opus", "size": "over_200k", "source": "main"}, 150e3),
+            ({"category": "output_claude_thinking", "model": "opus", "size": "under_50k", "source": "main"}, 300e3),
+            ({"category": "tool_results", "model": "haiku", "size": "under_50k", "source": "subagent"}, 500e3)],
+            ("category", "model", "size", "source")))
+        a.update(inc("priced_tokens_by_kind_total", [({"kind": "cache_rewrite", "model": "opus"}, 90e3)], ("kind", "model")))
+        a.update(inc("context_requests_total", [({"coverage": "full"}, 90.0), ({"coverage": "partial"}, 10.0)], ("coverage",)))
+        a["sum by (category) (increase(%srequest_tokens_total{kind!=\"output\"}[%s]))" % (P, W)] = [
+            ({"category": "tool_definitions"}, 3e6), ({"category": "tool_results"}, 7e6)]
+        a.update(inc("tool_priced_tokens_total", [
+            ({"tool": "Bash", "server": "builtin", "part": "definition"}, 100e3),
+            ({"tool": "Bash", "server": "builtin", "part": "result"}, 200e3),
+            ({"tool": "Monitor", "server": "builtin", "part": "definition"}, 50e3),
+            ({"tool": "_server_instructions", "server": "shop", "part": "instructions"}, 40e3),
+            ({"tool": "mcp__shop__orders", "server": "shop", "part": "listing"}, 10e3)], ("tool", "server", "part")))
+        a.update(inc("tool_uses_total", [({"tool": "Bash", "server": "builtin"}, 30.0)], ("tool", "server")))
+        r = run(a)
+        ctx = r["context"]
+        self.assertEqual(ctx["spend_covered_usd"], 10.0)
+        self.assertEqual(ctx["requests_seen_whole"], 0.9)
+        self.assertEqual(ctx["avg_tokens_sent_with_every_request"], 30000)
+        parts = {x["part"]: x["spend_usd"] for x in ctx["spend_by_part"]}
+        self.assertEqual(parts, {"tool_results": 5.5, "output_claude_thinking": 3.0, "tool_definitions": 1.5})
+        by = {x["change"]: x for x in r["levers"]}
+        self.assertEqual(by["Start fresh between tasks"]["at_stake_usd"], 4.5)   # opus tool results past 200k
+        self.assertEqual(by["Pick the model for subagents"]["at_stake_usd"], 1.0)
+        self.assertEqual(by["Avoid cache re-writes"]["at_stake_usd"], 0.9)
+        self.assertEqual(r["levers"][0]["change"], "Keep big tool output out of the conversation")
+        # Tools at the window's average price: $10 / 1.4M priced tokens.
+        unused = {(x["tool"], x["server"]) for x in r["unused_tools"]}
+        self.assertEqual(unused, {("Monitor", "builtin"), ("(server instructions)", "shop"), ("mcp__shop__orders", "shop")})
+        bash = [x for x in r["tool_costs"] if x["tool"] == "Bash"][0]
+        self.assertEqual((bash["uses"], bash["total_usd"]), (30, round(300e3 * 10 / 1.4e6, 4)))
+        self.assertEqual(r["servers"][0]["server"], "builtin")
+        findings = " ".join(f["finding"] for f in r["flags"])
+        self.assertIn("re-reading conversations past 100k tokens", findings)
+        self.assertIn("never called (Monitor, mcp__shop, mcp__shop__orders)", findings)
+        md = cr.to_markdown(r)
+        self.assertIn("## levers", md)
+        self.assertIn("## unused_tools", md)
+
+    def test_no_request_makeup_says_why(self):
+        r = run(collector())
+        self.assertIn("session files", r["context"]["note"])
+        self.assertNotIn("levers", r)
+        cr.to_markdown(r)
+
     def test_main_rejects_out_of_range_windows(self):
         for argv in (["--hours", "0"], ["--top", "1000"]):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
