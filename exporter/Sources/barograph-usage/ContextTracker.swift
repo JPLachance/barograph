@@ -659,16 +659,27 @@ final class ToolNames {
 
     static let instructionsName = "_server_instructions"
 
-    /// An MCP server's own entry, for its instructions.
+    /// An MCP server's own entry, for its instructions. Instructions name the
+    /// server as configured ("claude.ai Gmail", "plugin:x:docs"); its tools carry
+    /// Claude Code's form of that name, so the entry takes that form too.
     func instructions(of server: String) -> UInt16 {
-        let key = "\u{1}" + UsageStore.clean(server)
+        let name = UsageStore.clean(Self.toolPrefixForm(server))
+        let key = "\u{1}" + name
         if let i = byName[key] { return i }
         guard names.count < Self.maxNames else { return 0 }
         let i = UInt16(names.count)
         names.append(Self.instructionsName)
-        servers.append(UsageStore.clean(server))
+        servers.append(name)
         byName[key] = i
         return i
+    }
+
+    /// A server name as Claude Code writes it in `mcp__<server>__<tool>`: every
+    /// character other than a letter, digit, "_" or "-" becomes "_".
+    static func toolPrefixForm(_ server: String) -> String {
+        String(String.UnicodeScalarView(server.unicodeScalars.map { c in
+            c.isASCII && (CharacterSet.alphanumerics.contains(c) || c == "_" || c == "-") ? c : "_"
+        }))
     }
 
     func name(_ i: UInt16) -> String { Int(i) < names.count ? names[Int(i)] : "_other" }

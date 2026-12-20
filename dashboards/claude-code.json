@@ -414,7 +414,7 @@
     {
       "type": "stat",
       "title": "MCP servers never called",
-      "description": "MCP servers whose tools and instructions were sent with requests in the selected range, and none of whose tools Claude called. One rule removes each: mcp__<server> in permissions.deny, or turn it off in /mcp. The tools table names them.",
+      "description": "MCP servers whose tools and instructions were sent with requests in the selected range, and none of whose tools Claude called. One rule removes each: mcp__<server> in permissions.deny, or turn it off in /mcp. The tools table names them. The Claude desktop app's own servers (ccd_...) are left out: the app needs them.",
       "datasource": {
         "type": "prometheus",
         "uid": "barograph-vm"
@@ -426,7 +426,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "count(sum by (server) (increase(barograph_claude_tool_priced_tokens_total{server!=\"builtin\"}[$__range])) unless on (server) ((sum by (server) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or (sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0))) or vector(0)",
+          "expr": "count(sum by (server) (increase(barograph_claude_tool_priced_tokens_total{server!~\"builtin|ccd_.*\"}[$__range])) unless on (server) ((sum by (server) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or (sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0))) or vector(0)",
           "legendFormat": "__auto",
           "range": false,
           "instant": true
@@ -503,7 +503,7 @@
             "uid": "barograph-vm"
           },
           "refId": "B",
-          "expr": "label_set(((sum(sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"definition|listing\",tool!~\"Bash|Read|Edit|MultiEdit|Write|Glob|Grep|ToolSearch|_server_instructions\"}[$__range])) unless on (tool) ((sum by (tool) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or (sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0))) or vector(0)) + (sum(sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=\"instructions\",server!=\"builtin\"}[$__range])) unless on (server) ((sum by (server) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or (sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0))) or vector(0))) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))), \"fix\", \"Remove tools and MCP servers you never call\", \"how\", \"Their definitions and list entries ride along in every request. Deny them in permissions.deny: mcp__<server> for a whole server, or the tool's name (see the tools table below).\")",
+          "expr": "label_set(((sum(sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"definition|listing\",tool!~\"Bash|Read|Edit|MultiEdit|Write|Glob|Grep|ToolSearch|_server_instructions\",server!~\"ccd_.*\"}[$__range])) unless on (tool) ((sum by (tool) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or (sum by (tool) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0))) or vector(0)) + (sum(sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=\"instructions\",server!~\"builtin|ccd_.*\"}[$__range])) unless on (server) ((sum by (server) (increase(barograph_claude_tool_uses_total[$__range])) > 0) or (sum by (server) (increase(barograph_claude_tool_priced_tokens_total{part=~\"call|result\"}[$__range])) > 0))) or vector(0))) * scalar(sum(increase(barograph_claude_cost_usd_total{model=~\"$model\"}[$__range])) / sum(increase(barograph_claude_priced_tokens_total{model=~\"$model\"}[$__range]))), \"fix\", \"Remove tools and MCP servers you never call\", \"how\", \"Their definitions and list entries ride along in every request. Deny them in permissions.deny: mcp__<server> for a whole server, or the tool's name (see the tools table below).\")",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
@@ -1422,7 +1422,7 @@
         "type": "prometheus",
         "uid": "barograph-vm"
       },
-      "description": "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every later request of the conversation. Uses 0: called before the range, its calls are still in the conversations. Never: a tool with a cost Claude never called, one to deny: add its name (or mcp__<server> when no tool of the server was called) to permissions.deny in ~/.claude/settings.json.",
+      "description": "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every later request of the conversation. Uses 0: called before the range, its calls are still in the conversations. Never: a tool with a cost Claude never called, one to deny: add its name (or mcp__<server> when no tool of the server was called) to permissions.deny in ~/.claude/settings.json. Leave the Claude desktop app's own servers (ccd_...) alone: the app needs them.",
       "targets": [
         {
           "datasource": {

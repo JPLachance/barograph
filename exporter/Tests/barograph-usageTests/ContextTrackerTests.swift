@@ -176,6 +176,25 @@ func shopConversation() -> Conversation {
         #expect(total(usage, "claude_request_tokens_total", [("category", "tool_skill_agent_lists")]) > 0)
     }
 
+    @Test func instructionsJoinTheirServersTools() {
+        var c = Conversation()
+        c.shape("h1", system: "sys", tools: [tool("mcp__claude_ai_Gmail__search", "find mail"),
+                                             tool("mcp__plugin_x_docs__read", "read docs")])
+        c.attachment(["type": "mcp_instructions_delta", "addedNames": ["claude.ai Gmail", "plugin:x:docs"],
+                      "addedBlocks": [String(repeating: "i", count: 400), String(repeating: "j", count: 400)]],
+                     rendered: String(repeating: "y", count: 850))
+        c.prompt("hi")
+        c.request("r1", shape: "h1", read: 0, write: 1000, input: 0, output: 1, content: [["type": "text", "text": "ok"]])
+        let usage = ClaudeUsage()
+        feed(ContextTracker(usage: usage), c)
+        #expect(total(usage, "claude_tool_tokens_total", [("server", "claude_ai_Gmail"), ("part", "instructions")]) > 0)
+        #expect(total(usage, "claude_tool_tokens_total", [("server", "plugin_x_docs"), ("part", "instructions")]) > 0)
+        #expect(total(usage, "claude_tool_tokens_total", [("server", "claude.ai Gmail")]) == 0)
+        #expect(ToolNames.toolPrefixForm("claude.ai Google Drive") == "claude_ai_Google_Drive")
+        #expect(ToolNames.toolPrefixForm("my-server_2") == "my-server_2")
+        #expect(ToolNames.toolPrefixForm("café") == "caf_")
+    }
+
     @Test func aCompactionStartsANewContext() {
         var c = shopConversation()
         c.last = nil

@@ -184,7 +184,11 @@ class Report(unittest.TestCase):
             ({"tool": "WebFetch", "server": "builtin", "part": "definition"}, 20e3),
             ({"tool": "WebFetch", "server": "builtin", "part": "call"}, 1e3),
             # Never called, but Claude Code needs it: never suggested.
-            ({"tool": "Read", "server": "builtin", "part": "definition"}, 30e3)], ("tool", "server", "part")))
+            ({"tool": "Read", "server": "builtin", "part": "definition"}, 30e3),
+            # The desktop app's own server: never suggested either.
+            ({"tool": "mcp__ccd_session__list", "server": "ccd_session", "part": "definition"}, 60e3),
+            ({"tool": "_server_instructions", "server": "ccd_session", "part": "instructions"}, 5e3)],
+            ("tool", "server", "part")))
         a.update(inc("tool_uses_total", [({"tool": "Bash", "server": "builtin"}, 30.0)], ("tool", "server")))
         r = run(a)
         ctx = r["context"]
@@ -202,6 +206,7 @@ class Report(unittest.TestCase):
         # A server none of whose tools was called is one rule, instructions included.
         self.assertEqual([(x["deny"], x["always_on_usd"]) for x in r["unused_tools"]],
                          [("mcp__shop", round(50e3 * 10 / 1.4e6, 4)), ("Monitor", round(50e3 * 10 / 1.4e6, 4))])
+        self.assertEqual(r["unused_tools"][0]["what"], "MCP server, 1 tool (orders), none called")
         bash = [x for x in r["tool_costs"] if x["tool"] == "Bash"][0]
         self.assertEqual((bash["uses"], bash["total_usd"], bash["called"]), (30, round(300e3 * 10 / 1.4e6, 4), True))
         webfetch = [x for x in r["tool_costs"] if x["tool"] == "WebFetch"][0]

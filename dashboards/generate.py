@@ -495,6 +495,8 @@ OUTPUT = "output_.*"
 UNSEEN = "not_in_session_files|other"
 # Tools Claude Code needs to work at all: never counted as ones to deny.
 CORE_TOOLS = "Bash|Read|Edit|MultiEdit|Write|Glob|Grep|ToolSearch"
+# MCP servers the Claude desktop app runs for itself: never suggested for removal.
+APP_SERVERS = "ccd_.*"
 
 
 def called(by="tool", r=RANGE):
@@ -508,9 +510,9 @@ def never_called(r=RANGE):
     """Priced tokens of what was sent and never called: tools' definitions and list
     entries (core tools aside), and the instructions of MCP servers none of whose
     tools was called."""
-    return (f'((sum(sum by (tool) (increase({TOOL_PRICED}{{part=~"definition|listing",tool!~"{CORE_TOOLS}|_server_instructions"}}[{r}]))'
+    return (f'((sum(sum by (tool) (increase({TOOL_PRICED}{{part=~"definition|listing",tool!~"{CORE_TOOLS}|_server_instructions",server!~"{APP_SERVERS}"}}[{r}]))'
             f' unless on (tool) {called("tool", r)}) or vector(0))'
-            f' + (sum(sum by (server) (increase({TOOL_PRICED}{{part="instructions",server!="builtin"}}[{r}]))'
+            f' + (sum(sum by (server) (increase({TOOL_PRICED}{{part="instructions",server!~"builtin|{APP_SERVERS}"}}[{r}]))'
             f' unless on (server) {called("server", r)}) or vector(0)))')
 CATEGORY_NAMES = {
     "system_prompt": "Claude Code's system prompt",
@@ -632,7 +634,8 @@ def tools_table():
                        "sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every "
                        "later request of the conversation. Uses 0: called before the range, its calls are still in the conversations. "
                        "Never: a tool with a cost Claude never called, one to deny: add its name (or mcp__<server> when no tool of the server "
-                       "was called) to permissions.deny in ~/.claude/settings.json.",
+                       "was called) to permissions.deny in ~/.claude/settings.json. Leave the Claude desktop app's own servers (ccd_...) alone: "
+                       "the app needs them.",
         "targets": tgts,
         "transformations": [
             {"id": "merge", "options": {}},
@@ -673,10 +676,11 @@ def claude():
     L.add(stat_now("Cache re-writes", "(" + usd('kind="cache_rewrite"', metric=PRICED_KIND) + " or " + usd() + " * 0) / " + usd(), "percentunit", decimals=1,
                    thresholds=steps((None, "green"), (0.05, "orange"), (0.15, "red")),
                    desc="Share of spend that paid to write context the cache had already held: after a break longer than its lifetime, or when the model, tools or MCP servers changed."), 4, 4)
-    L.add(stat_now("MCP servers never called", f'count(sum by (server) (increase({TOOL_PRICED}{{server!="builtin"}}[{RANGE}])) unless on (server) {called("server")}) or vector(0)',
+    L.add(stat_now("MCP servers never called", f'count(sum by (server) (increase({TOOL_PRICED}{{server!~"builtin|{APP_SERVERS}"}}[{RANGE}])) unless on (server) {called("server")}) or vector(0)',
                    "short", decimals=0, thresholds=steps((None, "green"), (1, "orange")),
                    desc="MCP servers whose tools and instructions were sent with requests in the selected range, and none of whose tools Claude called. "
-                        "One rule removes each: mcp__<server> in permissions.deny, or turn it off in /mcp. The tools table names them."), 4, 4)
+                        "One rule removes each: mcp__<server> in permissions.deny, or turn it off in /mcp. The tools table names them. "
+                        "The Claude desktop app's own servers (ccd_...) are left out: the app needs them."), 4, 4)
     L.add(fixes_table(), 24, 9)
     L.add(bars("Where every dollar went", f'sort_desc({usd(by="category")})', "{{category}}", "currencyUSD", decimals=2,
                desc="Spend split by what each request carried. Re-read parts (earlier messages, tool results) are paid again on every request, "

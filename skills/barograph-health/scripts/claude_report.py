@@ -38,6 +38,9 @@ ALWAYS_ON = ("definition", "listing", "instructions")
 INSTRUCTIONS = "_server_instructions"
 # Tools Claude Code needs to work at all: never suggested for a deny rule.
 CORE_TOOLS = ("Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "ToolSearch")
+# MCP servers the Claude desktop app runs for itself (sessions, sidebar, window):
+# denying them could break the app, so they are never suggested.
+APP_SERVER_PREFIX = "ccd_"
 
 
 def num(v, nd=4):
@@ -363,14 +366,23 @@ def context_makeup(q, spend, top):
     # What to deny: an MCP server none of whose tools was called is one rule
     # (mcp__<server>, its instructions included); otherwise the tools themselves.
     unused = []
-    for sv in sorted({sv for (t, sv) in tools if sv != "builtin" and sv not in server_called}):
+    for sv in sorted({sv for (t, sv) in tools if sv != "builtin" and sv not in server_called
+                      and not sv.startswith(APP_SERVER_PREFIX)}):
         always = sum(d["always_on"] for (t, s), d in tools.items() if s == sv)
         if always > 0:
-            n_tools = sum(1 for (t, s) in tools if s == sv and t != INSTRUCTIONS)
-            unused.append({"deny": "mcp__" + sv, "what": "MCP server, %d tools, none called" % n_tools,
+            # A few of its tools, by cost, so a server named by an id can be recognised.
+            own = sorted(((d["always_on"], t) for (t, s), d in tools.items() if s == sv and t != INSTRUCTIONS),
+                         reverse=True)
+            prefix = "mcp__" + sv + "__"
+            examples = [t[len(prefix):] if t.startswith(prefix) else t for _, t in own[:3]]
+            unused.append({"deny": "mcp__" + sv,
+                           "what": "MCP server, %d tool%s%s, none called"
+                                   % (len(own), "" if len(own) == 1 else "s",
+                                      " (%s)" % ", ".join(examples) if examples else ""),
                            "always_on_usd": num(always, 4)})
     for (t, sv), d in tools.items():
-        if t == INSTRUCTIONS or (t, sv) in called or t in CORE_TOOLS or d["always_on"] <= 0:
+        if (t == INSTRUCTIONS or (t, sv) in called or t in CORE_TOOLS or d["always_on"] <= 0
+                or sv.startswith(APP_SERVER_PREFIX)):
             continue
         if sv == "builtin" or sv in server_called:
             unused.append({"deny": t, "what": "built-in tool, never called" if sv == "builtin"
