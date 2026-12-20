@@ -331,7 +331,8 @@ def build(hours, top):
 
 def settings_file():
     """Claude Code's user settings, where permissions.deny goes."""
-    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("BAROGRAPH_CLAUDE_DIR") or "~/.claude"
+    # The same order as barograph's own scripts (scripts/common.sh).
+    base = os.environ.get("BAROGRAPH_CLAUDE_DIR") or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"
     return str(Path(base) / "settings.json")
 
 
@@ -348,11 +349,14 @@ def context_makeup(q, spend, top):
     for (c, m, z, s), v in priced.items():
         model_priced[m] = model_priced.get(m, 0) + v
     # Cost Claude Code recorded without a model (no per-model breakdown) is shared
-    # over every priced token, so the parts still add up to the whole spend.
-    unmatched = sum(v for m, v in model_cost.items() if m not in model_priced)
+    # over every priced token, so the parts still add up to the whole spend. A known
+    # model with cost but no priced tokens (its requests were not seen) is not: the
+    # split does not cover it, and tokens_split_share says so.
+    unmatched = model_cost.get("unknown", 0) if "unknown" not in model_priced else 0
     extra = ratio(unmatched, sum(model_priced.values())) or 0
     rate = {m: (ratio(model_cost.get(m), v) or 0) + extra for m, v in model_priced.items()}
-    overall = ratio(sum(model_cost.values()), sum(model_priced.values())) or 0
+    overall = ratio(sum(v for m, v in model_cost.items() if m in model_priced) + unmatched,
+                    sum(model_priced.values())) or 0
 
     def dollars(pred):
         return sum(v * rate.get(m, 0) for (c, m, z, s), v in priced.items() if pred(c, z, s))

@@ -256,6 +256,8 @@ require $US/Importer.swift 'O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
 require $US/main.swift 'adminKey: secret(options.adminKeyFile)' "VictoriaMetrics' admin key is read without the secret-file checks"
 require scripts/claude.sh '--push-password-file "$VM_PASSWORD_FILE" --admin-key-file "$VM_ADMIN_KEY_FILE"' "VictoriaMetrics' password or admin key on the command line"
 forbid scripts/claude.sh 'authKey=' "VictoriaMetrics' admin key in a URL on the command line"
+require $US/SessionReader.swift 'static let maxTailReplayBytes = 16 << 20' "a restart re-reads all of a session file too big to replay"
+require $US/SessionReader.swift 'guard file.offset - from <= replayBudget else { return }' "a restart re-reads more session data in one scan than its budget"
 CS=scripts/claude_settings.py
 require $CS 'OUR_KEYS = ("CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS")' "barograph changes more of Claude Code's settings than its six keys"
 require $CS 'found = detect(claude_dir, port, root, environ, launchd)  # never take the export from another setup' "barograph silently takes Claude Code's export from a company collector"

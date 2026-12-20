@@ -147,6 +147,8 @@ mutations=(
   "exporter/Sources/barograph-usage/Importer.swift|s/(\"source\", \"sessions\")/(\"source\", \"sessions\"), (\"cwd\", \"x\")/"
   "exporter/Sources/barograph-usage/main.swift|s/adminKey: secret(options.adminKeyFile)/adminKey: options.adminKeyFile/"
   "scripts/claude.sh|s/--admin-key-file \"\$VM_ADMIN_KEY_FILE\"/--admin-key \"\$(cat \"\$VM_ADMIN_KEY_FILE\")\"/"
+  "exporter/Sources/barograph-usage/SessionReader.swift|s/static let maxTailReplayBytes = 16 << 20/static let maxTailReplayBytes = Int.max/"
+  "exporter/Sources/barograph-usage/SessionReader.swift|s/guard file.offset - from <= replayBudget else { return }/_ = replayBudget/"
   "scripts/claude_settings.py|s/OUR_KEYS = (\"CLAUDE_CODE_ENABLE_TELEMETRY\",/OUR_KEYS = (\"CLAUDE_CODE_ENABLE_TELEMETRY\", \"ANTHROPIC_BASE_URL\",/"
   "scripts/claude_settings.py|s/found = detect(claude_dir, port, root, environ, launchd)  # never/found = []  # never/"
   "scripts/claude_settings.py|s/            and has_our_keys(env) and is_ours(/            and True or is_ours(/"

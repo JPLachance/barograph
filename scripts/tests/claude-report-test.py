@@ -248,16 +248,36 @@ class Report(unittest.TestCase):
         self.assertEqual({x["part"]: x["spend_usd"] for x in ctx["spend_by_part"]}, {"tool_results": 10.0})
         self.assertEqual(ctx["cost_without_model_usd"], 4.0)
 
+    def test_a_known_model_with_no_split_is_not_spread_over_the_others(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        # haiku's requests were not seen: its cost stays out of the split.
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 6.0), ({"model": "haiku"}, 4.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "under_50k", "source": "main"}, 1e6)],
+            ("category", "model", "size", "source")))
+        a.update(inc("tool_priced_tokens_total", [({"tool": "Bash", "server": "builtin", "part": "result"}, 1e6)],
+                     ("tool", "server", "part")))
+        r = run(a)
+        self.assertEqual(r["context"]["spend_covered_usd"], 6.0)
+        self.assertNotIn("cost_without_model_usd", r["context"])
+        self.assertEqual(r["tool_costs"][0]["total_usd"], 6.0)
+
     def test_deny_rules_name_the_settings_claude_code_reads(self):
-        old = os.environ.get("CLAUDE_CONFIG_DIR")
-        os.environ["CLAUDE_CONFIG_DIR"] = "/Users/x/claude-work"
+        saved = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "BAROGRAPH_CLAUDE_DIR")}
         try:
+            os.environ.pop("BAROGRAPH_CLAUDE_DIR", None)
+            os.environ["CLAUDE_CONFIG_DIR"] = "/Users/x/claude-work"
             self.assertEqual(cr.settings_file(), "/Users/x/claude-work/settings.json")
+            # barograph's own setting wins, as in scripts/common.sh.
+            os.environ["BAROGRAPH_CLAUDE_DIR"] = "/Users/x/claude-barograph"
+            self.assertEqual(cr.settings_file(), "/Users/x/claude-barograph/settings.json")
         finally:
-            if old is None:
-                del os.environ["CLAUDE_CONFIG_DIR"]
-            else:
-                os.environ["CLAUDE_CONFIG_DIR"] = old
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
     def test_connectors_named_by_an_id_join_their_server(self):
         # The desktop app names claude.ai connectors by an id; the terminal, claude_ai_<Name>.
