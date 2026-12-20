@@ -220,6 +220,39 @@ class Report(unittest.TestCase):
         self.assertIn("## levers", md)
         self.assertIn("## unused_tools", md)
 
+    def test_connectors_named_by_an_id_join_their_server(self):
+        # The desktop app names claude.ai connectors by an id; the terminal, claude_ai_<Name>.
+        drive, gmail, other = ("0d1e2f3a-0000-4000-8000-000000000001", "0d1e2f3a-0000-4000-8000-000000000002",
+                               "0d1e2f3a-0000-4000-8000-000000000003")
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 10.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "mcp_tool_definitions", "model": "opus", "size": "under_50k", "source": "main"}, 1e6)],
+            ("category", "model", "size", "source")))
+        a.update(inc("tool_priced_tokens_total", [
+            ({"tool": "mcp__claude_ai_Drive__search", "server": "claude_ai_Drive", "part": "definition"}, 10e3),
+            ({"tool": "mcp__claude_ai_Drive__fetch", "server": "claude_ai_Drive", "part": "definition"}, 10e3),
+            ({"tool": "mcp__%s__search" % drive, "server": drive, "part": "definition"}, 10e3),
+            ({"tool": "mcp__%s__fetch" % drive, "server": drive, "part": "definition"}, 10e3),
+            ({"tool": "mcp__claude_ai_Gmail__send", "server": "claude_ai_Gmail", "part": "definition"}, 5e3),
+            ({"tool": "mcp__%s__send" % gmail, "server": gmail, "part": "definition"}, 5e3),
+            # Matches no named server: shown, never suggested.
+            ({"tool": "mcp__%s__update" % other, "server": other, "part": "definition"}, 30e3)],
+            ("tool", "server", "part")))
+        a.update(inc("tool_uses_total", [({"tool": "mcp__%s__search" % drive, "server": drive}, 1.0)], ("tool", "server")))
+        r = run(a)
+        # $10 / 1M priced tokens: 10k is $0.10.
+        self.assertEqual([(x["deny"], x["always_on_usd"]) for x in r["unused_tools"]],
+                         [("mcp__claude_ai_Drive__fetch", 0.2), ("mcp__claude_ai_Gmail", 0.1)])
+        self.assertEqual(r["unused_tools"][1]["what"], "MCP server, 1 tool (send), none called")
+        servers = {x["server"]: x for x in r["servers"]}
+        self.assertEqual(set(servers), {"claude_ai_Drive", "claude_ai_Gmail", other})
+        self.assertEqual((servers["claude_ai_Drive"]["tools"], servers["claude_ai_Drive"]["uses"],
+                          servers["claude_ai_Drive"]["called"]), (2, 1, True))
+        self.assertFalse(servers[other]["called"])
+        self.assertNotIn(drive, json.dumps(r))
+
     def test_a_split_that_covers_little_says_so(self):
         a = collector()
         a.update(inc("cost_usd_total", [({}, 10.0)]))

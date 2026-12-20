@@ -15,6 +15,7 @@ Usage: python3 -I claude_report.py [--hours 168] [--top 10] [--json]
 """
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -41,6 +42,44 @@ CORE_TOOLS = ("Bash", "Read", "Edit", "MultiEdit", "Write", "Glob", "Grep", "Too
 # MCP servers the Claude desktop app runs for itself (sessions, sidebar, window):
 # denying them could break the app, so they are never suggested.
 APP_SERVER_PREFIX = "ccd_"
+# The desktop app names claude.ai connectors by an id (mcp__<id>__<tool>) where the
+# terminal names them claude_ai_<Name>. A server named by an id whose tools are
+# exactly one named server's is that server; any other is never suggested for a
+# deny rule (nobody could tell what it removes).
+CONNECTOR_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def suggestible(server):
+    return not server.startswith(APP_SERVER_PREFIX) and not CONNECTOR_ID.fullmatch(server)
+
+
+def fold_connector_ids(*series):
+    """Each of `series` ({(tool, server, ...): value}) with servers named by an id
+    renamed to the named server that offers exactly the same tools, when only one does."""
+    def short(t, sv):
+        prefix = "mcp__" + sv + "__"
+        return t[len(prefix):] if t.startswith(prefix) else t
+    offers = {}
+    for s in series:
+        for t, sv, *_ in s:
+            if sv != "builtin" and t != INSTRUCTIONS:
+                offers.setdefault(sv, set()).add(short(t, sv))
+    alias = {}
+    for sv, own in offers.items():
+        if CONNECTOR_ID.fullmatch(sv):
+            same = [n for n, other in offers.items() if other == own and not CONNECTOR_ID.fullmatch(n)]
+            if len(same) == 1:
+                alias[sv] = same[0]
+    folded = []
+    for s in series:
+        out = {}
+        for (t, sv, *rest), v in s.items():
+            if sv in alias:
+                t, sv = (t if t == INSTRUCTIONS else "mcp__%s__%s" % (alias[sv], short(t, sv))), alias[sv]
+            key = (t, sv, *rest)
+            out[key] = out.get(key, 0) + v
+        folded.append(out)
+    return folded
 
 
 def num(v, nd=4):
@@ -341,6 +380,7 @@ def context_makeup(q, spend, top):
     parts = q.inc(TOOL_PRICED, ("tool", "server", "part"))
     uses = q.inc(TOOL_USES, ("tool", "server"))
     offered = q.inc(P + "tool_offered_total", ("tool", "server", "state"))
+    parts, uses, offered = fold_connector_ids(parts, uses, offered)
     tools = {}
     for (t, sv, part), v in parts.items():
         d = tools.setdefault((t, sv), {"always_on": 0.0, "call": 0.0, "result": 0.0})
@@ -366,8 +406,7 @@ def context_makeup(q, spend, top):
     # What to deny: an MCP server none of whose tools was called is one rule
     # (mcp__<server>, its instructions included); otherwise the tools themselves.
     unused = []
-    for sv in sorted({sv for (t, sv) in tools if sv != "builtin" and sv not in server_called
-                      and not sv.startswith(APP_SERVER_PREFIX)}):
+    for sv in sorted({sv for (t, sv) in tools if sv != "builtin" and sv not in server_called and suggestible(sv)}):
         always = sum(d["always_on"] for (t, s), d in tools.items() if s == sv)
         if always > 0:
             # A few of its tools, by cost, so a server named by an id can be recognised.
@@ -382,7 +421,7 @@ def context_makeup(q, spend, top):
                            "always_on_usd": num(always, 4)})
     for (t, sv), d in tools.items():
         if (t == INSTRUCTIONS or (t, sv) in called or t in CORE_TOOLS or d["always_on"] <= 0
-                or sv.startswith(APP_SERVER_PREFIX)):
+                or not suggestible(sv)):
             continue
         if sv == "builtin" or sv in server_called:
             unused.append({"deny": t, "what": "built-in tool, never called" if sv == "builtin"

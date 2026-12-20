@@ -124,7 +124,9 @@ The report's `levers` list each change with the dollars it touches. For each:
   window's requests carried (`called` in `tool_costs`; `uses` 0 then means "called
   before the window"). Core tools (Bash, Read, Edit, Write, Glob, Grep, ToolSearch)
   and the Claude desktop app's own servers (`ccd_...`, the app needs them) are
-  never listed. A server entry's `what` names a few of its tools, which tells
+  never listed. The desktop app names claude.ai connectors by an id; the report
+  folds such a server into the `claude_ai_<Name>` server with the same tools, and
+  never suggests an id it can't match. A server entry's `what` names a few of its tools, which tells
   which server a name made of an id is. Denying rebuilds the cache once. Check over a week before
   advising: a tool needed once a month still earns its place if it is cheap.
 - **Keep big tool output out of the conversation**: see "tool output" below; the

@@ -495,8 +495,9 @@ OUTPUT = "output_.*"
 UNSEEN = "not_in_session_files|other"
 # Tools Claude Code needs to work at all: never counted as ones to deny.
 CORE_TOOLS = "Bash|Read|Edit|MultiEdit|Write|Glob|Grep|ToolSearch"
-# MCP servers the Claude desktop app runs for itself: never suggested for removal.
-APP_SERVERS = "ccd_.*"
+# MCP servers the Claude desktop app runs for itself, and the claude.ai connectors it
+# names by an id rather than claude_ai_<Name>: never suggested for removal.
+APP_SERVERS = "ccd_.*|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
 def called(by="tool", r=RANGE):
@@ -635,7 +636,7 @@ def tools_table():
                        "later request of the conversation. Uses 0: called before the range, its calls are still in the conversations. "
                        "Never: a tool with a cost Claude never called, one to deny: add its name (or mcp__<server> when no tool of the server "
                        "was called) to permissions.deny in ~/.claude/settings.json. Leave the Claude desktop app's own servers (ccd_...) alone: "
-                       "the app needs them.",
+                       "the app needs them. The app names claude.ai connectors by an id, so a connector can appear twice: as claude_ai_<Name> and as an id.",
         "targets": tgts,
         "transformations": [
             {"id": "merge", "options": {}},
@@ -680,7 +681,8 @@ def claude():
                    "short", decimals=0, thresholds=steps((None, "green"), (1, "orange")),
                    desc="MCP servers whose tools and instructions were sent with requests in the selected range, and none of whose tools Claude called. "
                         "One rule removes each: mcp__<server> in permissions.deny, or turn it off in /mcp. The tools table names them. "
-                        "The Claude desktop app's own servers (ccd_...) are left out: the app needs them."), 4, 4)
+                        "The Claude desktop app's own servers (ccd_...) are left out: the app needs them. So are the claude.ai connectors it names by an id: "
+                        "the same connectors appear as claude_ai_<Name>."), 4, 4)
     L.add(fixes_table(), 24, 9)
     L.add(bars("Where every dollar went", f'sort_desc({usd(by="category")})', "{{category}}", "currencyUSD", decimals=2,
                desc="Spend split by what each request carried. Re-read parts (earlier messages, tool results) are paid again on every request, "
