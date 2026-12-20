@@ -51,7 +51,8 @@ final class UsageStore {
     /// than all at once. Bounded: past `maxHistoryPoints`, a change joins the
     /// series' kept minute nearest before it (else the first after it), so the
     /// totals stay exact and only the times coarsen; a series seen for the first
-    /// time still gets its one minute (series are bounded by `maxSeriesPerFamily`).
+    /// time still gets its one minute (series are bounded by `maxSeriesPerFamily`);
+    /// a gauge's slot takes the newer value.
     static let historyStep: Double = 60
     static let maxHistoryPoints = 6_000_000
     private struct Trace {
@@ -84,8 +85,8 @@ final class UsageStore {
         } else {
             // Past the limit (files come in any order, so search the series' minutes).
             historyCoarsened += 1
-            guard !gauge else { return }   // a gauge keeps the values it has
-            t.values[Self.nearestSlot(t.minutes, minute)] += value
+            let slot = Self.nearestSlot(t.minutes, minute)
+            t.values[slot] = gauge ? value : t.values[slot] + value
         }
         history![key] = t
     }

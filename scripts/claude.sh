@@ -131,7 +131,8 @@ enable() {
   if stop_agent; then
     import_history || warn "could not import past sessions (see $BAROGRAPH_LOGS/usage.log); try again with: barograph claude import"
   else
-    warn "the Claude Code agent did not stop, so past sessions were not imported; try again with: barograph claude import"
+    # Starting it again now could run two readers at once.
+    die "the Claude Code agent did not stop, so nothing changed in how it runs; run barograph claude enable again in a moment"
   fi
   restart_agent || die "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
 
