@@ -49,7 +49,7 @@ def run(answers, hours=24, failing=()):
 
 def collector(source="otlp", age_s=60):
     now = time.time()
-    return {"last_over_time(%scollector_info[%s])" % (P, W): [({"source": source, "version": "2.1.0"}, 1.0)],
+    return {"tlast_over_time(%scollector_info[%s])" % (P, W): [({"source": source, "version": "2.1.0"}, now - age_s)],
             "max(tlast_over_time(%scollector_info[%s]))" % (P, W): [({}, now - age_s)],
             "min(tfirst_over_time(%scollector_info[%s]))" % (P, W): [({}, now - 30 * 3600)]}
 
@@ -66,7 +66,7 @@ class Report(unittest.TestCase):
         self.assertIn("**Error:**", cr.to_markdown(r))
 
     def test_an_unreachable_victoriametrics_is_not_reported_as_no_usage(self):
-        r = run({}, failing={"last_over_time(%scollector_info[%s])" % (P, W)})
+        r = run({}, failing={"tlast_over_time(%scollector_info[%s])" % (P, W)})
         self.assertIn("did not answer (TimeoutError)", r["error"])
 
     def test_a_failed_query_marks_the_report_incomplete_instead_of_zero(self):
@@ -291,6 +291,13 @@ class Report(unittest.TestCase):
                           servers["claude_ai_Drive"]["called"]), (2, 1, True))
         self.assertFalse(servers[other]["called"])
         self.assertNotIn(drive, json.dumps(r))
+
+    def test_the_source_reporting_now_wins_over_imported_history(self):
+        a = collector("otlp")
+        key = "tlast_over_time(%scollector_info[%s])" % (P, W)
+        # Imported past sessions carry the session-file source, until the import ended.
+        a[key] = [({"source": "sessions", "version": "2.1.0"}, time.time() - 7200)] + a[key]
+        self.assertEqual(run(a)["collector"]["source"], "otlp")
 
     def test_a_split_that_covers_little_says_so(self):
         a = collector()

@@ -266,10 +266,11 @@ the session files: Claude Code deletes them after 30 days unless
 `BAROGRAPH_RETENTION` (30 days). From then on barograph keeps the history that
 Claude Code deletes. Claude Code records each session's cost as a running total
 without a time, so the import shares it among the session's requests by their
-tokens, weighted by price; tokens and requests are exact. If you turned recording
-on before this existed, run `barograph claude import` once: it imports only what
-was before. The import runs once per Mac; `disable` and `uninstall` keep its
-marker, since what it wrote stays in VictoriaMetrics.
+tokens, weighted by price; tokens and requests are exact. If you already record,
+`barograph install` imports once too: only what barograph has not recorded yet
+(usage from before you enabled it, and what requests carried from before this
+version), so nothing counts twice. The import runs once per Mac; `disable` and
+`uninstall` keep its marker, since what it wrote stays in VictoriaMetrics.
 
 It covers Claude Code in a terminal, in an IDE and in the Claude desktop app's
 Code tab (local sessions). Chats in the Claude app, Cowork, cloud sessions (even

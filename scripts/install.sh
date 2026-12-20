@@ -203,8 +203,13 @@ write_plist usage usage \
   --push-password-file "$VM_PASSWORD_FILE"
 claude_source=""
 [[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]] && claude_source="$(head -n 1 "$USAGE_SOURCE_FILE")"
+claude_import=false
 case "$claude_source" in
-  otlp|sessions) SERVICES+=(usage) ;;
+  # Past sessions are imported once, before the agent starts (see below): it then
+  # goes on from where the import ended instead of catching up all at once.
+  otlp|sessions)
+    if [[ -e "$USAGE_DIR/import.json" ]]; then SERVICES+=(usage)
+    else claude_import=true; launchctl bootout "gui/$(id -u)/$LABEL_PREFIX.usage" 2>/dev/null || true; fi ;;
   *) launchctl bootout "gui/$(id -u)/$LABEL_PREFIX.usage" 2>/dev/null || true ;;
 esac
 
@@ -255,6 +260,11 @@ for _ in $(seq 1 30); do
   fi
   sleep 1
 done
+
+if $claude_import; then
+  say "Importing past Claude Code sessions (once)"
+  "$BAROGRAPH_HOME/scripts/claude.sh" import || warn "past sessions were not imported; try again with: barograph claude import"
+fi
 
 "$BAROGRAPH_HOME/scripts/status.sh" || true
 

@@ -55,8 +55,6 @@ final class SessionReader {
     var importing: ImportLog?
     /// When a file was created (copied history is older); nil where unknown. Tests replace it.
     var birthTime: (stat) -> Double? = SessionReader.birthTime
-    private var importCut: Double?
-    private var importStopped = false
     private var importStart: String?
 
     // Not saved: needed only for the lines being read now.
@@ -275,19 +273,18 @@ final class SessionReader {
         let fileSession = subagent ? String(parts[1]) : String(parts[1].dropLast(6))
         let session = (obj["sessionId"] as? String) ?? fileSession
         let at = (obj["timestamp"] as? String).flatMap(Self.parseTime)
-        if let log = importing, !replaying {
-            // The live reader has this file's lines from `importCut` on.
-            if let cut = importCut, let at, at >= cut { importStopped = true; return }
-            if let at { log.now = at }
-        }
+        if let log = importing, !replaying, let at { log.now = at }
+        // An import counts usage, and what requests carried, only from before barograph recorded each.
+        let usageOn = importing.map { $0.now < $0.usageBefore } ?? true
+        let contextOn = importing.map { $0.now < $0.contextBefore } ?? true
         let copied = at.map { $0 < file.since - Self.copiedHistorySlack } ?? false
         if let rel = importStart, !copied, at != nil {
             importStart = nil
-            started(rel, now: clock())
+            if usageOn { started(rel, now: clock()) }
         }
         // Copied history is part of what later requests carry: the ledger gets it, nothing is counted.
         let understood = tracker.line(obj, file: rel, subagent: subagent, session: session, project: project,
-                                      emit: !copied && !replaying, now: clock())
+                                      emit: !copied && !replaying && contextOn, now: clock())
         let type = obj["type"] as? String
         if replaying {
             // What was counted before the restart, so a response's later lines and
@@ -297,6 +294,12 @@ final class SessionReader {
             } else if mode == .everything, !copied, type == "user" {
                 _ = user(obj, subagent: subagent, at: at, counting: false)
             }
+            return
+        }
+        if !usageOn {
+            // Already recorded: only what sharing a session's cost among its requests needs.
+            if !copied, type == "assistant" { _ = assistant(obj, session: session, project: project, subagent: subagent, at: at, counting: false) }
+            if type == "cost-state" { _ = costState(obj, session: session, project: project) }
             return
         }
         if copied { return count("ignored") }
@@ -366,6 +369,7 @@ final class SessionReader {
         }
         importing?.request(session: session, project: project, model: model, priced: priced)
         countedTokens[id] = counted
+        guard counting else { return true }
         for block in msg["content"] as? [[String: Any]] ?? [] where block["type"] as? String == "tool_use" {
             guard let toolId = block["id"] as? String else { continue }
             if pendingTools.count >= Self.maxRemembered { pendingTools.removeAll() }
@@ -451,16 +455,15 @@ final class SessionReader {
     // MARK: - Import
 
     /// Reads past session lines for `barograph claude import`, each at the time
-    /// it was written (`importing.now`, which the clock returns). `until` names
-    /// the files to read and, for each, the time from which the live reader has
-    /// its lines (nil: the whole file). Files are read in the order they were
-    /// created, with the same checks as live reading; lines older than a file's
-    /// creation are copied history and count nothing. Returns where each file's
-    /// reading ended (a line boundary).
-    func importFiles(_ until: [String: Double?]) -> [String: FileState] {
+    /// it was written (`importing.now`, which the clock returns), to the end of
+    /// each file. Files are read in the order they were created, with the same
+    /// checks as live reading; lines older than a file's creation are copied
+    /// history and count nothing. Returns where each file's reading ended (a
+    /// line boundary), where the live reader goes on.
+    func importFiles(_ rels: [String]) -> [String: FileState] {
         guard importing != nil else { return [:] }
         var order: [(rel: String, birth: Double?)] = []
-        for rel in until.keys.sorted() {
+        for rel in rels {
             let fd = open(root + "/" + rel, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
             guard fd >= 0 else { continue }
             var st = stat()
@@ -477,15 +480,14 @@ final class SessionReader {
                 usage.store.forgetIdle(now: birth)
                 tracker.trim(now: birth)
             }
-            if let end = importFile(rel, until: until[rel] ?? nil, birth: birth) { ends[rel] = end }
+            if let end = importFile(rel, birth: birth) { ends[rel] = end }
             tracker.forget(rel)
         }
-        importCut = nil
         importStart = nil
         return ends
     }
 
-    private func importFile(_ rel: String, until cut: Double?, birth: Double?) -> FileState? {
+    private func importFile(_ rel: String, birth: Double?) -> FileState? {
         let fd = open(root + "/" + rel, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
@@ -494,10 +496,8 @@ final class SessionReader {
         let size = Int(st.st_size)
         var file = FileState(dev: String(UInt64(truncatingIfNeeded: st.st_dev)), ino: String(UInt64(truncatingIfNeeded: st.st_ino)),
                              offset: 0, since: birth ?? -Double.infinity)
-        importCut = cut
-        importStopped = false
         importStart = rel
-        while file.offset < size, !importStopped {
+        while file.offset < size {
             let want = min(size - file.offset, Self.maxLineBytes)
             var buffer = [UInt8](repeating: 0, count: want)
             let n = buffer.withUnsafeMutableBytes { pread(fd, $0.baseAddress, want, off_t(file.offset)) }
@@ -509,25 +509,25 @@ final class SessionReader {
                 file.skipping = false
                 count("skipped_long")
             }
-            while !importStopped, let nl = buffer[pos..<n].firstIndex(of: 10) {
+            while let nl = buffer[pos..<n].firstIndex(of: 10) {
                 if nl > pos { autoreleasepool { line(buffer[pos..<nl], rel: rel, file: file) } }
-                if importStopped { break }
                 pos = nl + 1
             }
-            if !importStopped, n - pos >= Self.maxLineBytes {
+            if n - pos >= Self.maxLineBytes {
                 file.skipping = true
                 pos = n
             }
-            if pos == 0, !importStopped { break }   // an incomplete last line: the live reader reads it
+            if pos == 0 { break }   // an incomplete last line: the live reader reads it
             file.offset += pos
         }
         file.skipping = false
         return file
     }
 
-    /// The live reader's state after an import that read whole files: each
-    /// file from where the import ended, each session's cost from Claude Code's
-    /// totals the import reached. Written only when no live state exists.
+    /// The live reader's state after an import: each file from where the import
+    /// ended, each session's cost from Claude Code's totals the import reached.
+    /// It replaces any earlier state (the agent is stopped meanwhile), so the
+    /// live reader never catches up on past lines at the time it reads them.
     func adoptImport(files: [String: FileState], sessions: [String: SessionCost], at now: Double) -> Bool {
         state = ReaderState(started: now)
         for (rel, f) in files {
@@ -539,13 +539,6 @@ final class SessionReader {
         dirty = true
         firstScan = false
         return save()
-    }
-
-    /// The saved state of the live reader, if any (read-only).
-    static func savedState(_ path: String) -> ReaderState? {
-        guard let data = FileManager.default.contents(atPath: path),
-              let saved = try? JSONDecoder().decode(ReaderState.self, from: data), saved.version == 1 else { return nil }
-        return saved
     }
 
     static func birthTime(_ st: stat) -> Double? {

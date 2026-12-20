@@ -144,6 +144,12 @@ final class UsageStore {
         return all.sorted()
     }
 
+    /// The kept history's total over every series of a counter.
+    func historySum(_ name: String) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return Int((history ?? [:]).filter { $0.key.name == name }.reduce(0) { $0 + $1.value.values.reduce(0, +) })
+    }
+
     /// Final totals of the kept history, by metric and labels (tests).
     func historyTotal(_ name: String, _ labels: [(String, String)]) -> Double? {
         lock.lock(); defer { lock.unlock() }

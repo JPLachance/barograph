@@ -159,7 +159,9 @@ def build(hours, top):
     q = Q(vm, hours)
     rep = {"window_hours": hours, "generated": time.strftime("%Y-%m-%d %H:%M %Z")}
 
-    info = vm.vector("last_over_time(%scollector_info[%s])" % (P, q.W))
+    # The label set reported last: an import writes the session-file source for
+    # the past, ahead of whichever source records now.
+    info = sorted(vm.vector("tlast_over_time(%scollector_info[%s])" % (P, q.W)), key=lambda x: -x[1])
     if not info:
         why = "the password file is missing or unreadable" if vm.auth is None else \
             "VictoriaMetrics did not answer (%s): run `barograph status`" % failures[0] if failures else \

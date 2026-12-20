@@ -19,6 +19,10 @@ final class ImportLog {
 
     /// The time of the line being read: the clock of the import's metrics.
     var now: Double = 0
+    /// When barograph started recording usage (tokens, cost, requests...) and
+    /// what requests carried: the import counts each only before that.
+    var usageBefore = Double.infinity
+    var contextBefore = Double.infinity
     private(set) var requests: [String: [Request]] = [:]
     private(set) var checkpoints: [String: [Checkpoint]] = [:]
     private var projects: [String: String] = [:]
@@ -44,20 +48,14 @@ final class ImportLog {
     /// Code's totals grew by between two cost-state lines, for each model, is
     /// shared among that model's requests in between (main and subagents) by
     /// their price-weighted tokens, or lands at the cost-state line when none
-    /// matches. `baselines`: the totals the live reader started from, for
-    /// sessions it took over midway; what they hold beyond the import's last
-    /// cost-state line goes to the requests after it. Returns each session's
-    /// final totals, which the live reader continues from.
-    func spreadCost(into usage: ClaudeUsage, baselines: [String: SessionReader.SessionCost], seen: Double)
-        -> [String: SessionReader.SessionCost] {
+    /// matches. Only shares before `usageBefore` are recorded (barograph has the
+    /// rest). Returns each session's final totals, which the live reader
+    /// continues from.
+    func spreadCost(into usage: ClaudeUsage, seen: Double) -> [String: SessionReader.SessionCost] {
         var finals: [String: SessionReader.SessionCost] = [:]
-        for session in Set(checkpoints.keys).union(baselines.keys).sorted() {
+        for session in checkpoints.keys.sorted() {
             let reqs = (requests[session] ?? []).enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
-            var cps = checkpoints[session] ?? []
-            if let b = baselines[session] {
-                let last = max(reqs.last?.time ?? 0, cps.last?.time ?? 0)
-                cps.append(Checkpoint(time: last, models: b.models, total: b.cost, added: b.added, removed: b.removed))
-            }
+            let cps = checkpoints[session] ?? []
             let project = projects[session] ?? "none"
             var known = SessionReader.SessionCost(seen: seen)
             var i = 0
@@ -80,8 +78,9 @@ final class ImportLog {
                 }
                 known.cost = max(known.cost, cp.total)
                 now = cp.time
-                if cp.added > known.added { usage.lines(type: "added", model: nil, cp.added - known.added); known.added = cp.added }
-                if cp.removed > known.removed { usage.lines(type: "removed", model: nil, cp.removed - known.removed); known.removed = cp.removed }
+                let record = cp.time < usageBefore
+                if cp.added > known.added { if record { usage.lines(type: "added", model: nil, cp.added - known.added) }; known.added = cp.added }
+                if cp.removed > known.removed { if record { usage.lines(type: "removed", model: nil, cp.removed - known.removed) }; known.removed = cp.removed }
             }
             finals[session] = known
         }
@@ -93,10 +92,10 @@ final class ImportLog {
         let weight = window.reduce(0) { $0 + $1.priced }
         guard weight > 0 else {
             now = fallback
-            usage.cost(Attribution(model: model), amount, session: session, project: project)
+            if fallback < usageBefore { usage.cost(Attribution(model: model), amount, session: session, project: project) }
             return
         }
-        for r in window {
+        for r in window where r.time < usageBefore {
             now = r.time
             usage.cost(Attribution(model: model), amount * r.priced / weight, session: session, project: project)
         }
@@ -112,11 +111,13 @@ final class ImportLog {
 /// `barograph claude import`): reads Claude Code's past sessions and writes
 /// what they cost at the times it happened, once per Mac.
 ///
-/// - Without a live reader state, it reads every session file to its end and
-///   writes that state, so the live reader goes on from where the import ended.
-/// - With one (barograph already records), it reads only what the live reader
-///   skipped: the lines older than each file's first sighting, in the files
-///   that existed when it first ran. Files it saw created are its own.
+/// - It reads every session file to its end and writes the live reader's state
+///   there (the agent is stopped meanwhile), so the live reader goes on from
+///   where the import ended and never catches up on past lines all at once.
+/// - On a Mac that already records, it counts only what barograph has not:
+///   usage (tokens, cost, requests, tools...) before the first sample of any
+///   source, and what requests carried before its first such sample, whichever
+///   source recorded them (the OpenTelemetry export, or the session files).
 /// - Samples are written with VictoriaMetrics' import API at their own times,
 ///   and checked: the marker that stops a second import, and the live state,
 ///   are written only once every sample was accepted.
@@ -134,11 +135,23 @@ enum Importer {
             print("Past Claude Code sessions were already imported (\(markerPath)); nothing to do.")
             return 0
         }
-        let statePath = stateDir + "/reader-state.json"
-        let live = SessionReader.savedState(statePath)
+        // What barograph already recorded, by the first sample of each.
+        var cuts: [Double] = []
+        for q in ["min(tfirst_over_time(barograph_claude_collector_info[3650d]))",
+                  "min(tfirst_over_time(barograph_claude_context_requests_total[3650d]))"] {
+            switch pusher.query(q) {
+            case .success(let first): cuts.append(first ?? .infinity)
+            case .failure(let e):
+                log("import: cannot ask VictoriaMetrics what it already holds (\(e)); nothing imported, so nothing counts twice")
+                return 1
+            }
+        }
+        let shown = cuts.map { $0.isFinite ? ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: $0)) : "nothing yet" }
+        log("import: barograph has usage from \(shown[0]), what requests carried from \(shown[1])")
         let outcome: Outcome
         let ok: Bool
-        (outcome, ok) = importPast(claudeDir: claudeDir, statePath: statePath, live: live, version: version, now: now) {
+        (outcome, ok) = importPast(claudeDir: claudeDir, statePath: stateDir + "/reader-state.json", usageBefore: cuts[0],
+                                   contextBefore: cuts[1], version: version, now: now) {
             if let e = pusher.send($0) { log("import: VictoriaMetrics refused samples (\(e)); nothing was marked as imported"); return false }
             return true
         }
@@ -156,9 +169,12 @@ enum Importer {
     }
 
     /// The import itself, writing through `send` (false stops it). Separate for tests.
-    static func importPast(claudeDir: String, statePath: String, live: SessionReader.ReaderState?, version: String,
-                           now: Double, birthTime: ((stat) -> Double?)? = nil, send: (String) -> Bool) -> (Outcome, Bool) {
+    static func importPast(claudeDir: String, statePath: String, usageBefore: Double = .infinity, contextBefore: Double = .infinity,
+                           version: String, now: Double, birthTime: ((stat) -> Double?)? = nil,
+                           send: (String) -> Bool) -> (Outcome, Bool) {
         let log = ImportLog()
+        log.usageBefore = usageBefore
+        log.contextBefore = contextBefore
         let store = UsageStore()
         store.keepHistory()
         let usage = ClaudeUsage(store: store, clock: { log.now })
@@ -166,29 +182,14 @@ enum Importer {
         reader.importing = log
         if let birthTime { reader.birthTime = birthTime }
 
-        var until: [String: Double?] = [:]
-        for rel in reader.listFiles() {
-            if let live {
-                // Lines the live reader skipped: in files it found when it first ran, before it saw them.
-                guard let f = live.files[rel], f.since - live.started < 1 else { continue }
-                until[rel] = .some(f.since)
-            } else {
-                until[rel] = .some(nil)
-            }
-        }
-        let ends = reader.importFiles(until)
-        // Sessions whose main file the live reader took over midway: their cost-state baselines.
-        let midway = Set(until.keys.compactMap { rel -> String? in
-            let parts = rel.split(separator: "/")
-            return parts.count == 2 ? String(parts[1].dropLast(6)) : nil
-        })
-        let baselines = (live?.sessions ?? [:]).filter { midway.contains($0.key) }
-        let finals = log.spreadCost(into: usage, baselines: baselines, seen: now)
+        let files = reader.listFiles()
+        let ends = reader.importFiles(files)
+        let finals = log.spreadCost(into: usage, seen: now)
 
         var outcome = Outcome()
         outcome.files = ends.count
-        outcome.sessions = Set(until.keys.map { String($0.split(separator: "/")[1].prefix(36)) }).count
-        outcome.requests = log.totalRequests
+        outcome.sessions = Set(files.map { String($0.split(separator: "/")[1].prefix(36)) }).count
+        outcome.requests = store.historySum("claude_api_requests_total")
         let minutes = store.historyMinutes()
         outcome.first = minutes.first.map { Double($0) * UsageStore.historyStep }
         outcome.last = minutes.last.map { Double($0) * UsageStore.historyStep }
@@ -207,7 +208,7 @@ enum Importer {
         }
         if !sink.lines.isEmpty, !send(sink.body) { return (outcome, false) }
         outcome.samples += minutes.count
-        if live == nil, !reader.adoptImport(files: ends, sessions: finals, at: now) { return (outcome, false) }
+        if !reader.adoptImport(files: ends, sessions: finals, at: now) { return (outcome, false) }
         return (outcome, true)
     }
 
