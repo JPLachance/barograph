@@ -229,9 +229,16 @@ final class SessionReader {
 
     /// Reads a file's lines from `start` up to `end` again, counting nothing. From
     /// the middle of a file, the first (partial) line is skipped.
+    /// Whether the byte before `offset` ends a line.
+    static func lineStartsAt(_ fd: Int32, _ offset: Int) -> Bool {
+        var byte: UInt8 = 0
+        return pread(fd, &byte, 1, off_t(offset - 1)) == 1 && byte == 10
+    }
+
     private func replay(_ fd: Int32, rel: String, from start: Int, upTo end: Int, file: FileState) {
         var offset = start
-        var skipping = start > 0
+        // Mid-file, skip to the next line, unless the start already is a line's start.
+        var skipping = start > 0 && !Self.lineStartsAt(fd, start)
         while offset < end {
             let want = min(end - offset, Self.maxLineBytes)
             var buffer = [UInt8](repeating: 0, count: want)

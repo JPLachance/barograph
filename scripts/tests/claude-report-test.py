@@ -263,6 +263,21 @@ class Report(unittest.TestCase):
         self.assertNotIn("cost_without_model_usd", r["context"])
         self.assertEqual(r["tool_costs"][0]["total_usd"], 6.0)
 
+    def test_a_split_series_that_did_not_grow_is_no_evidence(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 6.0), ({"model": "haiku"}, 4.0)], ("model",)))
+        # haiku's series exists but did not grow in the window.
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "under_50k", "source": "main"}, 1e6),
+            ({"category": "tool_results", "model": "haiku", "size": "under_50k", "source": "main"}, 0.0)],
+            ("category", "model", "size", "source")))
+        a.update(inc("tool_priced_tokens_total", [({"tool": "Bash", "server": "builtin", "part": "result"}, 1e6)],
+                     ("tool", "server", "part")))
+        r = run(a)
+        self.assertEqual(r["context"]["spend_covered_usd"], 6.0)
+        self.assertEqual(r["tool_costs"][0]["total_usd"], 6.0)
+
     def test_deny_rules_name_the_settings_claude_code_reads(self):
         saved = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "BAROGRAPH_CLAUDE_DIR")}
         try:

@@ -345,7 +345,8 @@ def context_makeup(q, spend, top):
     model_cost = q.inc(COST, ("model",))
     model_priced = {}
     for (c, m, z, s), v in priced.items():
-        model_priced[m] = model_priced.get(m, 0) + v
+        if v > 0:   # a series that exists but did not grow in the window is no evidence
+            model_priced[m] = model_priced.get(m, 0) + v
     # Cost Claude Code recorded without a model (no per-model breakdown) is shared
     # over every priced token, so the parts still add up to the whole spend. A known
     # model with cost but no priced tokens (its requests were not seen) is not: the
