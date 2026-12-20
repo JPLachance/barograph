@@ -14,6 +14,7 @@ scripts/tests/local-ci.sh                                                       
 shellcheck -x scripts/*.sh scripts/barograph scripts/tests/*.sh .githooks/pre-commit  # lint
 python3 dashboards/generate.py                                                     # regenerate dashboards
 python3 -I skills/barograph-health/scripts/health_report.py --hours 24               # health report, live data
+python3 -I skills/barograph-health/scripts/claude_report.py --hours 168              # Claude Code usage report, live data
 ```
 
 `scripts/tests/e2e-stack.sh` needs `brew install victoriametrics grafana telegraf`.
@@ -32,8 +33,15 @@ and never point `core.hooksPath` at `.githooks`.
   (`curl --netrc-file "$BAROGRAPH_VAR/secrets/vm.netrc"`), never argv or output.
 - `barograph install` restarts the user's running stack. Don't run it to test a change
   unless asked.
-- Keep the exporter and the skill script free of third-party dependencies, and keep
-  every service on `127.0.0.1`.
+- Keep the exporter, `barograph-usage`, `scripts/claude_settings.py` and the skill
+  script free of third-party dependencies, and keep every service on `127.0.0.1`.
+- Claude Code usage (`barograph claude`): never write Claude Code settings while
+  another setup configures its telemetry (Claude Code exports to one place, and
+  user settings win over the shell); fall back to the session files. Keep labels
+  to the allow-list in `OTLPIngest.attribution` (no emails, account or prompt ids,
+  paths or text). Test the settings helper with
+  `python3 -I scripts/tests/claude-settings-test.py`, and the usage report with
+  `python3 -I scripts/tests/claude-report-test.py`.
 - The repository is public: Actions minutes are free, but macOS jobs are slow, so
   run `scripts/tests/local-ci.sh` before pushing. `main` and `v*` tags are
   protected by rulesets; changes land through pull requests.
@@ -43,7 +51,7 @@ and never point `core.hooksPath` at `.githooks`.
 - Recorded metrics are private. Issues, PRs and commits may contain aggregate
   numbers, never process lists or timelines.
 
-## Questions about a Mac's health or barograph's overhead
+## Questions about a Mac's health, barograph's overhead or Claude Code usage
 
 Follow `skills/barograph-health/SKILL.md`. On Macs with 16 GB of memory or less,
 recommend the README's memory-limited install (on-demand Grafana, 30 s interval).

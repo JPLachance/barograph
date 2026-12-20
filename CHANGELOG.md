@@ -8,6 +8,27 @@ change is listed under **Changed**.
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code usage, opt-in with `barograph claude enable`: tokens, cost, cache
+  hits, tools, MCP servers, skills, subagents, sessions and projects, in a new
+  dashboard, *Claude Code: where the tokens go*. A new user agent,
+  `barograph-usage`, receives Claude Code's OpenTelemetry export on
+  `127.0.0.1:14318`, or reads Claude Code's session files where a company or
+  another tool already collects that export; it never takes the export over.
+  `barograph claude disable`, `barograph claude status`, and Claude Code checks in
+  `barograph status` and `barograph doctor`.
+- Settings `BAROGRAPH_OTLP_PORT` and `BAROGRAPH_CLAUDE_DIR`.
+- The health check skill answers "where do my Claude Code tokens go?": a new
+  read-only `claude_report.py` ranks spend and flags what to change, and
+  `references/claude-usage.md` maps each flag to the habit or setting from Claude
+  Code's documentation.
+
+### Changed
+
+- The exporter's push and password-file code moved to a shared `BarographCore`
+  module, used by both programs. No change in behaviour.
+
 ## [0.1.0] - 2026-12-19
 
 First public release.

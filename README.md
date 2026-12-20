@@ -163,6 +163,7 @@ if it crashes. The `barograph` command works from any folder:
 | `barograph doctor` | Check the security settings of your install |
 | `barograph logs` | Open the log folder |
 | `barograph stop` | Stop Grafana now (on-demand mode only; recording continues) |
+| `barograph claude enable` | Record where your Claude Code tokens go (see [below](#where-your-claude-code-tokens-go)) |
 | `barograph install` | Re-run the installer, for example after changing a setting |
 | `barograph uninstall` | Remove barograph (see [Uninstall](#uninstall)) |
 | `barograph help` | List the commands |
@@ -200,6 +201,50 @@ runs it as a launch daemon. The daemon never runs a file your user account could
 modify. Re-run the command after updating barograph; `barograph status` reminds you when
 the root daemon runs an older build.
 
+### Where your Claude Code tokens go
+
+If you use [Claude Code](https://code.claude.com), barograph can record its token
+use, cost, cache hits, tools, MCP servers and skills, and show them in a third
+dashboard, *Claude Code: where the tokens go*. It is off until you turn it on:
+
+```bash
+barograph claude enable      # then restart open Claude Code sessions
+barograph claude status      # which source is on, and when data last arrived
+barograph claude disable     # stop, and undo the settings change
+```
+
+barograph gets the numbers from one of two places:
+
+- **Claude Code's OpenTelemetry export**, on a Mac where nothing else collects it.
+  `enable` adds six keys to the `env` block of `~/.claude/settings.json`, so that
+  Claude Code sends its metrics and events to barograph on `127.0.0.1:14318`, with
+  a token only barograph and Claude Code know. This is the richest source: it
+  includes request latency and time to first token.
+- **Claude Code's session files** (`~/.claude/projects`), on a Mac where your company,
+  your shell or another tool already collects that export. Claude Code sends it to
+  one place only, so barograph never takes it over: `enable` notices the other setup
+  (managed settings, an MDM profile, server-managed settings, `OTEL_*` variables in
+  your shell or launchd, or telemetry keys it did not write), tells you, changes no
+  setting, and reads the session files instead. Your company keeps receiving
+  everything it did before. `barograph claude enable --sessions` makes the same choice
+  on any Mac. The format of these files is not documented, so a Claude Code update
+  can change it; `barograph doctor` warns when lines stop matching.
+
+Either way, barograph keeps numbers only: no prompts, code, file paths, email
+addresses or account ids, and session ids cut to 8 characters. Projects are named
+after their folder. Recording starts when you enable it; earlier sessions are not
+imported.
+
+The cost is Claude Code's own estimate at API prices. On a Pro or Max plan it shows
+what the same work would cost on the API, not what you pay.
+
+To find what to change, ask an agent that has the
+[health check skill](#ask-an-ai-agent-about-your-mac): *"Where did my Claude Code
+tokens go this week, and what should I change?"* Its report ranks spend by model,
+subagent, skill, MCP server, tool output, project and session, flags cache
+rebuilds, oversized contexts and spend while you were away, and points each one at
+the Claude Code habit or setting that addresses it.
+
 ### On-demand Grafana (recommended on a MacBook Air)
 
 Grafana uses about half of the stack's CPU and most of its wakeups, even with no
@@ -227,6 +272,8 @@ inside the data folder.
 | `BAROGRAPH_VM_PORT` | `18428` | VictoriaMetrics port |
 | `BAROGRAPH_VAR` | `~/Library/Application Support/barograph` | Data folder (an absolute path) |
 | `BAROGRAPH_LOGS` | `~/Library/Logs/barograph` | Log folder (an absolute path), including Grafana's log |
+| `BAROGRAPH_OTLP_PORT` | `14318` | Where Claude Code sends its usage, after `barograph claude enable` (never 4317, 4318 or 9464, which OpenTelemetry collectors use) |
+| `BAROGRAPH_CLAUDE_DIR` | `~/.claude` | Claude Code's folder (follows `CLAUDE_CONFIG_DIR`) |
 
 ```bash
 BAROGRAPH_RETENTION=90d BAROGRAPH_INTERVAL=30 barograph install
@@ -259,6 +306,7 @@ Each runs as a `launchd` agent under your user account:
 | [VictoriaMetrics](https://victoriametrics.com) | Time-series storage. Fast, compact (~1 byte per sample), single binary. | `127.0.0.1:18428` |
 | [Telegraf](https://www.influxdata.com/time-series-platform/telegraf/) | Standard system metrics: CPU, load, disk space, network | (none) |
 | `barograph-exporter` | macOS-specific and per-process metrics (this repository) | (none, it pushes) |
+| `barograph-usage` | Claude Code usage, once enabled (this repository) | `127.0.0.1:14318` with the OpenTelemetry source, otherwise nothing |
 | [Grafana](https://grafana.com/oss/grafana/) | Dashboards and ad-hoc exploration | `127.0.0.1:13000` |
 
 VictoriaMetrics, Telegraf and Grafana are installed unmodified from Homebrew. The
@@ -313,6 +361,11 @@ memory pressure. Install with the
   from a root-owned copy in root-owned folders. Root never runs a file your
   user account can change. The installer itself runs from your checkout, so
   run it only from a checkout you trust (see [SECURITY.md](SECURITY.md)).
+- **Claude Code usage is opt-in.** `barograph claude enable` never redirects a
+  company's Claude Code telemetry, and keeps numbers only (see
+  [above](#where-your-claude-code-tokens-go)). The receiver accepts only Claude
+  Code's binary format with its token, under its own host name, so web pages and
+  other accounts cannot write to it.
 - **Check it yourself.** `barograph doctor` probes your install the way a
   hostile web page or another account would, and reports anything open:
 
@@ -357,14 +410,17 @@ metric, open Explore and use the metrics browser.
 `skills/barograph-health` is an [Agent Skill](https://agentskills.io): a folder with
 instructions and a script that teach an AI agent to read your barograph history and
 answer questions like *"How has my Mac been doing the past 48 hours? Anything I
-should change?"*, *"What made it busy yesterday at 3 pm?"* or *"Is barograph itself
-too expensive to keep running?"*
+should change?"*, *"What made it busy yesterday at 3 pm?"*, *"Is barograph itself
+too expensive to keep running?"* or, with Claude Code usage on, *"Where do my Claude
+Code tokens go?"*
 
 The agent runs `skills/barograph-health/scripts/health_report.py` (standard-library
 Python, read-only), which summarises CPU, memory pressure, swap, thermals, disk,
 battery, sleep, the heaviest processes and barograph's own cost. The agent then explains
 what is fine, ranks what to change, and calls out the readings that look alarming
-but are normal on macOS.
+but are normal on macOS. For Claude Code, it runs `claude_report.py` in the same
+folder and follows `references/claude-usage.md`, which maps each finding to the
+command or setting from Claude Code's documentation.
 
 The skill needs an agent that runs **on this Mac** with a shell, because barograph only
 listens on `127.0.0.1`. Cloud chat apps can't reach it.
@@ -417,6 +473,9 @@ for a custom `BAROGRAPH_VAR` or `BAROGRAPH_LOGS`, and only inside your home fold
 you pointed a setting at a folder that already existed, barograph leaves that folder
 alone and tells you so.
 
+Uninstalling also takes barograph's keys out of Claude Code's settings, if
+`barograph claude enable` put them there.
+
 Homebrew packages are left installed. Remove them with
 `brew uninstall victoriametrics telegraf grafana`.
 
@@ -431,6 +490,11 @@ Homebrew packages are left installed. Remove them with
   per-frequency histograms.
 - The same process can appear under slightly different names with and without
   root, when macOS truncates the name.
+- Claude Code usage from session files has no request latency or time to first
+  token, and its cost can lag, since Claude Code updates its totals there from time
+  to time. A repository's
+  own `.claude/settings.json` can still point Claude Code's telemetry elsewhere for
+  that project; `barograph claude status` does not see it.
 - Tested on macOS 27 on Apple Silicon. The exporter targets macOS 13+, but older
   versions and Intel Macs are untested. Reports are welcome. On Intel Macs,
   `powermetrics` has no Neural Engine (ANE) sampler, so barograph leaves it out there.
@@ -475,6 +539,7 @@ cd exporter && swift test                                                      #
 scripts/tests/security-invariants.sh                                           # security measures all in place
 scripts/tests/e2e-stack.sh                                                     # end-to-end security test
 python3 -I skills/barograph-health/scripts/health_report.py --hours 24            # health report from live data
+python3 -I skills/barograph-health/scripts/claude_report.py --hours 168           # Claude Code usage report from live data
 scripts/tests/local-ci.sh                                                      # every CI check, on this Mac
 git show main:scripts/install-hooks.sh | bash -s                                # install the pre-commit hook (main's installer)
 ```

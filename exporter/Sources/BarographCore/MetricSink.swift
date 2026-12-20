@@ -2,15 +2,15 @@ import Foundation
 
 /// Collects samples in Prometheus text exposition format (with timestamps),
 /// which VictoriaMetrics ingests on /api/v1/import/prometheus.
-struct MetricSink {
-    private(set) var lines: [String] = []
-    let timestampMs: Int64
+package struct MetricSink {
+    package private(set) var lines: [String] = []
+    package let timestampMs: Int64
 
-    init(timestampMs: Int64) {
+    package init(timestampMs: Int64) {
         self.timestampMs = timestampMs
     }
 
-    mutating func add(_ name: String, _ value: Double, _ labels: [(String, String)] = []) {
+    package mutating func add(_ name: String, _ value: Double, _ labels: [(String, String)] = []) {
         guard value.isFinite else { return }
         var line = "barograph_" + sanitize(name)
         if !labels.isEmpty {
@@ -22,11 +22,11 @@ struct MetricSink {
         lines.append(line)
     }
 
-    mutating func add<T: BinaryInteger>(_ name: String, _ value: T, _ labels: [(String, String)] = []) {
+    package mutating func add<T: BinaryInteger>(_ name: String, _ value: T, _ labels: [(String, String)] = []) {
         add(name, Double(value), labels)
     }
 
-    var body: String { lines.joined(separator: "\n") + "\n" }
+    package var body: String { lines.joined(separator: "\n") + "\n" }
 
     private func format(_ v: Double) -> String {
         if v == v.rounded(), abs(v) < 1e15 { return String(Int64(v)) }
@@ -35,12 +35,12 @@ struct MetricSink {
 
     /// Longest label value kept. Process paths and names come from other
     /// programs (and, as root, from other accounts), so they are untrusted.
-    static let maxLabelValueLength = 256
+    package static let maxLabelValueLength = 256
 
     /// Escapes a label value for the text format, after truncating it and
     /// replacing control characters (which could forge lines in logs or
     /// terminals that show the value).
-    static func escape(_ s: String) -> String {
+    package static func escape(_ s: String) -> String {
         var out = ""
         out.reserveCapacity(min(s.utf8.count, maxLabelValueLength))
         var kept = 0
@@ -61,7 +61,7 @@ struct MetricSink {
 }
 
 /// Turns arbitrary keys (e.g. from powermetrics / IORegistry) into valid metric names.
-func sanitize(_ s: String) -> String {
+package func sanitize(_ s: String) -> String {
     var out = ""
     var lastUnderscore = false
     for scalar in s.unicodeScalars {
@@ -80,7 +80,7 @@ func sanitize(_ s: String) -> String {
 }
 
 /// "SystemLoad" -> "system_load", "Device Utilization %" -> "device_utilization"
-func snakeCase(_ s: String) -> String {
+package func snakeCase(_ s: String) -> String {
     var out = ""
     var prevLower = false
     for ch in s {

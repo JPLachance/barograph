@@ -1,15 +1,17 @@
 ---
 name: barograph-health
-description: Analyse a Mac's health from the metrics barograph recorded (CPU, memory pressure, swap, thermals, disk, battery, sleep, per-process usage) and barograph's own overhead. Use whenever someone with barograph installed asks how their Mac has been doing, why it was slow, hot, loud or drained its battery, what ran at a given time, whether something leaks memory, what to change, or whether barograph costs too much, even if they only say "my system health" or "my stored metrics".
+description: Analyse a Mac's health from the metrics barograph recorded (CPU, memory pressure, swap, thermals, disk, battery, sleep, per-process usage), barograph's own overhead, and where Claude Code's tokens and money go. Use whenever someone with barograph installed asks how their Mac has been doing, why it was slow, hot, loud or drained its battery, what ran at a given time, whether something leaks memory, what to change, or whether barograph costs too much, even if they only say "my system health" or "my stored metrics". Also use when they ask where their Claude Code tokens or usage go, why it costs so much, or how to spend fewer tokens.
 license: MIT
 compatibility: macOS with barograph installed. Needs a shell and python3 3.9+ (the Xcode Command Line Tools provide it). Reads only 127.0.0.1.
 ---
 
 # barograph health check
 
-barograph records whole-machine and per-process metrics into a local VictoriaMetrics.
-A bundled script computes the numbers the same way every time. Your job is to
-interpret them, which is where a naive reading goes wrong.
+barograph records whole-machine and per-process metrics into a local VictoriaMetrics,
+and Claude Code's usage once `barograph claude enable` turned it on. Bundled scripts
+compute the numbers the same way every time. Your job is to interpret them, which
+is where a naive reading goes wrong. For a question about Claude Code's tokens or
+cost, go to section 4.
 
 ## 1. Collect
 
@@ -60,6 +62,30 @@ Open with a one-sentence verdict and the honest scope, e.g. "recording started
 4. **barograph's own cost.** Only when asked, or when it exceeds the reference range.
 
 Round to meaningful precision. Don't paste the raw report.
+
+## 4. Claude Code usage
+
+```bash
+python3 -I <this skill's folder>/scripts/claude_report.py --hours 168
+```
+
+- A week (168) shows habits; 24 answers "today". `--json` gives the same data.
+  If it reports an error, relay its command and stop.
+- Read `references/claude-usage.md` before advising. It says what each number
+  means, which readings mislead, and, for each flag's topic, the levers with their
+  exact commands and settings, from Claude Code's documentation.
+- To answer *when*, query hour by hour with `scripts/query.py` (metric names are in
+  the reference).
+
+Report: one sentence with the window actually covered and the estimated total
+(on a subscription that is plan usage, not a bill). Then at most five changes,
+ranked by the spend they apply to; each gives the evidence, the exact command or
+setting (file, key and value) and what it costs, such as a longer cache lifetime's
+pricier writes. Then what is already fine, such as a high cache hit rate. Don't
+paste the raw report.
+
+Never change Claude Code's settings yourself, and never touch the
+`CLAUDE_CODE_ENABLE_TELEMETRY` or `OTEL_*` keys, which `barograph claude` manages.
 
 ## Ground rules
 

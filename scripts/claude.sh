@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# `barograph claude`: records where Claude Code's tokens and money go.
+#
+#   barograph claude enable             receive Claude Code's OpenTelemetry export on 127.0.0.1;
+#                                       where another setup already collects it (a company
+#                                       collector, your shell), read Claude Code's session files
+#   barograph claude enable --sessions  read the session files and change no Claude Code setting
+#   barograph claude disable            stop, and take barograph's keys out of Claude Code's settings
+#   barograph claude status             which source is on, and when data last arrived
+#
+# One source per Mac. barograph never takes the export away from another setup:
+# Claude Code sends it to a single destination (see claude_settings.py).
+set -euo pipefail
+# shellcheck source=common.sh
+source "$(dirname "$0")/common.sh"
+
+AGENT="$LABEL_PREFIX.usage"
+AGENT_PLIST="$AGENTS_DIR/$AGENT.plist"
+DOMAIN="gui/$(id -u)"
+
+settings() {   # <command> [args...]
+  python3 -I "$BAROGRAPH_HOME/scripts/claude_settings.py" "$@" --claude-dir "$BAROGRAPH_CLAUDE_DIR"
+}
+
+indent() { local line; while IFS= read -r line; do printf '      %s\n' "$line"; done; }
+
+write_source() {   # otlp | sessions
+  (umask 077; mkdir -p "$USAGE_DIR")
+  chmod 700 "$USAGE_DIR"
+  rm -f "$USAGE_SOURCE_FILE"
+  (umask 077; printf '%s\n' "$1" > "$USAGE_SOURCE_FILE")
+}
+
+restart_agent() {
+  launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
+  # bootout is asynchronous; retry briefly while the old instance goes away.
+  for _ in 1 2 3 4 5; do
+    launchctl bootstrap "$DOMAIN" "$AGENT_PLIST" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+enable() {
+  local mode=auto found rc=0
+  case "${1:-}" in
+    "") ;;
+    --sessions) mode=sessions ;;
+    *) die "usage: barograph claude enable [--sessions]" ;;
+  esac
+  [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+  [[ -x "$BAROGRAPH_VAR/bin/barograph-usage" && -f "$AGENT_PLIST" ]] ||
+    die "this needs the Claude Code agent: run barograph install first"
+  [[ -d "$BAROGRAPH_CLAUDE_DIR" ]] ||
+    die "Claude Code's folder $BAROGRAPH_CLAUDE_DIR does not exist: run Claude Code once, or set BAROGRAPH_CLAUDE_DIR and run barograph install"
+
+  if [[ "$mode" == auto ]]; then
+    found="$(settings detect --port "$BAROGRAPH_OTLP_PORT")" || rc=$?
+    case "$rc" in
+      0) mode=otlp ;;
+      3) mode=sessions
+         say "Another setup already configures Claude Code's telemetry:"
+         indent <<<"$found"
+         echo "    barograph leaves it alone and reads Claude Code's session files instead." ;;
+      *) die "could not check Claude Code's settings (see above); to change no setting, run: barograph claude enable --sessions" ;;
+    esac
+  fi
+
+  if [[ "$mode" == otlp ]]; then
+    rc=0
+    secret_file_ok "$OTLP_TOKEN_FILE" || die "Claude Code's token is missing: run barograph install first"
+    found="$(settings enable --port "$BAROGRAPH_OTLP_PORT" < "$OTLP_TOKEN_FILE")" || rc=$?
+    if (( rc == 3 )); then   # something appeared since detect: never take its export
+      indent <<<"$found"
+      die "another setup configures Claude Code's telemetry; run barograph claude enable again"
+    fi
+    (( rc == 0 )) || die "could not update Claude Code's settings; to change no setting, run: barograph claude enable --sessions"
+    write_source otlp
+  else
+    # Never leave barograph's endpoint or token in Claude Code's settings while
+    # another setup collects the export.
+    settings disable || die "could not take barograph's keys out of Claude Code's settings"
+    write_source sessions
+  fi
+  restart_agent || die "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
+
+  if [[ "$mode" == otlp ]]; then
+    say "Claude Code now sends its usage to barograph on 127.0.0.1:$BAROGRAPH_OTLP_PORT"
+    echo "    Settings: $BAROGRAPH_CLAUDE_DIR/settings.json (six keys; barograph claude disable removes them)"
+    echo "    Claude Code sessions that are already open keep their old settings: restart them."
+  else
+    say "barograph now reads Claude Code's session files in $BAROGRAPH_CLAUDE_DIR/projects"
+    echo "    It counts work from now on; earlier sessions are not imported. No Claude Code setting changed."
+  fi
+  echo "    Dashboard: $BAROGRAPH_URL/d/barograph-claude"
+}
+
+disable() {
+  [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+  launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
+  settings disable || warn "could not take barograph's keys out of $BAROGRAPH_CLAUDE_DIR/settings.json; remove the OTEL_ and CLAUDE_CODE_ENABLE_TELEMETRY keys yourself"
+  # A later enable starts again from the end of each session file.
+  rm -f "$USAGE_SOURCE_FILE" "$USAGE_DIR/reader-state.json"
+  say "Stopped recording Claude Code usage"
+  echo "    What was recorded stays until retention ($BAROGRAPH_RETENTION) removes it."
+}
+
+status() {
+  local source="off" state rc=0 age out
+  [[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]] && source="$(head -n 1 "$USAGE_SOURCE_FILE")"
+  case "$source" in
+    otlp)     echo "Source:   Claude Code's OpenTelemetry export, received on 127.0.0.1:$BAROGRAPH_OTLP_PORT" ;;
+    sessions) echo "Source:   Claude Code's session files in $BAROGRAPH_CLAUDE_DIR/projects" ;;
+    *)        echo "Source:   none (turn it on with: barograph claude enable)" ;;
+  esac
+  state="$(launchctl print "$DOMAIN/$AGENT" 2>/dev/null | awk -F' = ' '/^\tstate = /{print $2; exit}')" || state=""
+  echo "Agent:    ${state:-not running}"
+  echo "Settings:"
+  out="$(settings status --port "$BAROGRAPH_OTLP_PORT" 2>&1)" || rc=$?
+  indent <<<"$out"
+  case "$source:$rc" in
+    otlp:4) warn "Claude Code sends to another port: run barograph claude enable" ;;
+    otlp:5) warn "barograph's keys are gone from Claude Code's settings: run barograph claude enable" ;;
+    *:6)    warn "another setup now configures Claude Code's telemetry: run barograph claude enable (it switches to session files)" ;;
+  esac
+  age="$(vm_curl -fsS --max-time 5 "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/query" \
+           --data-urlencode 'query=time() - max(timestamp(barograph_claude_collector_info))' 2>/dev/null |
+         python3 -I -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(round(float(r[0]["value"][1])) if r else "")' 2>/dev/null)" || age=""
+  if [[ -n "$age" ]]; then echo "Data:     the agent last reported ${age}s ago"; else echo "Data:     nothing recorded yet"; fi
+}
+
+cmd="${1:-status}"
+[[ $# -gt 0 ]] && shift
+case "$cmd" in
+  enable)  enable "$@" ;;
+  disable) disable ;;
+  status)  status ;;
+  -h|--help|help) sed -n '2,9s/^# \{0,1\}//p' "$0" ;;
+  *) die "unknown command '$cmd' (try: barograph claude help)" ;;
+esac

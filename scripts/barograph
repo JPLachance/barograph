@@ -9,6 +9,7 @@
 #   barograph install [...]   re-run the installer (e.g. after changing a setting)
 #   barograph uninstall [...] remove the stack (see uninstall.sh)
 #   barograph doctor          check the security settings of the running stack
+#   barograph claude [...]    record where Claude Code's tokens go (enable | disable | status)
 set -euo pipefail
 
 # Resolve symlinks so the scripts next to the real file are found.
@@ -27,6 +28,7 @@ case "$cmd" in
   ui)              exec "$dir/ui.sh" "$@" ;;
   status)          exec "$dir/status.sh" "$@" ;;
   doctor)          exec "$dir/doctor.sh" "$@" ;;
+  claude)          exec "$dir/claude.sh" "$@" ;;
   vmui)
     # Removed: once the browser has VictoriaMetrics' password, any web page can
     # make it send forged samples to the import API (CSRF). Grafana queries
@@ -40,6 +42,6 @@ case "$cmd" in
     open "$BAROGRAPH_LOGS" ;;
   install)         exec "$dir/install.sh" "$@" ;;
   uninstall)       exec "$dir/uninstall.sh" "$@" ;;
-  -h|--help|help)  sed -n '2,11s/^# \{0,1\}//p' "$self" ;;
+  -h|--help|help)  sed -n '2,12s/^# \{0,1\}//p' "$self" ;;
   *) echo "barograph: unknown command '$cmd' (try: barograph help)" >&2; exit 2 ;;
 esac

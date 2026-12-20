@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import BarographCore
 @testable import barograph_exporter
 
 /// Process names and paths come from other programs, and from other accounts

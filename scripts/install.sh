@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs and starts the barograph stack as per-user launchd agents:
 #   VictoriaMetrics (storage), Telegraf (system metrics),
-#   barograph-exporter (macOS + per-process metrics), Grafana (UI).
+#   barograph-exporter (macOS + per-process metrics), Grafana (UI), and
+#   barograph-usage (Claude Code usage, off until `barograph claude enable`).
 # Safe to re-run: it rebuilds, rewrites the agents and restarts them.
 set -euo pipefail
 # shellcheck source=common.sh
@@ -20,7 +21,7 @@ for formula in victoriametrics telegraf grafana; do
   brew list --formula "$formula" >/dev/null 2>&1 || brew install "$formula"
 done
 
-say "Building barograph-exporter"
+say "Building barograph-exporter and barograph-usage"
 (cd "$BAROGRAPH_HOME/exporter" && swift build -c release 2>&1 | grep -Ev 'ld: warning: search path' | tail -3)
 
 # From here on, everything barograph writes (metrics, secrets, plists, logs) is
@@ -33,7 +34,7 @@ for d in "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"; do
     mkdir -p "$d" && : > "$d/$BAROGRAPH_MARKER"
   fi
 done
-mkdir -p "$BAROGRAPH_VAR"/{bin,victoriametrics,grafana} "$BAROGRAPH_LOGS" "$AGENTS_DIR"
+mkdir -p "$BAROGRAPH_VAR"/{bin,victoriametrics,grafana,usage} "$BAROGRAPH_LOGS" "$AGENTS_DIR"
 # Remember where the folders are for every later command (status, doctor,
 # uninstall, the root installer); install.env lives inside BAROGRAPH_VAR.
 mkdir -p "$(dirname "$BAROGRAPH_PATHS_FILE")"
@@ -42,6 +43,7 @@ printf 'BAROGRAPH_VAR=%s\nBAROGRAPH_LOGS=%s\n' "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS
 # Also tighten folders created by older versions (they used the default umask).
 chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"
 install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-exporter" "$BAROGRAPH_VAR/bin/barograph-exporter"
+install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-usage" "$BAROGRAPH_VAR/bin/barograph-usage"
 # The root exporter keeps its own copy of the password (see ensure_secrets).
 # A data folder without a valid password (a new BAROGRAPH_VAR, for one) gets a new
 # one, which that copy no longer matches: remember it for the check below.
@@ -57,6 +59,8 @@ BAROGRAPH_RETENTION=$BAROGRAPH_RETENTION
 BAROGRAPH_INTERVAL=$BAROGRAPH_INTERVAL
 BAROGRAPH_GRAFANA_MODE=$BAROGRAPH_GRAFANA_MODE
 BAROGRAPH_GRAFANA_IDLE_MINUTES=$BAROGRAPH_GRAFANA_IDLE_MINUTES
+BAROGRAPH_OTLP_PORT=$BAROGRAPH_OTLP_PORT
+BAROGRAPH_CLAUDE_DIR=$BAROGRAPH_CLAUDE_DIR
 EOF
 
 # write_plist <service> <log-name> <program> [args...]; environment comes from ENV_PAIRS.
@@ -184,6 +188,26 @@ else
 fi
 [[ "$BAROGRAPH_GRAFANA_MODE" == on-demand ]] && SERVICES+=(grafana-idle)
 
+# Claude Code usage: always written, started only once `barograph claude enable`
+# chose a source. It runs as you, listens on 127.0.0.1 only (otlp source), and
+# can only add Claude Code metrics: it has the VictoriaMetrics password file,
+# Claude Code only has the OTLP token.
+write_plist usage usage \
+  "$BAROGRAPH_VAR/bin/barograph-usage" \
+  --state-dir "$USAGE_DIR" \
+  --claude-dir "$BAROGRAPH_CLAUDE_DIR" \
+  --otlp-port "$BAROGRAPH_OTLP_PORT" \
+  --otlp-token-file "$OTLP_TOKEN_FILE" \
+  --interval "$BAROGRAPH_INTERVAL" \
+  --push-url "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus" \
+  --push-password-file "$VM_PASSWORD_FILE"
+claude_source=""
+[[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]] && claude_source="$(head -n 1 "$USAGE_SOURCE_FILE")"
+case "$claude_source" in
+  otlp|sessions) SERVICES+=(usage) ;;
+  *) launchctl bootout "gui/$(id -u)/$LABEL_PREFIX.usage" 2>/dev/null || true ;;
+esac
+
 say "(Re)starting services"
 domain="gui/$(id -u)"
 for s in "${SERVICES[@]}"; do
@@ -234,15 +258,33 @@ done
 
 "$BAROGRAPH_HOME/scripts/status.sh" || true
 
+# Claude Code reads its settings only at launch, and they name barograph's port.
+if [[ "$claude_source" == otlp ]]; then
+  claude_rc=0
+  python3 -I "$BAROGRAPH_HOME/scripts/claude_settings.py" status --claude-dir "$BAROGRAPH_CLAUDE_DIR" --port "$BAROGRAPH_OTLP_PORT" >/dev/null 2>&1 || claude_rc=$?
+  case "$claude_rc" in
+    0) ;;
+    6) warn "another setup now configures Claude Code's telemetry: run barograph claude enable (it switches to session files)" ;;
+    *) warn "Claude Code does not send its usage to 127.0.0.1:$BAROGRAPH_OTLP_PORT: run barograph claude enable" ;;
+  esac
+fi
+
+# Computed here: bash 3.2 (macOS) cannot parse a case statement inside $( ) in a heredoc.
+case "$claude_source" in
+  otlp) claude_line="recording (OpenTelemetry on 127.0.0.1:$BAROGRAPH_OTLP_PORT)" ;;
+  sessions) claude_line="recording (session files)" ;;
+  *) claude_line="off (see where your tokens go: barograph claude enable)" ;;
+esac
 cat <<EOF
 
-Command:          barograph  (open | stop | status | logs | help)
+Command:          barograph  (open | stop | status | logs | claude | help)
 Grafana:          $BAROGRAPH_URL$(
   [[ "$BAROGRAPH_GRAFANA_MODE" == on-demand ]] &&
     printf '  (on demand: open it with: barograph; it stops after %s idle minutes)' "$BAROGRAPH_GRAFANA_IDLE_MINUTES")
 VictoriaMetrics:  127.0.0.1:$BAROGRAPH_VM_PORT  (password protected; query it in Grafana's Explore view)
 Data:             $BAROGRAPH_VAR  (retention $BAROGRAPH_RETENTION)
 Logs:             $BAROGRAPH_LOGS
+Claude Code:      $claude_line
 
 EOF
 if [[ ! -f "$ROOT_EXPORTER_PLIST" ]]; then
