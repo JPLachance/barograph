@@ -63,6 +63,9 @@ final class SessionReader {
     /// When a file was created (copied history is older); nil where unknown. Tests replace it.
     var birthTime: (stat) -> Double? = SessionReader.birthTime
     private var importStart: String?
+    /// Where the live reader takes over each file: the first line whose usage and
+    /// makeup barograph had both recorded (or where the import stopped).
+    private(set) var importHandover: [String: Int] = [:]
 
     // Not saved: needed only for the lines being read now.
     private var countedTokens: [String: [Double]] = [:]   // message id -> tokens already counted
@@ -282,6 +285,8 @@ final class SessionReader {
     }
 
     private func count(_ result: String) {
+        // The reader's own health is live only: an import would write it into times the live reader already covered.
+        guard importing == nil else { return }
         usage.store.add("claude_reader_lines_total", [("result", result)], 1, now: clock())
     }
 
@@ -496,6 +501,8 @@ final class SessionReader {
             }
             close(fd)
         }
+        // A try after a failure reads only what the first try read.
+        if let limits = importing?.limits { order.removeAll { limits[$0.rel] == nil } }
         order.sort { ($0.birth ?? 0, $0.rel) < ($1.birth ?? 0, $1.rel) }
         var ends: [String: FileState] = [:]
         for (rel, birth) in order {
@@ -517,9 +524,11 @@ final class SessionReader {
         defer { close(fd) }
         var st = stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid() else { return nil }
-        let size = Int(st.st_size)
+        let size = min(Int(st.st_size), importing?.limits?[rel] ?? Int.max)
         var file = FileState(dev: String(UInt64(truncatingIfNeeded: st.st_dev)), ino: String(UInt64(truncatingIfNeeded: st.st_ino)),
                              offset: 0, since: birth ?? -Double.infinity)
+        var handover: Int?
+        defer { importHandover[rel] = handover ?? file.offset }
         importStart = rel
         while file.offset < size {
             let want = min(size - file.offset, Self.maxLineBytes)
@@ -540,6 +549,7 @@ final class SessionReader {
                     file.offset += pos   // the live reader reads this line and the rest
                     return file
                 }
+                if handover == nil, let log = importing, log.now >= log.recordedFrom { handover = file.offset + pos }
                 pos = nl + 1
             }
             if n - pos >= Self.maxLineBytes {
@@ -562,10 +572,17 @@ final class SessionReader {
     /// followed them; the live reader's other session totals are kept.
     func adoptImport(files: [String: FileState], sessions: [String: SessionCost], costless: Set<String> = [], at now: Double) -> Bool {
         let previous = firstScan ? [:] : state.sessions
+        let previousFiles = firstScan ? [:] : state.files
         state = ReaderState(started: now)
         for (rel, f) in files {
             var f = f
             f.since = now   // the import's end time: later lines are new, not copied history
+            // Where the live reader had read to, so that what it had not read yet when it
+            // stopped is not lost, but never before the first line barograph had recorded
+            // (the import counted what came before). A file it did not know: from the end.
+            if let p = previousFiles[rel], p.dev == f.dev, p.ino == f.ino, !p.skipping {
+                f.offset = max(p.offset, importHandover[rel] ?? f.offset)
+            }
             state.files[rel] = f
         }
         state.sessions = previous.merging(sessions) { _, imported in imported }

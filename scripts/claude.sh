@@ -51,14 +51,15 @@ import_history() {
 import_cmd() {
   [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
   [[ -x "$BAROGRAPH_VAR/bin/barograph-usage" ]] || die "this needs barograph-usage: run barograph install first"
+  # The import hands its state to the live reader: with none running, a later enable
+  # would count everything since then at once. enable imports by itself.
+  [[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]] || die "Claude Code usage is off: barograph claude enable turns it on and imports past sessions"
   (umask 077; mkdir -p "$USAGE_DIR")
   # The live reader must not start from scratch while the import writes its state.
   stop_agent || die "the Claude Code agent did not stop, so nothing was imported; try again in a moment"
   local rc=0
   import_history || rc=$?
-  if [[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]]; then
-    restart_agent || warn "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
-  fi
+  restart_agent || warn "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
   (( rc == 0 )) || die "could not import past sessions; see $BAROGRAPH_LOGS/usage.log"
 }
 

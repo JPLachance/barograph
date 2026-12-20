@@ -273,6 +273,8 @@ version), so nothing counts twice. The import runs once per Mac; `disable` and
 `uninstall` keep its marker, since what it wrote stays in VictoriaMetrics. If it
 stops half-way (VictoriaMetrics down, the Mac asleep), `barograph claude import`
 goes on from where it stopped and sends only what VictoriaMetrics did not accept.
+If the session files changed in between in a way that would count something twice,
+it stops for good instead, says so, and keeps what was already sent.
 
 It covers Claude Code in a terminal, in an IDE and in the Claude desktop app's
 Code tab (local sessions). Chats in the Claude app, Cowork, cloud sessions (even

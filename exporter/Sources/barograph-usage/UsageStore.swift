@@ -274,6 +274,11 @@ final class UsageStore {
             series[key] = nil
             familySize[key.name, default: 1] -= 1
         }
+        // Gauges too (an import never calls write, so their slots must free here as well).
+        for (key, g) in gauges where now - g.changed > Self.gaugeSeconds {
+            gauges[key] = nil
+            familySize[key.name, default: 1] -= 1
+        }
     }
 
     var seriesCount: Int {

@@ -220,6 +220,81 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         #expect(sent.isEmpty)
     }
 
+    @Test func onAMacThatRecordsTheLiveReaderGoesOnFromWhereItStopped() {
+        let fake = FakeClaude()
+        let t0 = fake.now
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5)])
+        let live = ClaudeUsage()
+        let agent = fake.reader(live)
+        agent.scan()
+        fake.now += 60
+        agent.scan()   // read to the end, then stopped for the import
+        fake.now += 5
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_2", output: 7)])   // after its last scan
+        // barograph records usage and makeup since before t0: the import counts nothing.
+        let (_, ok) = runImport(fake, usageBefore: t0 - 100, contextBefore: t0 - 100, now: fake.now + 30) { _ in true }
+        #expect(ok)
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 7)
+    }
+
+    @Test func aRetryReadsOnlyWhatTheFirstTryRead() {
+        let fake = FakeClaude()
+        for i in 0..<40 {
+            fake.append("s\(i % 4)-aaaaaaaa.jsonl", [fake.assistant(id: "msg_\(i)", output: i + 1)])
+            fake.now += 600
+        }
+        // A line being written when the first try ran: incomplete then, complete on the retry.
+        let line = String(decoding: try! JSONSerialization.data(withJSONObject: fake.assistant(id: "msg_half", output: 500)), as: UTF8.self)
+        fake.appendRaw("s0-aaaaaaaa.jsonl", String(line.prefix(30)))
+        var pending = Importer.Pending(until: fake.now + 60, usageBefore: nil, contextBefore: nil)
+        var accepted: [String] = []
+        let (_, ok) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, pending: &pending, version: "test",
+                                          chunkBytes: 2000) { body in guard accepted.count < 2 else { return false }; accepted.append(body); return true }
+        #expect(!ok)
+        fake.appendRaw("s0-aaaaaaaa.jsonl", String(line.dropFirst(30)) + "\n")
+        let (outcome, ok2) = Importer.importPast(claudeDir: fake.claude, statePath: fake.statePath, pending: &pending, version: "test",
+                                                 chunkBytes: 2000) { accepted.append($0); return true }
+        #expect(ok2 && !outcome.gaveUp)
+        #expect(samples(accepted, "claude_tokens_total", ["type": "output"]).last(where: { $0.1 > 0 })?.1 == 820)   // 1 + ... + 40
+        // The live reader counts the line once.
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 500)
+    }
+
+    @Test func costNoModelAccountsForIsCountedAsUnknownAsLive() {
+        let fake = FakeClaude()
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 10), costState(["claude-opus-5-5": 1.0])])
+        fake.now += 60
+        var grown = costState(["claude-opus-5-5": 1.0])
+        grown["totalCostUSD"] = 1.25
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_2", output: 10), grown])
+        var bodies: [String] = []
+        _ = runImport(fake, now: fake.now + 60) { bodies.append($0); return true }
+        #expect(samples(bodies, "claude_cost_usd_total", ["model": "unknown"]).last(where: { $0.1 > 0 })?.1 == 0.25)
+    }
+
+    @Test func aLongHistoryKeepsEachSessionsCostAndSize() {
+        let log = ImportLog()
+        let store = UsageStore()
+        store.keepHistory()
+        let usage = ClaudeUsage(store: store, clock: { log.now })
+        for i in 0..<2100 {
+            let session = String(format: "%08d", i) + "-aaaa"
+            log.now = 1_800_000_000 + Double(i) * 90_000   // a day and more apart
+            log.request(session: session, project: "p", model: "m", priced: 10)
+            log.checkpoint(session: session, project: "p", models: ["m": 1], total: 1, added: 0, removed: 0)
+            store.forgetIdle(now: log.now)
+            store.set("claude_session_context_tokens", [("session", String(session.prefix(8))), ("project", "p")], 5, now: log.now)
+        }
+        _ = log.spreadCost(into: usage, seen: log.now)
+        #expect(store.historyTotal("claude_session_cost_usd_total", [("model", "m"), ("session", "00002099"), ("project", "p")]) == 1)
+        #expect(store.historyTotal("claude_session_context_tokens", [("session", "00002099"), ("project", "p")]) == 5)
+        #expect(store.historyTotal("claude_session_cost_usd_total", [("model", "m"), ("session", "_other"), ("project", "_other")]) == nil)
+    }
+
     @Test func pastTheHistoryLimitTotalsStayAndTimesStayClose() {
         let store = UsageStore()
         store.keepHistory(limit: 2)
