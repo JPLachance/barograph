@@ -88,6 +88,24 @@ let opus: [(String, String)] = [("model", "claude-opus-5-5"), ("source", "main")
         #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 5)
     }
 
+    @Test func countsOfOneAreCountedAndTrueIsNoNumber() throws {
+        // Swift lets the JSON numbers 0 and 1 pass as Bool: a parser that refuses Bool that way drops them.
+        let obj = try #require(try JSONSerialization.jsonObject(with: Data(#"{"one":1,"zero":0,"oneD":1.0,"yes":true,"no":false}"#.utf8)) as? [String: Any])
+        #expect(SessionReader.num(obj["one"]) == 1)
+        #expect(SessionReader.num(obj["zero"]) == 0)
+        #expect(SessionReader.num(obj["oneD"]) == 1)
+        #expect(SessionReader.num(obj["yes"]) == nil)
+        #expect(SessionReader.num(obj["no"]) == nil)
+        let fake = FakeClaude()
+        let usage = ClaudeUsage()
+        let reader = fake.reader(usage)
+        reader.scan()
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", input: 1, output: 1)])
+        reader.scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "input")]) == 1)
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 1)
+    }
+
     @Test func aResponseWrittenAsSeveralLinesCountsOnce() {
         let fake = FakeClaude()
         let usage = ClaudeUsage()
