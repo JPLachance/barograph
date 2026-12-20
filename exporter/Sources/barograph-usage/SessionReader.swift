@@ -455,7 +455,12 @@ final class SessionReader {
     }
 
     static func num(_ v: Any?) -> Double? {
-        if let n = v as? NSNumber, !(v is Bool) { let d = n.doubleValue; return d.isFinite && d >= 0 ? d : nil }
+        // JSON true and false are NSNumbers too; refuse those by their type, never with
+        // `is Bool`, which also lets the numbers 0 and 1 through as Bool.
+        if let n = v as? NSNumber, n.objCType.pointee != CChar(UInt8(ascii: "c")) {
+            let d = n.doubleValue
+            return d.isFinite && d >= 0 ? d : nil
+        }
         if let s = v as? String { return ClaudeUsage.number(s) }
         return nil
     }
