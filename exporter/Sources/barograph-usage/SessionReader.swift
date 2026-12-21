@@ -54,8 +54,8 @@ final class SessionReader {
     private var state: ReaderState
     private var dirty = false
     private var firstScan = false   // no saved state: files that exist now are read from their end
-    /// A live reader saved its state (an import hands over what it had not read).
-    var hasLiveState: Bool { !firstScan }
+    /// When the live reader started (its first run), if it had a state.
+    var liveStarted: Double? { firstScan ? nil : state.started }
     private var replayBudget = 0
     private let replayLimit: Int
     private let tailReplayBytes: Int
@@ -503,6 +503,9 @@ final class SessionReader {
         }
         // A try after a failure reads only what the first try read.
         if let limits = importing?.limits { order.removeAll { limits[$0.rel] == nil } }
+        // A file created after the end time is all the live reader's, from its first line
+        // (as a new file, so its session's cost starts from zero), even a line without a time.
+        if let until = importing?.until { order.removeAll { ($0.birth ?? -.infinity) >= until } }
         order.sort { ($0.birth ?? 0, $0.rel) < ($1.birth ?? 0, $1.rel) }
         var ends: [String: FileState] = [:]
         for (rel, birth) in order {

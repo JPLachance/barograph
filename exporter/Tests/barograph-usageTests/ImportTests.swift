@@ -248,6 +248,65 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 100)
     }
 
+    @Test func aStaleLiveStateIsReplaced() {
+        let fake = FakeClaude()
+        fake.append("s1-aaaaaaaa.jsonl", [linked(fake.assistant(id: "msg_1", output: 5), "u1", after: nil)])
+        // A state saved long ago, before most of the file was written.
+        let folder = (fake.project as NSString).lastPathComponent
+        var stale = SessionReader.ReaderState(started: fake.now - 86400)
+        stale.files[folder + "/s1-aaaaaaaa.jsonl"] = .init(dev: "0", ino: "0", offset: 0, since: fake.now - 86400)
+        FileManager.default.createFile(atPath: fake.statePath, contents: try! JSONEncoder().encode(stale))
+        let (_, ok) = runImport(fake, now: fake.now + 60) { _ in true }
+        #expect(ok)
+        // The live reader starts at the end: nothing past is counted again at the time it reads it.
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == nil)
+        #expect(usage.store.values("claude_context_requests_total").isEmpty)
+    }
+
+    @Test func aLiveStateWhosePushesWereLostIsReplaced() {
+        let fake = FakeClaude()
+        let t0 = fake.now
+        let agent = fake.reader(ClaudeUsage())
+        agent.scan()   // started at t0; VictoriaMetrics was down, so nothing it counted arrived
+        fake.now += 10
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5)])
+        fake.now += 50
+        agent.scan()
+        fake.now += 10
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_2", output: 7)])   // after its last scan
+        // VictoriaMetrics' first usage sample: an hour after the live reader started.
+        var bodies: [String] = []
+        let (_, ok) = runImport(fake, usageBefore: t0 + 3600, contextBefore: t0 + 3600, now: fake.now + 60) { bodies.append($0); return true }
+        #expect(ok)
+        #expect(samples(bodies, "claude_tokens_total", ["type": "output"]).last(where: { $0.1 > 0 })?.1 == 12)
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == nil)   // msg_2 counted once
+    }
+
+    @Test func aFileCreatedAfterTheEndIsAllTheLiveReaders() {
+        let fake = FakeClaude()
+        fake.append("s0-aaaaaaaa.jsonl", [fake.assistant(id: "msg_0", output: 1)])
+        let until = fake.now + 60
+        fake.now += 120
+        var line = costState(["claude-opus-5-5": 0.4])
+        line["sessionId"] = "s2-bbbbbbbb"
+        var request = fake.assistant(id: "msg_2", output: 7)
+        request["sessionId"] = "s2-bbbbbbbb"
+        fake.append("s2-bbbbbbbb.jsonl", [line, request])
+        var st = stat()
+        #expect(stat(fake.project + "/s2-bbbbbbbb.jsonl", &st) == 0)
+        let late = st.st_ino
+        let (_, ok) = runImport(fake, now: until, birthTime: { $0.st_ino == late ? until + 10 : nil }) { _ in true }
+        #expect(ok)
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 7)
+        #expect(usage.store.value("claude_cost_usd_total", [("model", "claude-opus-5-5")] + Array(opus.dropFirst())) == 0.4)
+    }
+
     @Test func theReadLimitsAreKeptBeforeTheHandOver() {
         let fake = FakeClaude()
         fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5)])

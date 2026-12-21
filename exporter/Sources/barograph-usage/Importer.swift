@@ -281,7 +281,9 @@ enum Importer {
         if let birthTime { reader.birthTime = birthTime }
         // On a Mac that already records, the live reader goes on from its own state, as
         // after any restart: the import counts only what came before barograph recorded.
-        let liveState = reader.hasLiveState
+        // Only if what it recorded is in VictoriaMetrics from (nearly) its start: otherwise
+        // (its first pushes were lost) the import's history would overlap what it counts.
+        let liveState = reader.liveStarted.map { started in pending.usageBefore.map { $0 <= started + 600 } ?? false } ?? false
         // Handed over on an earlier try, even if that try could not note it.
         if reader.handedOver(at: pending.until) { pending.adopted = true }
 
