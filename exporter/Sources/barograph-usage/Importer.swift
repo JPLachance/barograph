@@ -15,10 +15,7 @@ final class ImportLog {
     static let maxCheckpoints = 200_000
 
     struct Request { let time: Double; let model: String; let priced: Double }
-    struct Checkpoint {
-        let time: Double; let models: [String: Double]; let total: Double; let added: Double; let removed: Double
-        var afterHandover = false   // read past its file's hand-over line: the live reader counts it
-    }
+    struct Checkpoint { let time: Double; let models: [String: Double]; let total: Double; let added: Double; let removed: Double }
 
     /// The time of the line being read: the clock of the import's metrics.
     var now: Double = 0
@@ -27,16 +24,6 @@ final class ImportLog {
     var reachedUntil = false
     /// From then on barograph had recorded both usage and what requests carried.
     var recordedFrom: Double { max(usageBefore, contextBefore) }
-    /// Where the live reader takes over a file it was not reading, and each
-    /// session's cost: from `recordedFrom` if it had a state (such a file appeared
-    /// after its last scan, so it read none of it), else from the end time (what it
-    /// read is unknown, so it reads nothing past again).
-    var handoverFrom = Double.infinity
-    /// The time the line being read carries; nil for lines without one (cost-state
-    /// lines), whose time is the line before's, possibly in another file.
-    var lineAt: Double?
-    /// The file being read is past its hand-over line.
-    var pastHandover = false
     /// On a try after a failure, how far the first try read each file.
     var limits: [String: Int]?
     /// When barograph started recording usage (tokens, cost, requests...) and
@@ -59,7 +46,7 @@ final class ImportLog {
     }
 
     func checkpoint(session: String, project: String, models: [String: Double], total: Double, added: Double, removed: Double) {
-        let cp = Checkpoint(time: now, models: models, total: total, added: added, removed: removed, afterHandover: pastHandover)
+        let cp = Checkpoint(time: now, models: models, total: total, added: added, removed: removed)
         projects[session] = project
         // Past the limit, a session's latest totals replace its last kept ones: what
         // they grew by is shared over a longer stretch, and the live reader still
@@ -77,28 +64,19 @@ final class ImportLog {
     /// shared among that model's requests in between (main and subagents) by
     /// their price-weighted tokens, or lands at the cost-state line when none
     /// matches. Only shares before `usageBefore` are recorded (barograph has the
-    /// rest). Cost-state lines past their file's hand-over line are the live
-    /// reader's: it reads them from there and counts what they grew by. Returns,
-    /// for every session it read, Claude Code's totals at the hand-over (zero if
-    /// none) and at the import's end.
-    func spreadCost(into usage: ClaudeUsage, seen: Double)
-        -> (atHandover: [String: SessionReader.SessionCost], atEnd: [String: SessionReader.SessionCost]) {
+    /// rest). Returns, for every session it read, Claude Code's totals at the
+    /// import's end (zero if it had none yet), which a live reader taking over
+    /// at the end continues from.
+    func spreadCost(into usage: ClaudeUsage, seen: Double) -> [String: SessionReader.SessionCost] {
         var finals: [String: SessionReader.SessionCost] = [:]
-        var ends: [String: SessionReader.SessionCost] = [:]
         var shares: [Share] = []
         for session in Set(checkpoints.keys).union(requests.keys).sorted() {
             let reqs = (requests[session] ?? []).enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
             let cps = checkpoints[session] ?? []
             let project = projects[session] ?? "none"
             var known = SessionReader.SessionCost(seen: seen)
-            var atEnd = known
             var i = 0
             for cp in cps {
-                atEnd.cost = max(atEnd.cost, cp.total)
-                atEnd.added = max(atEnd.added, cp.added)
-                atEnd.removed = max(atEnd.removed, cp.removed)
-                for (model, c) in cp.models { atEnd.models[model] = max(atEnd.models[model, default: 0], c) }
-                if cp.afterHandover { continue }
                 let start = i
                 while i < reqs.count, reqs[i].time <= cp.time { i += 1 }
                 let window = reqs[start..<i]
@@ -124,7 +102,6 @@ final class ImportLog {
                 known.removed = max(known.removed, cp.removed)
             }
             finals[session] = known
-            ends[session] = atEnd
         }
         // In time order, freeing idle series as time goes on, as the live reader
         // does: otherwise a long history's sessions would fill the series limit.
@@ -138,7 +115,7 @@ final class ImportLog {
             case .removed: usage.lines(type: "removed", model: nil, share.amount)
             }
         }
-        return (finals, ends)
+        return finals
     }
 
     private struct Share {
@@ -198,7 +175,6 @@ enum Importer {
         var sent = 0                  // pieces VictoriaMetrics accepted
         var digests: [String]? = []   // what each accepted piece held, to see if the files changed since
         var ends: [String: Int]?      // how far the first try read each file: later tries read the same
-        var handoverFrom: Double?     // where the first try handed over: later tries compute the same pieces
     }
 
     /// A short fingerprint of a piece (FNV-1a): whether a try computed the same piece again.
@@ -303,9 +279,9 @@ enum Importer {
         let reader = SessionReader(claudeDir: claudeDir, statePath: statePath, usage: usage, clock: { log.now })
         reader.importing = log
         if let birthTime { reader.birthTime = birthTime }
-        // Fixed on the first try: a later one finds the state the first handed over.
-        log.handoverFrom = pending.handoverFrom ?? (reader.hasLiveState ? min(log.recordedFrom, log.until) : log.until)
-        pending.handoverFrom = log.handoverFrom
+        // On a Mac that already records, the live reader goes on from its own state, as
+        // after any restart: the import counts only what came before barograph recorded.
+        let liveState = reader.hasLiveState
         // Handed over on an earlier try, even if that try could not note it.
         if reader.handedOver(at: pending.until) { pending.adopted = true }
 
@@ -316,7 +292,7 @@ enum Importer {
             pending.ends = ends.mapValues(\.offset)
             guard progress(pending) else { return (Outcome(), false) }
         }
-        let (atHandover, atEnd) = log.spreadCost(into: usage, seen: pending.until)
+        let finals = log.spreadCost(into: usage, seen: pending.until)
 
         var outcome = Outcome()
         outcome.files = ends.count
@@ -329,7 +305,7 @@ enum Importer {
         // The live reader goes on from the end time before anything is sent, so
         // that an agent started after a failed try counts from there, not twice.
         if !pending.adopted {
-            guard reader.adoptImport(files: ends, sessions: atHandover, sessionsAtEnd: atEnd, at: pending.until) else { return (outcome, false) }
+            guard liveState || reader.adoptImport(files: ends, sessions: finals, at: pending.until) else { return (outcome, false) }
             pending.adopted = true
             guard progress(pending) else { return (outcome, false) }
         }

@@ -264,7 +264,6 @@ require $US/Importer.swift 'guard let kept = pending.digests, piece < kept.count
 require $US/Importer.swift 'open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)' "the import's progress is written through a link planted in its place"
 require $US/Importer.swift '_ = unlink(tmp)' "a temporary file left as a second name of the progress file makes its writes non-atomic"
 require $US/Importer.swift 'if writeMarker(markerPath, outcome: Outcome(gaveUp: true), now: now) { unlink(pendingPath) }' "an unreadable progress file is removed without the marker, so a fresh import sends the history again"
-require $US/Importer.swift 'log.handoverFrom = pending.handoverFrom ??' "a retry computes other pieces than the first try"
 require $US/SessionReader.swift 'if let limits = importing?.limits { order.removeAll { limits[$0.rel] == nil } }' "a retry reads files the first try did not"
 require $US/SessionReader.swift 'let size = min(Int(st.st_size), importing?.limits?[rel] ?? Int.max)' "a retry reads further than the first try"
 require $US/SessionReader.swift 'guard importing == nil else { return }' "the import writes the reader's health into times the live reader covered"

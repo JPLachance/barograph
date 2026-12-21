@@ -155,7 +155,6 @@ mutations=(
   "exporter/Sources/barograph-usage/Importer.swift|s/open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW/open(tmp, O_WRONLY | O_CREAT | O_TRUNC/"
   "exporter/Sources/barograph-usage/Importer.swift|s/_ = unlink(tmp)//"
   "exporter/Sources/barograph-usage/Importer.swift|s/if writeMarker(markerPath, outcome: Outcome(gaveUp: true), now: now) { unlink(pendingPath) }/_ = writeMarker(markerPath, outcome: Outcome(gaveUp: true), now: now); unlink(pendingPath)/"
-  "exporter/Sources/barograph-usage/Importer.swift|s/log.handoverFrom = pending.handoverFrom ??/log.handoverFrom = nil ??/"
   "exporter/Sources/barograph-usage/SessionReader.swift|s/if let limits = importing?.limits { order.removeAll { limits\[\$0.rel\] == nil } }//"
   "exporter/Sources/barograph-usage/SessionReader.swift|s/let size = min(Int(st.st_size), importing?.limits?\[rel\] ?? Int.max)/let size = Int(st.st_size)/"
   "exporter/Sources/barograph-usage/SessionReader.swift|/guard importing == nil else { return }/d"

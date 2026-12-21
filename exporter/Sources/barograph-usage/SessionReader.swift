@@ -61,17 +61,10 @@ final class SessionReader {
     private let tailReplayBytes: Int
 
     /// Set while importing past sessions (`barograph claude import`).
-    var importing: ImportLog? {
-        // What the live reader had saved, before the import's reading changes the state.
-        didSet { if importing != nil, liveBeforeImport == nil, !firstScan { liveBeforeImport = state } }
-    }
-    private var liveBeforeImport: ReaderState?
+    var importing: ImportLog?
     /// When a file was created (copied history is older); nil where unknown. Tests replace it.
     var birthTime: (stat) -> Double? = SessionReader.birthTime
     private var importStart: String?
-    /// Where the live reader takes over each file: the first line whose usage and
-    /// makeup barograph had both recorded (or where the import stopped).
-    private(set) var importHandover: [String: Int] = [:]
 
     // Not saved: needed only for the lines being read now.
     private var countedTokens: [String: [Double]] = [:]   // message id -> tokens already counted
@@ -297,7 +290,6 @@ final class SessionReader {
     }
 
     private func line(_ bytes: ArraySlice<UInt8>, rel: String, file: FileState, replaying: Bool = false) {
-        if !replaying { importing?.lineAt = nil }   // set below only from this line's own time
         guard let obj = (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any] else {
             return replaying ? () : count("unparsed")
         }
@@ -307,10 +299,7 @@ final class SessionReader {
         let fileSession = subagent ? String(parts[1]) : String(parts[1].dropLast(6))
         let session = (obj["sessionId"] as? String) ?? fileSession
         let at = (obj["timestamp"] as? String).flatMap(Self.parseTime)
-        if let log = importing, !replaying {
-            log.lineAt = at
-            if let at { log.now = at }
-        }
+        if let log = importing, !replaying, let at { log.now = at }
         // The import ends at a fixed time: what comes after is the live reader's, from this line on.
         // Only a line's own time decides: one without a time would carry another file's.
         if let log = importing, !replaying, let at, at >= log.until { log.reachedUntil = true; return }
@@ -538,9 +527,6 @@ final class SessionReader {
         let size = min(Int(st.st_size), importing?.limits?[rel] ?? Int.max)
         var file = FileState(dev: String(UInt64(truncatingIfNeeded: st.st_dev)), ino: String(UInt64(truncatingIfNeeded: st.st_ino)),
                              offset: 0, since: birth ?? -Double.infinity)
-        var handover: Int?
-        importing?.pastHandover = false
-        defer { importHandover[rel] = handover ?? file.offset }
         importStart = rel
         while file.offset < size {
             let want = min(size - file.offset, Self.maxLineBytes)
@@ -561,10 +547,6 @@ final class SessionReader {
                     file.offset += pos   // the live reader reads this line and the rest
                     return file
                 }
-                if handover == nil, let log = importing, let at = log.lineAt, at >= log.handoverFrom {
-                    handover = file.offset + pos
-                    log.pastHandover = true
-                }
                 pos = nl + 1
             }
             if n - pos >= Self.maxLineBytes {
@@ -578,51 +560,25 @@ final class SessionReader {
         return file
     }
 
-    /// The live reader's state after an import: each file from where the import
-    /// ended, each session's cost from Claude Code's totals the import reached.
-    /// It replaces any earlier state (the agent is stopped meanwhile), so the
-    /// live reader never catches up on past lines at the time it reads them.
-    /// Sessions the import saw requests of but no cost totals yet start from 0
-    /// (Claude Code's first totals are all new), unless the live reader already
-    /// followed them; the live reader's other session totals are kept.
-    func adoptImport(files: [String: FileState], sessions: [String: SessionCost], sessionsAtEnd: [String: SessionCost] = [:],
-                     at now: Double) -> Bool {
-        var atEnd: [String: SessionCost] = [:]   // sessions of files replaced since
-        let previous = liveBeforeImport?.sessions ?? [:]
-        let previousFiles = liveBeforeImport?.files ?? [:]
+    /// The live reader's state after an import on a Mac that did not record yet:
+    /// each file from where the import ended, each session's cost from Claude
+    /// Code's totals the import reached (zero for one it saw no totals of yet).
+    /// The agent is stopped meanwhile, so the live reader never catches up on
+    /// past lines at the time it reads them. (Where a live reader had a state,
+    /// the import leaves it alone: it goes on from there, as after any restart.)
+    func adoptImport(files: [String: FileState], sessions: [String: SessionCost], at now: Double) -> Bool {
         state = ReaderState(started: now)
         for (rel, f) in files {
-            // A file the live reader was reading: it goes on exactly where it was, as
-            // after any restart (offset, copied-history time, its session totals below),
-            // since the import counted only what came before barograph recorded.
             var f = f
-            if let p = previousFiles[rel] {
-                if p.dev == f.dev, p.ino == f.ino {
-                    state.files[rel] = p
-                    continue
-                }
-                // Replaced since (same path, another file): the live reader would have read
-                // it on from its end, so it may have counted what it holds: from the import's
-                // end, with its session's totals there.
-                let parts = rel.split(separator: "/")
-                if parts.count == 2, let end = sessionsAtEnd[String(parts[1].dropLast(6))] { atEnd[String(parts[1].dropLast(6))] = end }
-            } else {
-                // A file it did not know: from its first line barograph had not recorded
-                // (where the import stopped counting), with the session totals the import had there.
-                f.offset = importHandover[rel] ?? f.offset
-            }
-            // Lines older than the file are copied history; without its birth time, the
-            // hand-over line's time (no later line is copied history then).
-            if !f.since.isFinite { f.since = min(importing?.handoverFrom ?? now, now) }
+            f.since = now   // the import's end time: later lines are new, not copied history
             state.files[rel] = f
         }
-        state.sessions = sessions.merging(previous) { _, live in live }.merging(atEnd) { _, end in end }
+        state.sessions = sessions
         dirty = true
         firstScan = false
         return save()
     }
 
-    /// Whether the saved state is the one an import with this end time handed over.
     func handedOver(at until: Double) -> Bool { !firstScan && state.started == until }
 
     static func birthTime(_ st: stat) -> Double? {
