@@ -53,6 +53,7 @@ else echo "skipped: bash 5 tests (brew install bash); CI runs them on Linux"; fi
 step "Security helper tests (macOS's bash 3.2)" env PATH="/bin:/usr/bin:$PATH" /bin/bash scripts/tests/common-test.sh
 step "Claude Code settings tests" python3 -I scripts/tests/claude-settings-test.py
 step "Claude Code usage report tests" python3 -I scripts/tests/claude-report-test.py
+step "Python scripts under macOS's own python3 (3.9)" scripts/tests/python-compat.sh /usr/bin/python3
 step "Shellcheck" lint
 step "Dashboards are up to date" dashboards
 step "License classifier tests" python3 -I scripts/tests/sbom-audit-test.py

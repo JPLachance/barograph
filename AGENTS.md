@@ -51,6 +51,26 @@ and never point `core.hooksPath` at `.githooks`.
 - Recorded metrics are private. Issues, PRs and commits may contain aggregate
   numbers, never process lists or timelines.
 
+## Design before code, then one review
+
+Review loops come from design flaws found after the code exists. Before coding a
+change that adds state (files, fields, limits, processes, hand-overs), write a
+short design note: what must always hold (each request counted once, a retry
+never resends what was accepted, the password never reaches argv), every piece of
+new state and what happens if it is missing, stale, half-written or written by
+two copies, a failure walk (a crash before, during and after each write, send,
+rename and process stop), each limit, and the inputs that look alike (JSON 0 and
+1 against booleans, since Swift's `is Bool` takes both; macOS's own Python 3.9).
+Choose the simplest design that keeps every invariant, reusing tested behaviour
+(the reader's restart path, existing file formats) over new state. Write one test
+per invariant, with limits set tiny and a failure injected at each step.
+
+Before every push, run `scripts/tests/local-ci.sh` and review the whole branch
+once (`/code-review high <base>..HEAD`); fix findings by class. At most two
+review passes per push: a second-pass finding in code the first pass's fixes
+added means the design is wrong, so simplify instead of patching. Push once per
+round, and list the review threads again a few minutes after pushing.
+
 ## Questions about a Mac's health, barograph's overhead or Claude Code usage
 
 Follow `skills/barograph-health/SKILL.md`. On Macs with 16 GB of memory or less,

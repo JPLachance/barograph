@@ -10,6 +10,8 @@ on:
       - "exporter/**"
       - "scripts/**"
       - "config/**"
+      - "dashboards/**"
+      - "skills/**"
       - ".github/workflows/macos.yml"
   push:
     branches: [main]
@@ -17,6 +19,8 @@ on:
       - "exporter/**"
       - "scripts/**"
       - "config/**"
+      - "dashboards/**"
+      - "skills/**"
       - ".github/workflows/macos.yml"
   workflow_dispatch:
 
@@ -50,6 +54,8 @@ jobs:
           grep -q '^barograph_memory_used_bytes ' <<<"$out"
       - name: Security helper tests under macOS's own bash 3.2 (Linux covers bash 5)
         run: PATH="/bin:/usr/bin:$PATH" /bin/bash scripts/tests/common-test.sh
+      - name: Python scripts under macOS's own python3 (3.9; Linux runs a newer one)
+        run: scripts/tests/python-compat.sh /usr/bin/python3
       - name: Install VictoriaMetrics, Grafana and Telegraf
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
