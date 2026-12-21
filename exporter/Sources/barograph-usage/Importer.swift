@@ -198,6 +198,7 @@ enum Importer {
         var sent = 0                  // pieces VictoriaMetrics accepted
         var digests: [String]? = []   // what each accepted piece held, to see if the files changed since
         var ends: [String: Int]?      // how far the first try read each file: later tries read the same
+        var handoverFrom: Double?     // where the first try handed over: later tries compute the same pieces
     }
 
     /// A short fingerprint of a piece (FNV-1a): whether a try computed the same piece again.
@@ -302,7 +303,9 @@ enum Importer {
         let reader = SessionReader(claudeDir: claudeDir, statePath: statePath, usage: usage, clock: { log.now })
         reader.importing = log
         if let birthTime { reader.birthTime = birthTime }
-        log.handoverFrom = reader.hasLiveState ? min(log.recordedFrom, log.until) : log.until
+        // Fixed on the first try: a later one finds the state the first handed over.
+        log.handoverFrom = pending.handoverFrom ?? (reader.hasLiveState ? min(log.recordedFrom, log.until) : log.until)
+        pending.handoverFrom = log.handoverFrom
         // Handed over on an earlier try, even if that try could not note it.
         if reader.handedOver(at: pending.until) { pending.adopted = true }
 
@@ -389,7 +392,9 @@ enum Importer {
         // Always through a temporary file: a write that fails half-way never leaves a
         // progress file that cannot be read, which would stop the import for good.
         let tmp = path + ".tmp"
-        let fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        // A fresh file each time: one left by a crash may be a second name of the progress file.
+        _ = unlink(tmp)
+        let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return false }
         let ok = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == data.count
         close(fd)

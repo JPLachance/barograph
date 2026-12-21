@@ -587,7 +587,7 @@ final class SessionReader {
     /// followed them; the live reader's other session totals are kept.
     func adoptImport(files: [String: FileState], sessions: [String: SessionCost], sessionsAtEnd: [String: SessionCost] = [:],
                      at now: Double) -> Bool {
-        var sessions = sessions
+        var atEnd: [String: SessionCost] = [:]   // sessions of files replaced since
         let previous = liveBeforeImport?.sessions ?? [:]
         let previousFiles = liveBeforeImport?.files ?? [:]
         state = ReaderState(started: now)
@@ -605,7 +605,7 @@ final class SessionReader {
                 // it on from its end, so it may have counted what it holds: from the import's
                 // end, with its session's totals there.
                 let parts = rel.split(separator: "/")
-                if parts.count == 2, let end = sessionsAtEnd[String(parts[1].dropLast(6))] { sessions[String(parts[1].dropLast(6))] = end }
+                if parts.count == 2, let end = sessionsAtEnd[String(parts[1].dropLast(6))] { atEnd[String(parts[1].dropLast(6))] = end }
             } else {
                 // A file it did not know: from its first line barograph had not recorded
                 // (where the import stopped counting), with the session totals the import had there.
@@ -616,7 +616,7 @@ final class SessionReader {
             if !f.since.isFinite { f.since = min(importing?.handoverFrom ?? now, now) }
             state.files[rel] = f
         }
-        state.sessions = sessions.merging(previous) { _, live in live }
+        state.sessions = sessions.merging(previous) { _, live in live }.merging(atEnd) { _, end in end }
         dirty = true
         firstScan = false
         return save()
