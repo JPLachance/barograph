@@ -16,7 +16,7 @@ import Foundation
 // tool names only.
 // Without a source it stays idle. It runs as the user, never as root.
 
-let version = "0.1.0"
+let version = "0.2.0"
 logName = "barograph-usage"
 
 struct Options {
