@@ -59,7 +59,7 @@ final class UsageStore {
         var minutes: [Int64] = []
         var values: [Double] = []   // counters: change in that minute; gauges: last value
         var gauge = false
-        var newest: [Int: Int64] = [:]   // gauges past the limit: the latest minute a slot's value came from
+        var at: [Double] = []   // gauges: the time of each kept value (files come in any order, so the latest wins)
     }
     private var history: [Key: Trace]?
     private var historyPoints = 0
@@ -77,22 +77,22 @@ final class UsageStore {
         guard history != nil else { return }
         let minute = Int64((now / Self.historyStep).rounded(.down))
         var t = history![key] ?? Trace(gauge: gauge)
-        if let last = t.minutes.last, last == minute, t.newest[t.minutes.count - 1] == nil {
-            t.values[t.values.count - 1] = gauge ? value : t.values[t.values.count - 1] + value
+        // A gauge's value replaces a kept one only if it is newer, to the second:
+        // files come in any order, so an older value can arrive after a newer one.
+        func keep(_ i: Int) {
+            if !gauge { t.values[i] += value } else if now >= t.at[i] { t.values[i] = value; t.at[i] = now }
+        }
+        if let last = t.minutes.last, last == minute {
+            keep(t.minutes.count - 1)
         } else if historyPoints < historyLimit || t.minutes.isEmpty {
             t.minutes.append(minute)
             t.values.append(value)
+            if gauge { t.at.append(now) }
             historyPoints += 1
         } else {
             // Past the limit (files come in any order, so search the series' minutes).
             historyCoarsened += 1
-            let slot = Self.nearestSlot(t.minutes, minute)
-            if !gauge {
-                t.values[slot] += value
-            } else if minute >= t.newest[slot] ?? t.minutes[slot] {   // an older value never replaces a newer one
-                t.values[slot] = value
-                t.newest[slot] = minute
-            }
+            keep(Self.nearestSlot(t.minutes, minute))
         }
         history![key] = t
     }
@@ -126,8 +126,10 @@ final class UsageStore {
             var it = key.labels.makeIterator()
             while let k = it.next(), let v = it.next() { pairs.append((k, v)) }
             // Files are read one after another, so a series' minutes come out of order.
+            // A gauge's minute seen twice keeps its latest value (by time, not by order of reading).
             var merged: [(Int64, Double)] = []
-            for (m, v) in zip(t.minutes, t.values).sorted(by: { $0.0 < $1.0 }) {
+            let order = t.minutes.indices.sorted { (t.minutes[$0], t.gauge ? t.at[$0] : 0, $0) < (t.minutes[$1], t.gauge ? t.at[$1] : 0, $1) }
+            for (m, v) in order.map({ (t.minutes[$0], t.values[$0]) }) {
                 if let last = merged.last, last.0 == m {
                     merged[merged.count - 1].1 = t.gauge ? v : last.1 + v
                 } else {

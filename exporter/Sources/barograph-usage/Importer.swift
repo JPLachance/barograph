@@ -170,6 +170,9 @@ final class ImportLog {
 ///   marks it done.
 enum Importer {
     static let chunkBytes = 4 << 20
+    /// The largest progress file read back: room for the read limit of every file
+    /// the reader lists (50,000, up to about 1 KiB each) and a fingerprint per piece.
+    static let maxPendingBytes = 64 << 20
 
     struct Outcome { var files = 0, sessions = 0, requests = 0, series = 0, samples = 0; var first: Double?; var last: Double?; var gaveUp = false }
 
@@ -207,8 +210,8 @@ enum Importer {
             guard let p = readPending(pendingPath) else {
                 // Not knowing what was sent, sending more could count it twice: give up for good, and say so.
                 log("import: cannot read \(pendingPath); the import stops here, and history it had not sent yet stays out")
-                _ = writeMarker(markerPath, outcome: Outcome(gaveUp: true), now: now)
-                unlink(pendingPath)
+                // Without the marker, the progress file is what stops a fresh import from sending it all again.
+                if writeMarker(markerPath, outcome: Outcome(gaveUp: true), now: now) { unlink(pendingPath) }
                 return 1
             }
             pending = p
@@ -354,7 +357,7 @@ enum Importer {
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = stat()
-        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid(), st.st_size < 16 << 20 else { return nil }
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid(), st.st_size < maxPendingBytes else { return nil }
         var buffer = [UInt8](repeating: 0, count: Int(st.st_size))
         guard read(fd, &buffer, buffer.count) == buffer.count,
               let p = try? JSONDecoder().decode(Pending.self, from: Data(buffer)), p.until.isFinite, p.sent >= 0 else { return nil }
@@ -364,7 +367,8 @@ enum Importer {
     /// Writes `pending` through a temporary file: the first time linked into place (never over
     /// a file already there), later renamed over it; never through a link.
     private static func writeFile(_ path: String, _ pending: Pending, create: Bool) -> Bool {
-        guard let data = try? JSONEncoder().encode(pending) else { return false }
+        // Never more than a later try reads back: that would stop the import for good.
+        guard let data = try? JSONEncoder().encode(pending), data.count < maxPendingBytes else { return false }
         // Always through a temporary file: a write that fails half-way never leaves a
         // progress file that cannot be read, which would stop the import for good.
         let tmp = path + ".tmp"

@@ -349,7 +349,80 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         #expect(samples(bodies, "x_total", [:]).map { [$0.0, $0.1] } == [[540, 0], [600, 3], [1140, 3], [1200, 4], [1200.001, 0]])
         #expect(samples(bodies, "y_total", [:]).map { [$0.0, $0.1] } == [[840, 0], [900, 1], [900.001, 0]])
         #expect(samples(bodies, "g", [:]).map { [$0.0, $0.1] } == [[600, 9]])
-        #expect(store.historyCoarsened == 4)
+        #expect(store.historyCoarsened == 3)   // the gauge read late lands in its own minute
+    }
+
+    @Test func aGaugeKeepsItsLatestValueWhateverTheOrderOfReading() {
+        let store = UsageStore()
+        store.keepHistory()
+        store.set("h", [("k", "v")], 5, now: 650)
+        store.set("h", [("k", "v")], 3, now: 620)   // older, same minute, read later
+        store.set("j", [("k", "v")], 5, now: 630)
+        store.set("j", [("k", "v")], 1, now: 720)
+        store.set("j", [("k", "v")], 3, now: 610)   // older, a minute already kept but not the last
+        var bodies: [String] = []
+        store.writeHistory(chunkBytes: 1 << 20) { bodies.append($0.body); return true }
+        #expect(samples(bodies, "h", [:]).map { [$0.0, $0.1] } == [[600, 5]])
+        #expect(samples(bodies, "j", [:]).map { [$0.0, $0.1] } == [[600, 5], [720, 1]])
+    }
+
+    @Test func aSessionTheLiveReaderNeverTrackedGoesOnFromTheImportsTotals() {
+        let fake = FakeClaude()
+        let t0 = fake.now
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5), costState(["claude-opus-5-5": 30])])
+        fake.now += 100
+        let agent = fake.reader(ClaudeUsage())
+        agent.scan()   // first run: the file is read from its end, its session not tracked
+        fake.now += 60
+        var bodies: [String] = []
+        let (_, ok) = runImport(fake, usageBefore: t0 + 100, contextBefore: t0 + 100, now: fake.now) { bodies.append($0); return true }
+        #expect(ok)
+        #expect(samples(bodies, "claude_cost_usd_total", ["model": "claude-opus-5-5"]).last(where: { $0.1 > 0 })?.1 == 30)
+        fake.append("s1-aaaaaaaa.jsonl", [costState(["claude-opus-5-5": 30.5])])   // resumed
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_cost_usd_total", opus) == 0.5)
+    }
+
+    @Test func aFileReplacedSinceTheLiveReaderReadItIsNotReadAgain() {
+        let fake = FakeClaude()
+        let t0 = fake.now
+        let agent = fake.reader(ClaudeUsage())
+        agent.scan()
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 5)])
+        fake.now += 60
+        agent.scan()   // counted msg_1
+        // Rewritten with the same content as another file (a restore, an atomic rewrite).
+        let path = fake.project + "/s1-aaaaaaaa.jsonl"
+        let copy = path + ".new"
+        #expect((try? FileManager.default.copyItem(atPath: path, toPath: copy)) != nil)
+        #expect(rename(copy, path) == 0)
+        let (_, ok) = runImport(fake, usageBefore: t0 - 100, contextBefore: t0 - 100, now: fake.now + 30) { _ in true }
+        #expect(ok)
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == nil)
+    }
+
+    @Test func anUnreadableLineTakesNoTimeFromAnotherFile() {
+        let fake = FakeClaude()
+        let t0 = fake.now
+        fake.reader(ClaudeUsage()).scan()   // a live reader with a state
+        fake.now += 100   // recorded from here on
+        fake.append("a-aaaaaaaa.jsonl", [fake.assistant(id: "msg_a", output: 3)])
+        fake.now = t0
+        _ = FileManager.default.createFile(atPath: fake.project + "/b-aaaaaaaa.jsonl", contents: nil)
+        fake.appendRaw("b-aaaaaaaa.jsonl", "{\"type\": \"assistant\", cut\n")
+        fake.append("b-aaaaaaaa.jsonl", [fake.assistant(id: "msg_old", output: 7)])
+        var bodies: [String] = []
+        let (_, ok) = runImport(fake, usageBefore: t0 + 50, contextBefore: t0 + 50, now: t0 + 200, birthTime: { _ in nil }) {
+            bodies.append($0); return true
+        }
+        #expect(ok)
+        #expect(samples(bodies, "claude_tokens_total", ["type": "output"]).last(where: { $0.1 > 0 })?.1 == 7)
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 3)
     }
 
     @Test func pastTheCostLimitTheLiveReaderGoesOnFromTheFinalTotals() {

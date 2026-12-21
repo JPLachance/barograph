@@ -61,7 +61,11 @@ final class SessionReader {
     private let tailReplayBytes: Int
 
     /// Set while importing past sessions (`barograph claude import`).
-    var importing: ImportLog?
+    var importing: ImportLog? {
+        // What the live reader had saved, before the import's reading changes the state.
+        didSet { if importing != nil, liveBeforeImport == nil, !firstScan { liveBeforeImport = state } }
+    }
+    private var liveBeforeImport: ReaderState?
     /// When a file was created (copied history is older); nil where unknown. Tests replace it.
     var birthTime: (stat) -> Double? = SessionReader.birthTime
     private var importStart: String?
@@ -293,6 +297,7 @@ final class SessionReader {
     }
 
     private func line(_ bytes: ArraySlice<UInt8>, rel: String, file: FileState, replaying: Bool = false) {
+        if !replaying { importing?.lineAt = nil }   // set below only from this line's own time
         guard let obj = (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any] else {
             return replaying ? () : count("unparsed")
         }
@@ -577,21 +582,26 @@ final class SessionReader {
     /// (Claude Code's first totals are all new), unless the live reader already
     /// followed them; the live reader's other session totals are kept.
     func adoptImport(files: [String: FileState], sessions: [String: SessionCost], at now: Double) -> Bool {
-        let previous = firstScan ? [:] : state.sessions
-        let previousFiles = firstScan ? [:] : state.files
+        let previous = liveBeforeImport?.sessions ?? [:]
+        let previousFiles = liveBeforeImport?.files ?? [:]
         state = ReaderState(started: now)
         for (rel, f) in files {
             // A file the live reader was reading: it goes on exactly where it was, as
             // after any restart (offset, copied-history time, its session totals below),
             // since the import counted only what came before barograph recorded.
-            if let p = previousFiles[rel], p.dev == f.dev, p.ino == f.ino {
-                state.files[rel] = p
-                continue
-            }
-            // Any other file: from its first line barograph had not recorded (where the
-            // import stopped counting), with the session totals the import had there.
             var f = f
-            f.offset = importHandover[rel] ?? f.offset
+            if let p = previousFiles[rel] {
+                if p.dev == f.dev, p.ino == f.ino {
+                    state.files[rel] = p
+                    continue
+                }
+                // Replaced since (same path, another file): the live reader would have read
+                // it on from its end, so it may have counted what it holds: from the import's end.
+            } else {
+                // A file it did not know: from its first line barograph had not recorded
+                // (where the import stopped counting), with the session totals the import had there.
+                f.offset = importHandover[rel] ?? f.offset
+            }
             // Lines older than the file are copied history; without its birth time, the
             // hand-over line's time (no later line is copied history then).
             if !f.since.isFinite { f.since = min(importing?.handoverFrom ?? now, now) }
