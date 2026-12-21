@@ -6,9 +6,12 @@ import Glibc
 import Foundation
 
 /// Reads Claude Code's session files (`~/.claude/projects/<project>/<session>.jsonl`
-/// and their `subagents/` files) for Macs where a company already collects
-/// Claude Code's telemetry: barograph then changes no Claude Code setting and
-/// runs side by side with the company's collector.
+/// and their `subagents/` files). With the `sessions` source (Macs where a
+/// company already collects Claude Code's telemetry) it records everything
+/// from them: barograph then changes no Claude Code setting and runs side by
+/// side with the company's collector. With the `otlp` source it records only
+/// what the export does not carry: what each request was made of
+/// (`ContextTracker`).
 ///
 /// The files hold whole conversations, and any secret a tool printed. The reader
 /// keeps only numbers (tokens, cost, durations, sizes) and names (model, tool,
@@ -28,8 +31,22 @@ final class SessionReader {
     /// Lines older than this before a file was first seen are copies of earlier
     /// sessions (a forked session starts with its parent's history): skipped.
     static let copiedHistorySlack: Double = 300
+    /// After a restart, a file being written is read again up to where the
+    /// reader was, to rebuild what its requests carry (nothing is counted
+    /// twice). Bigger files, or more per scan, are not.
+    static let maxReplayBytes = 256 << 20
+    static let maxReplayBytesPerScan = 512 << 20
+    /// A bigger file is read again over its last part only: enough for the
+    /// responses still being written and the tool calls still waiting for a
+    /// result, so nothing is counted twice or missed (the context it rebuilds
+    /// may be partial, and its requests say so).
+    static let maxTailReplayBytes = 16 << 20
+
+    enum Mode { case everything, contextOnly }
 
     let root: String
+    let mode: Mode
+    let tracker: ContextTracker
     private let statePath: String
     private let usage: ClaudeUsage
     private let projects: Projects
@@ -37,6 +54,9 @@ final class SessionReader {
     private var state: ReaderState
     private var dirty = false
     private var firstScan = false   // no saved state: files that exist now are read from their end
+    private var replayBudget = 0
+    private let replayLimit: Int
+    private let tailReplayBytes: Int
 
     // Not saved: needed only for the lines being read now.
     private var countedTokens: [String: [Double]] = [:]   // message id -> tokens already counted
@@ -63,9 +83,14 @@ final class SessionReader {
         var sessions: [String: SessionCost] = [:]
     }
 
-    init(claudeDir: String, statePath: String, usage: ClaudeUsage, home: String = NSHomeDirectory(),
-         clock: @escaping () -> Double = { Date().timeIntervalSince1970 }) {
+    init(claudeDir: String, statePath: String, usage: ClaudeUsage, mode: Mode = .everything, home: String = NSHomeDirectory(),
+         clock: @escaping () -> Double = { Date().timeIntervalSince1970 },
+         replayLimit: Int = SessionReader.maxReplayBytes, tailReplayBytes: Int = SessionReader.maxTailReplayBytes) {
         root = claudeDir + "/projects"
+        self.replayLimit = min(replayLimit, Self.maxReplayBytes)
+        self.tailReplayBytes = min(tailReplayBytes, Self.maxTailReplayBytes)
+        self.mode = mode
+        tracker = ContextTracker(usage: usage)
         self.statePath = statePath
         self.usage = usage
         self.clock = clock
@@ -85,6 +110,7 @@ final class SessionReader {
         let now = clock()
         let firstRun = firstScan
         firstScan = false
+        replayBudget = Self.maxReplayBytesPerScan
         var seen = Set<String>()
         for rel in listFiles() {
             seen.insert(rel)
@@ -92,8 +118,10 @@ final class SessionReader {
         }
         for rel in state.files.keys where !seen.contains(rel) {
             state.files[rel] = nil
+            tracker.forget(rel)
             dirty = true
         }
+        tracker.trim(now: now)
         for (id, s) in state.sessions where now - s.seen > 40 * 86400 {
             state.sessions[id] = nil
             dirty = true
@@ -145,6 +173,7 @@ final class SessionReader {
         } else if let known = state.files[rel] {
             // Replaced or truncated: read on from its end rather than count anything twice.
             state.files[rel] = FileState(dev: dev, ino: ino, offset: size, since: known.since)
+            tracker.forget(rel)
             dirty = true
             return
         } else {
@@ -152,9 +181,18 @@ final class SessionReader {
             // a new one (a new session) from its start.
             let fromStart = !firstRun
             file = FileState(dev: dev, ino: ino, offset: fromStart ? 0 : size, since: now)
-            if fromStart { started(rel, now: now) }
+            if fromStart, mode == .everything { started(rel, now: now) }
             state.files[rel] = file
             dirty = true
+        }
+
+        if file.offset < size, file.offset > 0, !tracker.hasLedger(rel) {
+            let from = file.offset <= replayLimit ? 0 : file.offset - tailReplayBytes
+            // Over this scan's budget: the file waits for the next scan rather than
+            // be read without what came before.
+            guard file.offset - from <= replayBudget else { return }
+            replayBudget -= file.offset - from
+            replay(fd, rel: rel, from: from, upTo: file.offset, file: file)
         }
 
         var reads = 0
@@ -189,6 +227,41 @@ final class SessionReader {
         }
     }
 
+    /// Reads a file's lines from `start` up to `end` again, counting nothing. From
+    /// the middle of a file, the first (partial) line is skipped.
+    /// Whether the byte before `offset` ends a line.
+    static func lineStartsAt(_ fd: Int32, _ offset: Int) -> Bool {
+        var byte: UInt8 = 0
+        return pread(fd, &byte, 1, off_t(offset - 1)) == 1 && byte == 10
+    }
+
+    private func replay(_ fd: Int32, rel: String, from start: Int, upTo end: Int, file: FileState) {
+        var offset = start
+        // Mid-file, skip to the next line, unless the start already is a line's start.
+        var skipping = start > 0 && !Self.lineStartsAt(fd, start)
+        while offset < end {
+            let want = min(end - offset, Self.maxLineBytes)
+            var buffer = [UInt8](repeating: 0, count: want)
+            let n = buffer.withUnsafeMutableBytes { pread(fd, $0.baseAddress, want, off_t(offset)) }
+            guard n > 0 else { return }
+            var pos = 0
+            if skipping {
+                guard let nl = buffer[0..<n].firstIndex(of: 10) else { offset += n; continue }
+                pos = nl + 1
+                skipping = false
+            }
+            while let nl = buffer[pos..<n].firstIndex(of: 10) {
+                if nl > pos { autoreleasepool { line(buffer[pos..<nl], rel: rel, file: file, replaying: true) } }
+                pos = nl + 1
+            }
+            if pos == 0 || n - pos >= Self.maxLineBytes {
+                skipping = true
+                pos = n
+            }
+            offset += pos
+        }
+    }
+
     // MARK: - Lines
 
     private func started(_ rel: String, now: Double) {
@@ -206,9 +279,9 @@ final class SessionReader {
         usage.store.add("claude_reader_lines_total", [("result", result)], 1, now: clock())
     }
 
-    private func line(_ bytes: ArraySlice<UInt8>, rel: String, file: FileState) {
+    private func line(_ bytes: ArraySlice<UInt8>, rel: String, file: FileState, replaying: Bool = false) {
         guard let obj = (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [String: Any] else {
-            return count("unparsed")
+            return replaying ? () : count("unparsed")
         }
         let parts = rel.split(separator: "/")
         let subagent = parts.count > 2
@@ -216,9 +289,28 @@ final class SessionReader {
         let fileSession = subagent ? String(parts[1]) : String(parts[1].dropLast(6))
         let session = (obj["sessionId"] as? String) ?? fileSession
         let at = (obj["timestamp"] as? String).flatMap(Self.parseTime)
-        if let at, at < file.since - Self.copiedHistorySlack { return count("ignored") }
+        let copied = at.map { $0 < file.since - Self.copiedHistorySlack } ?? false
+        // Copied history is part of what later requests carry: the ledger gets it, nothing is counted.
+        let understood = tracker.line(obj, file: rel, subagent: subagent, session: session, project: project,
+                                      emit: !copied && !replaying, now: clock())
+        let type = obj["type"] as? String
+        if replaying {
+            // What was counted before the restart, so a response's later lines and
+            // the results of its tool calls still count once.
+            if mode == .everything, !copied, type == "assistant" {
+                _ = assistant(obj, session: session, project: project, subagent: subagent, at: at, counting: false)
+            } else if mode == .everything, !copied, type == "user" {
+                _ = user(obj, subagent: subagent, at: at, counting: false)
+            }
+            return
+        }
+        if copied { return count("ignored") }
+        if ["attachment", "api-request", "api-request-shape"].contains(type) || mode == .contextOnly {
+            let used = ["assistant", "user", "attachment", "api-request", "api-request-shape"].contains(type)
+            return count(!understood ? "unexpected" : used ? "used" : "ignored")
+        }
 
-        switch obj["type"] as? String {
+        switch type {
         case "assistant":
             count(assistant(obj, session: session, project: project, subagent: subagent, at: at) ? "used" : "unexpected")
         case "user":
@@ -237,12 +329,13 @@ final class SessionReader {
         }
     }
 
-    private func assistant(_ obj: [String: Any], session: String, project: String, subagent: Bool, at: Double?) -> Bool {
+    private func assistant(_ obj: [String: Any], session: String, project: String, subagent: Bool, at: Double?,
+                           counting: Bool = true) -> Bool {
         guard let msg = obj["message"] as? [String: Any] else { return false }
         let raw = msg["model"] as? String
         let model = raw == "<synthetic>" ? "none" : UsageStore.clean(raw)
         if obj["isApiErrorMessage"] as? Bool == true {
-            usage.apiError(model: model, status: Self.text(obj["apiErrorStatus"]))
+            if counting { usage.apiError(model: model, status: Self.text(obj["apiErrorStatus"])) }
             return true
         }
         guard let u = msg["usage"] as? [String: Any], let id = (msg["id"] as? String) ?? (obj["requestId"] as? String) else {
@@ -262,12 +355,12 @@ final class SessionReader {
         let before = countedTokens[id]
         if before == nil {
             if countedTokens.count >= Self.maxRemembered { countedTokens.removeAll() }
-            usage.apiRequest(model: model, source: a.source, outcome: "ok", seconds: nil, ttft: nil)
+            if counting { usage.apiRequest(model: model, source: a.source, outcome: "ok", seconds: nil, ttft: nil) }
         }
         let types = ["input", "output", "cacheRead", "cacheCreation"]
         var counted = before ?? [0, 0, 0, 0]
         for k in 0..<4 where current[k] > counted[k] {
-            usage.tokens(a, type: types[k], current[k] - counted[k], session: session, project: project)
+            if counting { usage.tokens(a, type: types[k], current[k] - counted[k], session: session, project: project) }
             counted[k] = current[k]
         }
         countedTokens[id] = counted
@@ -279,19 +372,19 @@ final class SessionReader {
         return true
     }
 
-    private func user(_ obj: [String: Any], subagent: Bool, at: Double?) -> Bool {
+    private func user(_ obj: [String: Any], subagent: Bool, at: Double?, counting: Bool = true) -> Bool {
         guard let msg = obj["message"] as? [String: Any] else { return false }
         let content = msg["content"]
         let blocks = content as? [[String: Any]] ?? []
         let results = blocks.filter { $0["type"] as? String == "tool_result" }
         for block in results {
-            guard let id = block["tool_use_id"] as? String, let tool = pendingTools.removeValue(forKey: id) else { continue }
+            guard let id = block["tool_use_id"] as? String, let tool = pendingTools.removeValue(forKey: id), counting else { continue }
             let seconds = at.flatMap { end in tool.start.map { max(0, end - $0) } }
             usage.toolCall(tool: tool.name, ok: block["is_error"] as? Bool != true, seconds: seconds,
                            resultBytes: Self.size(block["content"]), inputBytes: nil)
         }
         let typed = content is String || (results.isEmpty && blocks.contains { $0["type"] as? String == "text" })
-        if typed, !subagent, obj["isSidechain"] as? Bool != true, obj["isMeta"] as? Bool != true,
+        if counting, typed, !subagent, obj["isSidechain"] as? Bool != true, obj["isMeta"] as? Bool != true,
            obj["isCompactSummary"] as? Bool != true, !Self.isCommandOutput(content) {
             usage.prompt()
         }
@@ -362,7 +455,12 @@ final class SessionReader {
     }
 
     static func num(_ v: Any?) -> Double? {
-        if let n = v as? NSNumber, !(v is Bool) { let d = n.doubleValue; return d.isFinite && d >= 0 ? d : nil }
+        // JSON true and false are NSNumbers too; refuse those by their type, never with
+        // `is Bool`, which also lets the numbers 0 and 1 through as Bool.
+        if let n = v as? NSNumber, n.objCType.pointee != CChar(UInt8(ascii: "c")) {
+            let d = n.doubleValue
+            return d.isFinite && d >= 0 ? d : nil
+        }
         if let s = v as? String { return ClaudeUsage.number(s) }
         return nil
     }

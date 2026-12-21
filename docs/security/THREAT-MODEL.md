@@ -165,8 +165,9 @@ Status: **fixed** = changed in this review and guarded by tests;
 
 An opt-in user agent with two sources: an OTLP/HTTP receiver on `127.0.0.1:14318`
 for Claude Code's OpenTelemetry export, or a reader of Claude Code's session
-files. It is barograph's own code (dependency-free Swift), so Telegraf keeps no
-listener (T3).
+files. With either source it also reads the session files for what each request
+carried (system prompt, tool definitions, history, tool results). It is
+barograph's own code (dependency-free Swift), so Telegraf keeps no listener (T3).
 
 | # | Threat | Now |
 |---|---|---|
@@ -183,6 +184,7 @@ listener (T3).
 | O11 | The agent runs as root, or pushes off the Mac | **fixed**: it refuses root; its push target must be loopback (no `--allow-remote-push`); it reuses the exporter's push (E2) and password-file rules (E3) |
 | O12 | The token on a command line | **fixed**: only `--otlp-token-file`; CI forbids `--otlp-token` in scripts |
 | O13 | Another account squats `127.0.0.1:14318` while the agent is down and receives Claude Code's export | **accepted**: it learns token counts, costs and tool names, and the token, which only writes Claude Code usage. Same class as V7 |
+| O15 | **Whole conversations pass through the agent with either source**: to split each request into what it carried, the session-file reader now also runs with the OpenTelemetry source, so prompts, code, tool output and secrets in them are parsed by `barograph-usage` | **fixed**: each line becomes a few (category, tool, size) numbers and its text is dropped at once; the per-line ledger and the summary of each request's tool list hold numbers only (an invariant fails on any `String` in them), live in memory only (an invariant forbids file writes in that code) and are bounded (100,000 lines per file; 300,000 entries in all, counting request shapes, responses and tool uses with the lines; 4,000 tool names; 64 tool lists of at most 4,096 tools; ids and hashes over 128 bytes are not kept; files idle for a day are dropped); after a restart a file being written is read again up to where the reader was, at most 256 MiB per file (a bigger one over its last 16 MiB) and 512 MiB per scan, a file over the scan's budget waiting for the next; labels are categories, billing kinds, size bands, models, tool and MCP server names (O6, O7); tests plant secrets in every kind of line and check that none reaches the metrics. **accepted**: a program running as you can write a session file and skew these numbers, as it can Claude Code's own files (O3) |
 | O14 | Claude Code usage comes back on without asking after an uninstall | **fixed**: collecting it is opt-in, and `uninstall` deletes the marker that names its source (and the reader's offsets), as `barograph claude disable` does, so a later `install` leaves it off |
 
 ## Security regression tests

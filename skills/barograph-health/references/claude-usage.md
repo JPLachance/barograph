@@ -40,6 +40,32 @@ what should change". Read this before turning its flags into advice. Each flag's
   split is unreliable for that window (a flag says so); use the totals.
 - **Coverage.** `hours_covered` below the window means usage was turned on inside
   it: don't call a week's total low when only a day was recorded.
+- **What requests carried** (`context`, `levers`, `tool_costs`, `unused_tools`,
+  `servers`) comes from the session files with either source. Each request's
+  tokens are exact; how they split between parts (system prompt, tool definitions,
+  lists, memory files, your messages, Claude's replies and thinking, tool calls,
+  tool results) is estimated from each part's size and scaled to the exact total.
+  `split_estimated_within_10pct` says how often the estimate was already that close;
+  `requests_seen_whole` below about 0.7 means many requests began before barograph
+  did (their missing part is `not_in_session_files`). Dollars use each model's own
+  rate in the window (its cost over its priced tokens); tool rows use the window's
+  average rate, since tool series carry no model. Cost Claude Code recorded without
+  a model (`cost_without_model_usd`) is shared over every priced token; a model with
+  cost but no requests seen in the window stays out of the split, so
+  `spend_covered_usd` is then below the spend. `tokens_split_share` is the share
+  of all reported tokens the split covers: below about 0.8 (a flag says so), the
+  dollars by part, lever and tool scale what was split up to the whole spend, so
+  quote shares rather than dollars.
+- **Levers are upper bounds, and they overlap.** `at_stake_usd` is the spend a
+  change acts on, not what it saves: a big tool result in a long conversation counts
+  under both "start fresh" and "tool output". Rank advice by it, and say "up to".
+- **Priced tokens** weigh each token by its price relative to uncached input of the
+  same model: cache reads 0.1, 5-minute cache writes 1.25, 1-hour writes 2, output 5.
+- **Always on** for a tool is its definition (when loaded up front), its line in
+  the list of tools found on demand, and an MCP server's instructions: paid on every
+  request whether Claude calls the tool or not. With tool search on (the default),
+  MCP tools and some built-in tools are deferred: only their list line is sent until
+  Claude searches for them, so "unused" costs little per tool but adds up per server.
 - **Incomplete reports.** When `incomplete` is set, some queries to
   VictoriaMetrics failed and their numbers are missing or too low: say so, and
   draw no conclusion from a zero until a rerun completes.
@@ -62,6 +88,14 @@ All are counters (read with `increase()`) unless named otherwise. Prefix
 | `prompts_total`, `sessions_total` | (none), start_type |
 | `compactions_total`, `compaction_tokens_total` | trigger (auto, manual), phase (before, after) |
 | `subagent_runs_total`, `subagent_tool_uses_total`, `subagent_seconds_total` | agent |
+| `request_tokens_total` | category (what the tokens carried), kind (cache_read, cache_write, cache_rewrite, input, output), model, source |
+| `priced_tokens_total` | category, model, source, size (under_50k, 50k_100k, 100k_200k, over_200k: the request's context) |
+| `priced_tokens_by_kind_total` | kind, model, source |
+| `tool_tokens_total`, `tool_priced_tokens_total` | tool, server (`builtin` or the MCP server), part (definition, listing, instructions, call, result) |
+| `tool_offered_total` / `tool_uses_total` | tool, server, state (loaded, deferred) / tool, server: requests that offered the tool / calls Claude made |
+| `context_requests_total` | model, source, size, coverage (full, partial, no_shape) |
+| `context_estimate_ratio` | histogram: estimated over exact size of a request, before scaling |
+| `session_context_tokens` (gauge) | session, project: the latest request's size, while the session is active |
 | `collector_info` (gauge) | source, version |
 | `series_folded_total` | (none): samples counted under `_other` past the series caps |
 
@@ -76,6 +110,40 @@ how much usage a lever applies to, not how much it saves. Sources:
 [prompt caching](https://code.claude.com/docs/en/prompt-caching),
 [settings](https://code.claude.com/docs/en/settings-reference),
 [environment variables](https://code.claude.com/docs/en/env-vars).
+
+### levers (what requests carried)
+
+The report's `levers` list each change with the dollars it touches. For each:
+
+- **Start fresh between tasks**: `/clear` when switching to unrelated work
+  (`/clear <name>`, `/resume` to come back); `/compact <focus>` when one task runs
+  long. Past 100k tokens every reply re-reads everything before it.
+- **Remove tools and MCP servers never called** (`unused_tools`): each entry's
+  `deny` is the exact rule for `permissions.deny` in Claude Code's `settings.json`
+  (`~/.claude`, or `$CLAUDE_CONFIG_DIR`; the lever's `how` names the file)
+  (`"deny": ["WebFetch", "mcp__github"]`). The list stays empty while any request
+  in the window was not seen whole (the lever's `why` says how many): one seen in
+  part may have called a tool that would look unused. An MCP server none of whose tools was
+  called is one entry, `mcp__<server>`, instructions included (or disable it in
+  `/mcp`); otherwise the tools themselves are listed. A tool counts as called when
+  it was used in the window or its calls are still in the conversations the
+  window's requests carried (`called` in `tool_costs`; `uses` 0 then means "called
+  before the window"). Core tools (Bash, Read, Edit, Write, Glob, Grep, ToolSearch)
+  and the Claude desktop app's own servers (`ccd_...`, the app needs them) are
+  never listed. The desktop app names claude.ai connectors by an id; the report
+  folds such a server into the `claude_ai_<Name>` server with the same tools, and
+  never suggests an id it can't match. A server entry's `what` names a few of its tools, which tells
+  which server a name made of an id is. Denying rebuilds the cache once. Check over a week before
+  advising: a tool needed once a month still earns its place if it is cheap.
+- **Keep big tool output out of the conversation**: see "tool output" below; the
+  `tool_costs` rows with the largest `results_usd` say which tools.
+- **Avoid cache re-writes**: see "cache" below. `cache_rewrite` is context the
+  cache had held, written again.
+- **Think less on routine work** and **Pick the model for subagents**: see
+  "effort and model" and "subagents" below.
+- **Trim always-on instructions**: CLAUDE.md and memory files, the skill and agent
+  lists, MCP servers' instructions and Claude Code's reminders ride along in every
+  request; uninstall skills, plugins and agents you don't use, and keep CLAUDE.md short.
 
 ### cache
 

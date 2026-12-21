@@ -227,13 +227,27 @@ require $US/OTLPServer.swift 'static let maxConnections = 16' "unbounded threads
 require $US/Protobuf.swift 'static let maxItems = 100_000' "a small request decodes into hundreds of megabytes"
 require $US/Protobuf.swift 'guard left >= 0 else { throw ProtoError(reason: "too many items in one request") }' "a small request decodes into hundreds of megabytes"
 forbid $US/OTLPServer.swift 'Access-Control-Allow' "web pages could send data or read answers (CORS)"
-for f in $US/OTLPIngest.swift $US/ClaudeUsage.swift $US/SessionReader.swift; do
+for f in $US/OTLPIngest.swift $US/ClaudeUsage.swift $US/SessionReader.swift $US/ContextTracker.swift; do
   forbid "$f" '"(user\.(email|id|account_uuid|account_id)|organization\.id|prompt\.id|prompt|cwd|gitBranch)"' "personal data or content becomes labels kept for the retention period"
 done
 require $US/UsageStore.swift 'static let maxSeriesPerFamily = 2000' "attacker-chosen names (tools, MCP servers) create unbounded series"
 require $US/UsageStore.swift 'static let maxNewSessionsPerDay = 200' "a flood of session ids creates unbounded series"
 require $US/SessionReader.swift 'open(root + "/" + rel, O_RDONLY | O_NOFOLLOW' "a link in Claude Code's folder makes it read any file"
 require $US/SessionReader.swift '(st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid() else { return }' "it reads files another account planted"
+# What requests carried (ContextTracker): read with either source, so whole
+# conversations pass through it; it keeps sizes and tool names, in memory only.
+CT=$US/ContextTracker.swift
+ledger="$(awk '/struct Part \{/,/struct Response \{/' "$CT" | sed '$d')"
+[[ -n "$ledger" && "$ledger" != *String* ]] || bad "$CT: the ledger kept per line (Part, Node, Sums, Shape) must hold numbers only (conversation text kept in memory)"
+forbid "$CT" 'JSONEncoder|FileManager|FileHandle|fopen|O_WRONLY|O_CREAT' "the sizes and tool names of your conversations are written to disk"
+require "$CT" 'static let maxNodes = 300_000' "long sessions grow the agent's memory without bound"
+require "$CT" 'static let maxNames = 4000' "tool names from session files grow the agent's memory without bound"
+require "$CT" 'f.nodes.count + f.memos.count + f.totals.count + f.requestShapes.count + f.responses.count + f.toolUses.count' "request shapes, responses and tool uses kept per file escape the memory limit"
+require "$CT" 'static let maxKeyBytes = 128' "ids and hashes of any length from session files are kept in memory"
+require "$CT" 'static let maxToolsPerShape = 4096' "one request shape with millions of tools pins the agent's memory"
+require $US/SessionReader.swift 'static let maxReplayBytes = 256 << 20' "a restart re-reads gigabytes of session files"
+require $US/SessionReader.swift 'static let maxTailReplayBytes = 16 << 20' "a restart re-reads all of a session file too big to replay"
+require $US/SessionReader.swift 'guard file.offset - from <= replayBudget else { return }' "a restart re-reads more session data in one scan than its budget"
 CS=scripts/claude_settings.py
 require $CS 'OUR_KEYS = ("CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER", "OTEL_EXPORTER_OTLP_PROTOCOL", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS")' "barograph changes more of Claude Code's settings than its six keys"
 require $CS 'found = detect(claude_dir, port, root, environ, launchd)  # never take the export from another setup' "barograph silently takes Claude Code's export from a company collector"

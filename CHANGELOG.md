@@ -18,6 +18,13 @@ change is listed under **Changed**.
   another tool already collects that export; it never takes the export over.
   `barograph claude disable`, `barograph claude status`, and Claude Code checks in
   `barograph status` and `barograph doctor`.
+- What each Claude Code request carried, with either source: system prompt, tool
+  definitions per tool and MCP server, lists of tools, skills and agents, memory
+  files, your messages, Claude's replies, thinking and tool calls, tool results.
+  The Claude Code dashboard now opens with where every dollar went, the changes
+  that touch the most dollars, how big each conversation got, and every tool and
+  MCP server's cost next to its uses; `claude_report.py` gains the same `levers`,
+  `tool_costs`, `unused_tools` and `servers`. Sizes and tool names only, in memory.
 - Settings `BAROGRAPH_OTLP_PORT` and `BAROGRAPH_CLAUDE_DIR`.
 - The health check skill answers "where do my Claude Code tokens go?": a new
   read-only `claude_report.py` ranks spend and flags what to change, and

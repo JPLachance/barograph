@@ -157,6 +157,195 @@ class Report(unittest.TestCase):
         self.assertEqual([t["rejected"] for t in r["tools"]], [0, 12])
         self.assertTrue(any("WebFetch was refused 12 times" in f["finding"] for f in r["flags"]))
 
+    def test_request_makeup_becomes_dollars_and_levers(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 9.0), ({"model": "haiku"}, 1.0)], ("model",)))
+        # opus: 900k priced tokens for $9 ($0.00001 each); haiku: 500k for $1.
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "over_200k", "source": "main"}, 450e3),
+            ({"category": "tool_definitions", "model": "opus", "size": "over_200k", "source": "main"}, 150e3),
+            ({"category": "output_claude_thinking", "model": "opus", "size": "under_50k", "source": "main"}, 300e3),
+            ({"category": "tool_results", "model": "haiku", "size": "under_50k", "source": "subagent"}, 500e3)],
+            ("category", "model", "size", "source")))
+        a.update(inc("priced_tokens_by_kind_total", [({"kind": "cache_rewrite", "model": "opus"}, 90e3)], ("kind", "model")))
+        a.update(inc("context_requests_total", [({"coverage": "full"}, 100.0)], ("coverage",)))
+        a.update(inc("request_tokens_total", [({"model": "opus"}, 9.5e6)], ("model",)))
+        a.update(inc("tokens_total", [({"model": "opus"}, 10e6)], ("model",)))
+        a["sum by (category) (increase(%srequest_tokens_total{kind!=\"output\"}[%s]))" % (P, W)] = [
+            ({"category": "tool_definitions"}, 3e6), ({"category": "tool_results"}, 7e6)]
+        a.update(inc("tool_priced_tokens_total", [
+            ({"tool": "Bash", "server": "builtin", "part": "definition"}, 100e3),
+            ({"tool": "Bash", "server": "builtin", "part": "result"}, 200e3),
+            ({"tool": "Monitor", "server": "builtin", "part": "definition"}, 50e3),
+            ({"tool": "_server_instructions", "server": "shop", "part": "instructions"}, 40e3),
+            ({"tool": "mcp__shop__orders", "server": "shop", "part": "listing"}, 10e3),
+            # Called before the window: its call is still in the conversation.
+            ({"tool": "WebFetch", "server": "builtin", "part": "definition"}, 20e3),
+            ({"tool": "WebFetch", "server": "builtin", "part": "call"}, 1e3),
+            # Never called, but Claude Code needs it: never suggested.
+            ({"tool": "Read", "server": "builtin", "part": "definition"}, 30e3),
+            # The desktop app's own server: never suggested either.
+            ({"tool": "mcp__ccd_session__list", "server": "ccd_session", "part": "definition"}, 60e3),
+            ({"tool": "_server_instructions", "server": "ccd_session", "part": "instructions"}, 5e3)],
+            ("tool", "server", "part")))
+        a.update(inc("tool_uses_total", [({"tool": "Bash", "server": "builtin"}, 30.0)], ("tool", "server")))
+        r = run(a)
+        ctx = r["context"]
+        self.assertEqual(ctx["spend_covered_usd"], 10.0)
+        self.assertEqual(ctx["requests_seen_whole"], 1.0)
+        self.assertEqual(ctx["avg_tokens_sent_with_every_request"], 30000)
+        parts = {x["part"]: x["spend_usd"] for x in ctx["spend_by_part"]}
+        self.assertEqual(parts, {"tool_results": 5.5, "output_claude_thinking": 3.0, "tool_definitions": 1.5})
+        by = {x["change"]: x for x in r["levers"]}
+        self.assertEqual(by["Start fresh between tasks"]["at_stake_usd"], 4.5)   # opus tool results past 200k
+        self.assertEqual(by["Pick the model for subagents"]["at_stake_usd"], 1.0)
+        self.assertEqual(by["Avoid cache re-writes"]["at_stake_usd"], 0.9)
+        self.assertEqual(r["levers"][0]["change"], "Keep big tool output out of the conversation")
+        # Tools at the window's average price: $10 / 1.4M priced tokens.
+        # A server none of whose tools was called is one rule, instructions included.
+        self.assertEqual([(x["deny"], x["always_on_usd"]) for x in r["unused_tools"]],
+                         [("mcp__shop", round(50e3 * 10 / 1.4e6, 4)), ("Monitor", round(50e3 * 10 / 1.4e6, 4))])
+        self.assertEqual(r["unused_tools"][0]["what"], "MCP server, 1 tool (orders), none called")
+        bash = [x for x in r["tool_costs"] if x["tool"] == "Bash"][0]
+        self.assertEqual((bash["uses"], bash["total_usd"], bash["called"]), (30, round(300e3 * 10 / 1.4e6, 4), True))
+        webfetch = [x for x in r["tool_costs"] if x["tool"] == "WebFetch"][0]
+        self.assertEqual((webfetch["uses"], webfetch["called"]), (0, True))
+        self.assertEqual(r["servers"][0]["server"], "builtin")
+        findings = " ".join(f["finding"] for f in r["flags"])
+        self.assertIn("re-reading conversations past 100k tokens", findings)
+        self.assertIn("1 MCP servers and 1 tools cost something and were never called (mcp__shop, Monitor)", findings)
+        self.assertNotIn("covers only", findings)
+        md = cr.to_markdown(r)
+        self.assertIn("## levers", md)
+        self.assertIn("## unused_tools", md)
+
+    def test_requests_not_seen_whole_hold_back_deny_rules(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 10.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "mcp_tool_definitions", "model": "opus", "size": "under_50k", "source": "main"}, 1e6)],
+            ("category", "model", "size", "source")))
+        # One request seen in part: a tool it called could look never called.
+        a.update(inc("context_requests_total", [({"coverage": "full"}, 99.0), ({"coverage": "partial"}, 1.0)], ("coverage",)))
+        a.update(inc("tool_priced_tokens_total", [
+            ({"tool": "mcp__shop__orders", "server": "shop", "part": "definition"}, 100e3)], ("tool", "server", "part")))
+        r = run(a)
+        self.assertEqual(r["unused_tools"], [])
+        lever = {x["change"]: x for x in r["levers"]}["Remove tools and MCP servers never called"]
+        self.assertEqual(lever["at_stake_usd"], 0)
+        self.assertIn("1 requests were not seen whole", lever["why"])
+
+    def test_cost_without_a_model_is_shared_over_every_part(self):
+        a = collector()
+        # Claude Code gave no per-model breakdown for part of the spend.
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 6.0), ({"model": "unknown"}, 4.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "under_50k", "source": "main"}, 1e6)],
+            ("category", "model", "size", "source")))
+        ctx = run(a)["context"]
+        self.assertEqual(ctx["spend_covered_usd"], 10.0)
+        self.assertEqual({x["part"]: x["spend_usd"] for x in ctx["spend_by_part"]}, {"tool_results": 10.0})
+        self.assertEqual(ctx["cost_without_model_usd"], 4.0)
+
+    def test_a_known_model_with_no_split_is_not_spread_over_the_others(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        # haiku's requests were not seen: its cost stays out of the split.
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 6.0), ({"model": "haiku"}, 4.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "under_50k", "source": "main"}, 1e6)],
+            ("category", "model", "size", "source")))
+        a.update(inc("tool_priced_tokens_total", [({"tool": "Bash", "server": "builtin", "part": "result"}, 1e6)],
+                     ("tool", "server", "part")))
+        r = run(a)
+        self.assertEqual(r["context"]["spend_covered_usd"], 6.0)
+        self.assertNotIn("cost_without_model_usd", r["context"])
+        self.assertEqual(r["tool_costs"][0]["total_usd"], 6.0)
+
+    def test_a_split_series_that_did_not_grow_is_no_evidence(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 6.0), ({"model": "haiku"}, 4.0)], ("model",)))
+        # haiku's series exists but did not grow in the window.
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "under_50k", "source": "main"}, 1e6),
+            ({"category": "tool_results", "model": "haiku", "size": "under_50k", "source": "main"}, 0.0)],
+            ("category", "model", "size", "source")))
+        a.update(inc("tool_priced_tokens_total", [({"tool": "Bash", "server": "builtin", "part": "result"}, 1e6)],
+                     ("tool", "server", "part")))
+        r = run(a)
+        self.assertEqual(r["context"]["spend_covered_usd"], 6.0)
+        self.assertEqual(r["tool_costs"][0]["total_usd"], 6.0)
+
+    def test_deny_rules_name_the_settings_claude_code_reads(self):
+        saved = {k: os.environ.get(k) for k in ("CLAUDE_CONFIG_DIR", "BAROGRAPH_CLAUDE_DIR")}
+        try:
+            os.environ.pop("BAROGRAPH_CLAUDE_DIR", None)
+            os.environ["CLAUDE_CONFIG_DIR"] = "/Users/x/claude-work"
+            self.assertEqual(cr.settings_file(), "/Users/x/claude-work/settings.json")
+            # barograph's own setting wins, as in scripts/common.sh.
+            os.environ["BAROGRAPH_CLAUDE_DIR"] = "/Users/x/claude-barograph"
+            self.assertEqual(cr.settings_file(), "/Users/x/claude-barograph/settings.json")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_connectors_named_by_an_id_join_their_server(self):
+        # The desktop app names claude.ai connectors by an id; the terminal, claude_ai_<Name>.
+        drive, gmail, other = ("0d1e2f3a-0000-4000-8000-000000000001", "0d1e2f3a-0000-4000-8000-000000000002",
+                               "0d1e2f3a-0000-4000-8000-000000000003")
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 10.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "mcp_tool_definitions", "model": "opus", "size": "under_50k", "source": "main"}, 1e6)],
+            ("category", "model", "size", "source")))
+        a.update(inc("tool_priced_tokens_total", [
+            ({"tool": "mcp__claude_ai_Drive__search", "server": "claude_ai_Drive", "part": "definition"}, 10e3),
+            ({"tool": "mcp__claude_ai_Drive__fetch", "server": "claude_ai_Drive", "part": "definition"}, 10e3),
+            ({"tool": "mcp__%s__search" % drive, "server": drive, "part": "definition"}, 10e3),
+            ({"tool": "mcp__%s__fetch" % drive, "server": drive, "part": "definition"}, 10e3),
+            ({"tool": "mcp__claude_ai_Gmail__send", "server": "claude_ai_Gmail", "part": "definition"}, 5e3),
+            ({"tool": "mcp__%s__send" % gmail, "server": gmail, "part": "definition"}, 5e3),
+            # Matches no named server: shown, never suggested.
+            ({"tool": "mcp__%s__update" % other, "server": other, "part": "definition"}, 30e3)],
+            ("tool", "server", "part")))
+        a.update(inc("tool_uses_total", [({"tool": "mcp__%s__search" % drive, "server": drive}, 1.0)], ("tool", "server")))
+        r = run(a)
+        # $10 / 1M priced tokens: 10k is $0.10.
+        self.assertEqual([(x["deny"], x["always_on_usd"]) for x in r["unused_tools"]],
+                         [("mcp__claude_ai_Drive__fetch", 0.2), ("mcp__claude_ai_Gmail", 0.1)])
+        self.assertEqual(r["unused_tools"][1]["what"], "MCP server, 1 tool (send), none called")
+        servers = {x["server"]: x for x in r["servers"]}
+        self.assertEqual(set(servers), {"claude_ai_Drive", "claude_ai_Gmail", other})
+        self.assertEqual((servers["claude_ai_Drive"]["tools"], servers["claude_ai_Drive"]["uses"],
+                          servers["claude_ai_Drive"]["called"]), (2, 1, True))
+        self.assertFalse(servers[other]["called"])
+        self.assertNotIn(drive, json.dumps(r))
+
+    def test_a_split_that_covers_little_says_so(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 10.0)]))
+        a.update(inc("cost_usd_total", [({"model": "opus"}, 10.0)], ("model",)))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "opus", "size": "under_50k", "source": "main"}, 100e3)],
+            ("category", "model", "size", "source")))
+        a.update(inc("request_tokens_total", [({"model": "opus"}, 2e5)], ("model",)))
+        a.update(inc("tokens_total", [({"model": "opus"}, 1e6)], ("model",)))
+        r = run(a)
+        self.assertEqual(r["context"]["tokens_split_share"], 0.2)
+        self.assertTrue(any("covers only 20% of the tokens" in f["finding"] for f in r["flags"]))
+
+    def test_no_request_makeup_says_why(self):
+        r = run(collector())
+        self.assertIn("session files", r["context"]["note"])
+        self.assertNotIn("levers", r)
+        cr.to_markdown(r)
+
     def test_main_rejects_out_of_range_windows(self):
         for argv in (["--hours", "0"], ["--top", "1000"]):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
