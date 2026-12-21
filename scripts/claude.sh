@@ -48,6 +48,9 @@ import_history() {
   return "$rc"
 }
 
+# Exit status 75: another import is running with the agent stopped, and starts it when it ends.
+import_busy() { (( $1 != 75 )) || die "another import of past sessions is running; it starts the agent again when it ends"; }
+
 import_cmd() {
   [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
   [[ -x "$BAROGRAPH_VAR/bin/barograph-usage" ]] || die "this needs barograph-usage: run barograph install first"
@@ -59,6 +62,7 @@ import_cmd() {
   stop_agent || die "the Claude Code agent did not stop, so nothing was imported; try again in a moment"
   local rc=0
   import_history || rc=$?
+  import_busy "$rc"
   restart_agent || warn "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
   (( rc == 0 )) || die "could not import past sessions; see $BAROGRAPH_LOGS/usage.log"
 }
@@ -130,7 +134,10 @@ enable() {
   fi
   # Stopped while past sessions are imported: the import hands over to it where it ended.
   if stop_agent; then
-    import_history || warn "could not import past sessions (see $BAROGRAPH_LOGS/usage.log); try again with: barograph claude import"
+    local rc=0
+    import_history || rc=$?
+    import_busy "$rc"
+    (( rc == 0 )) || warn "could not import past sessions (see $BAROGRAPH_LOGS/usage.log); try again with: barograph claude import"
   else
     # Starting it again now could run two readers at once.
     die "the Claude Code agent did not stop, so nothing changed in how it runs; run barograph claude enable again in a moment"

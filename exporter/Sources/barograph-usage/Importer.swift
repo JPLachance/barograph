@@ -160,6 +160,8 @@ final class ImportLog {
 ///   marks it done.
 enum Importer {
     static let chunkBytes = 4 << 20
+    /// The exit status when another import holds the lock: its caller must leave the agent stopped.
+    static let busy: Int32 = 75
     /// The largest progress file read back: room for the read limit of every file
     /// the reader lists (50,000, up to about 1 KiB each) and a fingerprint per piece.
     static let maxPendingBytes = 64 << 20
@@ -195,7 +197,7 @@ enum Importer {
         guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {
             log("import: another import is running; nothing done")
             if lock >= 0 { close(lock) }
-            return 1
+            return Importer.busy
         }
         defer { close(lock) }   // the lock goes with it
         var st = stat()
@@ -204,10 +206,6 @@ enum Importer {
             return 0
         }
         var pending: Pending
-        // An empty progress file was claimed but never written (see writeFile): nothing was sent.
-        if lstat(pendingPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid(), st.st_size == 0 {
-            unlink(pendingPath)
-        }
         if lstat(pendingPath, &st) == 0 {
             // An import that stopped half-way: the same end and cut-offs, so the same samples.
             guard let p = readPending(pendingPath) else {
@@ -371,6 +369,15 @@ enum Importer {
         return p
     }
 
+    /// Data on permanent storage: on macOS fsync() leaves it in the drive's cache.
+    private static func flushToDisk(_ fd: Int32) -> Bool {
+        #if canImport(Darwin)
+        return fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0
+        #else
+        return fsync(fd) == 0
+        #endif
+    }
+
     /// Writes `pending` through a temporary file: the first time linked into place (never over
     /// a file already there), later renamed over it; never through a link.
     private static func writeFile(_ path: String, _ pending: Pending, create: Bool) -> Bool {
@@ -384,22 +391,12 @@ enum Importer {
         let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return false }
         // On disk before it replaces the last one: after a power loss, the old or the new, never empty.
-        let ok = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == data.count && fsync(fd) == 0
+        let ok = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == data.count && flushToDisk(fd)
         close(fd)
         // The first write never replaces a file already there (link() fails then, even on a link); later ones do.
         if ok, (create ? link(tmp, path) : rename(tmp, path)) == 0 {
             if create { unlink(tmp) }
             return true
-        }
-        // A disk without hard links (exFAT): claim the name with O_EXCL, then rename over it.
-        // A crash in between leaves an empty file, which `run` knows held nothing.
-        if ok, create, errno != EEXIST {
-            let claim = open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
-            if claim >= 0 {
-                close(claim)
-                if rename(tmp, path) == 0 { return true }
-                unlink(path)
-            }
         }
         unlink(tmp)
         return false
