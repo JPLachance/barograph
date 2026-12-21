@@ -539,6 +539,7 @@ final class SessionReader {
         var file = FileState(dev: String(UInt64(truncatingIfNeeded: st.st_dev)), ino: String(UInt64(truncatingIfNeeded: st.st_ino)),
                              offset: 0, since: birth ?? -Double.infinity)
         var handover: Int?
+        importing?.pastHandover = false
         defer { importHandover[rel] = handover ?? file.offset }
         importStart = rel
         while file.offset < size {
@@ -560,7 +561,10 @@ final class SessionReader {
                     file.offset += pos   // the live reader reads this line and the rest
                     return file
                 }
-                if handover == nil, let log = importing, let at = log.lineAt, at >= log.handoverFrom { handover = file.offset + pos }
+                if handover == nil, let log = importing, let at = log.lineAt, at >= log.handoverFrom {
+                    handover = file.offset + pos
+                    log.pastHandover = true
+                }
                 pos = nl + 1
             }
             if n - pos >= Self.maxLineBytes {
@@ -581,7 +585,9 @@ final class SessionReader {
     /// Sessions the import saw requests of but no cost totals yet start from 0
     /// (Claude Code's first totals are all new), unless the live reader already
     /// followed them; the live reader's other session totals are kept.
-    func adoptImport(files: [String: FileState], sessions: [String: SessionCost], at now: Double) -> Bool {
+    func adoptImport(files: [String: FileState], sessions: [String: SessionCost], sessionsAtEnd: [String: SessionCost] = [:],
+                     at now: Double) -> Bool {
+        var sessions = sessions
         let previous = liveBeforeImport?.sessions ?? [:]
         let previousFiles = liveBeforeImport?.files ?? [:]
         state = ReaderState(started: now)
@@ -596,7 +602,10 @@ final class SessionReader {
                     continue
                 }
                 // Replaced since (same path, another file): the live reader would have read
-                // it on from its end, so it may have counted what it holds: from the import's end.
+                // it on from its end, so it may have counted what it holds: from the import's
+                // end, with its session's totals there.
+                let parts = rel.split(separator: "/")
+                if parts.count == 2, let end = sessionsAtEnd[String(parts[1].dropLast(6))] { sessions[String(parts[1].dropLast(6))] = end }
             } else {
                 // A file it did not know: from its first line barograph had not recorded
                 // (where the import stopped counting), with the session totals the import had there.

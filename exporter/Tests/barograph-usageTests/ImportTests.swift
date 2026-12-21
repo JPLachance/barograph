@@ -425,6 +425,43 @@ private func costState(_ models: [String: Double]) -> [String: Any] {
         #expect(usage.store.value("claude_tokens_total", opus + [("type", "output")]) == 3)
     }
 
+    @Test func costPastTheHandOverLineIsTheLiveReadersAlone() {
+        let fake = FakeClaude()
+        let t0 = fake.now
+        fake.reader(ClaudeUsage()).scan()   // a live reader with a state; the file below is new to it
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_0", output: 10), costState(["claude-opus-5-5": 1.0])])
+        fake.now += 10
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_a", output: 10)])   // before barograph recorded
+        fake.now += 90   // recorded from t0 + 50: the hand-over line
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_b", output: 10), costState(["claude-opus-5-5": 2.0])])
+        var bodies: [String] = []
+        let (_, ok) = runImport(fake, usageBefore: t0 + 50, contextBefore: t0 + 50, now: fake.now + 60) { bodies.append($0); return true }
+        #expect(ok)
+        #expect(samples(bodies, "claude_cost_usd_total", ["model": "claude-opus-5-5"]).last(where: { $0.1 > 0 })?.1 == 1)
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_cost_usd_total", opus) == 1)
+    }
+
+    @Test func aReplacedFileGoesOnFromItsSessionsTotalsAtTheEnd() {
+        let fake = FakeClaude()
+        let t0 = fake.now
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_0", output: 10), costState(["claude-opus-5-5": 1.0])])
+        fake.now += 5
+        fake.reader(ClaudeUsage()).scan()   // first run: read from its end, the session not tracked
+        fake.now += 95
+        fake.append("s1-aaaaaaaa.jsonl", [fake.assistant(id: "msg_1", output: 10), costState(["claude-opus-5-5": 2.0])])
+        let path = fake.project + "/s1-aaaaaaaa.jsonl"
+        #expect((try? FileManager.default.copyItem(atPath: path, toPath: path + ".new")) != nil)
+        #expect(rename(path + ".new", path) == 0)
+        let (_, ok) = runImport(fake, usageBefore: t0 + 50, contextBefore: t0 + 50, now: fake.now + 60) { _ in true }
+        #expect(ok)
+        fake.append("s1-aaaaaaaa.jsonl", [costState(["claude-opus-5-5": 3.0])])
+        let usage = ClaudeUsage()
+        fake.reader(usage).scan()
+        #expect(usage.store.value("claude_cost_usd_total", opus) == 1)
+    }
+
     @Test func pastTheCostLimitTheLiveReaderGoesOnFromTheFinalTotals() {
         let fake = FakeClaude()
         for (i, total) in [1.0, 2.0, 3.0].enumerated() {

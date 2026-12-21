@@ -265,6 +265,7 @@ require $US/Importer.swift 'O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXE
 require $US/Importer.swift '(create ? link(tmp, path) : rename(tmp, path))' "a new import replaces the progress of one already under way"
 require $US/Importer.swift 'st.st_uid == geteuid(), st.st_size < maxPendingBytes else { return nil }' "the import resumes from progress another account planted"
 require $US/Importer.swift 'static let maxPendingBytes = 64 << 20' "the import reads a progress file of any size into memory"
+require $US/Importer.swift 'open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)' "on a disk without hard links, a new import replaces the progress of one under way, or writes through a link"
 require scripts/claude.sh 'stop_agent || die "the Claude Code agent did not stop' "the import runs while the old agent still saves its state, which then counts twice"
 require scripts/claude.sh '|| die "Claude Code usage is off: barograph claude enable turns it on' "an import hands its state to a live reader that is not running, which later counts everything at once"
 require scripts/claude.sh '  if stop_agent; then' "the import runs while the old agent still saves its state, which then counts twice"

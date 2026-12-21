@@ -15,7 +15,10 @@ final class ImportLog {
     static let maxCheckpoints = 200_000
 
     struct Request { let time: Double; let model: String; let priced: Double }
-    struct Checkpoint { let time: Double; let models: [String: Double]; let total: Double; let added: Double; let removed: Double }
+    struct Checkpoint {
+        let time: Double; let models: [String: Double]; let total: Double; let added: Double; let removed: Double
+        var afterHandover = false   // read past its file's hand-over line: the live reader counts it
+    }
 
     /// The time of the line being read: the clock of the import's metrics.
     var now: Double = 0
@@ -32,6 +35,8 @@ final class ImportLog {
     /// The time the line being read carries; nil for lines without one (cost-state
     /// lines), whose time is the line before's, possibly in another file.
     var lineAt: Double?
+    /// The file being read is past its hand-over line.
+    var pastHandover = false
     /// On a try after a failure, how far the first try read each file.
     var limits: [String: Int]?
     /// When barograph started recording usage (tokens, cost, requests...) and
@@ -54,7 +59,7 @@ final class ImportLog {
     }
 
     func checkpoint(session: String, project: String, models: [String: Double], total: Double, added: Double, removed: Double) {
-        let cp = Checkpoint(time: now, models: models, total: total, added: added, removed: removed)
+        let cp = Checkpoint(time: now, models: models, total: total, added: added, removed: removed, afterHandover: pastHandover)
         projects[session] = project
         // Past the limit, a session's latest totals replace its last kept ones: what
         // they grew by is shared over a longer stretch, and the live reader still
@@ -72,20 +77,28 @@ final class ImportLog {
     /// shared among that model's requests in between (main and subagents) by
     /// their price-weighted tokens, or lands at the cost-state line when none
     /// matches. Only shares before `usageBefore` are recorded (barograph has the
-    /// rest). Returns, for every session it read, Claude Code's totals at the
-    /// hand-over (the last before `handoverFrom`; zero if none): a live reader that
-    /// reads the session's lines from there counts the rest of its cost once.
-    func spreadCost(into usage: ClaudeUsage, seen: Double) -> [String: SessionReader.SessionCost] {
+    /// rest). Cost-state lines past their file's hand-over line are the live
+    /// reader's: it reads them from there and counts what they grew by. Returns,
+    /// for every session it read, Claude Code's totals at the hand-over (zero if
+    /// none) and at the import's end.
+    func spreadCost(into usage: ClaudeUsage, seen: Double)
+        -> (atHandover: [String: SessionReader.SessionCost], atEnd: [String: SessionReader.SessionCost]) {
         var finals: [String: SessionReader.SessionCost] = [:]
+        var ends: [String: SessionReader.SessionCost] = [:]
         var shares: [Share] = []
         for session in Set(checkpoints.keys).union(requests.keys).sorted() {
             let reqs = (requests[session] ?? []).enumerated().sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }.map(\.element)
             let cps = checkpoints[session] ?? []
             let project = projects[session] ?? "none"
             var known = SessionReader.SessionCost(seen: seen)
-            var atHandover = known
+            var atEnd = known
             var i = 0
             for cp in cps {
+                atEnd.cost = max(atEnd.cost, cp.total)
+                atEnd.added = max(atEnd.added, cp.added)
+                atEnd.removed = max(atEnd.removed, cp.removed)
+                for (model, c) in cp.models { atEnd.models[model] = max(atEnd.models[model, default: 0], c) }
+                if cp.afterHandover { continue }
                 let start = i
                 while i < reqs.count, reqs[i].time <= cp.time { i += 1 }
                 let window = reqs[start..<i]
@@ -109,9 +122,9 @@ final class ImportLog {
                 }
                 known.added = max(known.added, cp.added)
                 known.removed = max(known.removed, cp.removed)
-                if cp.time < handoverFrom { atHandover = known }
             }
-            finals[session] = atHandover
+            finals[session] = known
+            ends[session] = atEnd
         }
         // In time order, freeing idle series as time goes on, as the live reader
         // does: otherwise a long history's sessions would fill the series limit.
@@ -125,7 +138,7 @@ final class ImportLog {
             case .removed: usage.lines(type: "removed", model: nil, share.amount)
             }
         }
-        return finals
+        return (finals, ends)
     }
 
     private struct Share {
@@ -205,6 +218,10 @@ enum Importer {
             return 0
         }
         var pending: Pending
+        // An empty progress file was claimed but never written (see writeFile): nothing was sent.
+        if lstat(pendingPath, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == geteuid(), st.st_size == 0 {
+            unlink(pendingPath)
+        }
         if lstat(pendingPath, &st) == 0 {
             // An import that stopped half-way: the same end and cut-offs, so the same samples.
             guard let p = readPending(pendingPath) else {
@@ -296,7 +313,7 @@ enum Importer {
             pending.ends = ends.mapValues(\.offset)
             guard progress(pending) else { return (Outcome(), false) }
         }
-        let finals = log.spreadCost(into: usage, seen: pending.until)
+        let (atHandover, atEnd) = log.spreadCost(into: usage, seen: pending.until)
 
         var outcome = Outcome()
         outcome.files = ends.count
@@ -309,7 +326,7 @@ enum Importer {
         // The live reader goes on from the end time before anything is sent, so
         // that an agent started after a failed try counts from there, not twice.
         if !pending.adopted {
-            guard reader.adoptImport(files: ends, sessions: finals, at: pending.until) else { return (outcome, false) }
+            guard reader.adoptImport(files: ends, sessions: atHandover, sessionsAtEnd: atEnd, at: pending.until) else { return (outcome, false) }
             pending.adopted = true
             guard progress(pending) else { return (outcome, false) }
         }
@@ -380,6 +397,16 @@ enum Importer {
         if ok, (create ? link(tmp, path) : rename(tmp, path)) == 0 {
             if create { unlink(tmp) }
             return true
+        }
+        // A disk without hard links (exFAT): claim the name with O_EXCL, then rename over it.
+        // A crash in between leaves an empty file, which `run` knows held nothing.
+        if ok, create, errno != EEXIST {
+            let claim = open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            if claim >= 0 {
+                close(claim)
+                if rename(tmp, path) == 0 { return true }
+                unlink(path)
+            }
         }
         unlink(tmp)
         return false

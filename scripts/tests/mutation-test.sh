@@ -156,6 +156,7 @@ mutations=(
   "exporter/Sources/barograph-usage/Importer.swift|s/(create ? link(tmp, path) : rename(tmp, path))/rename(tmp, path)/"
   "exporter/Sources/barograph-usage/Importer.swift|s/st.st_uid == geteuid(), st.st_size < maxPendingBytes/st.st_size < maxPendingBytes/"
   "exporter/Sources/barograph-usage/Importer.swift|s/static let maxPendingBytes = 64 << 20/static let maxPendingBytes = Int.max/"
+  "exporter/Sources/barograph-usage/Importer.swift|s/open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW/open(path, O_CREAT | O_WRONLY/"
   "scripts/claude.sh|s/stop_agent || die \"the Claude Code agent did not stop/launchctl bootout \"\$DOMAIN\/\$AGENT\" || die \"the Claude Code agent did not stop/"
   "scripts/claude.sh|s/  if stop_agent; then/  if true; then/"
   "scripts/claude.sh|s/|| die \"Claude Code usage is off: barograph claude enable turns it on/|| true \"Claude Code usage is off: barograph claude enable turns it on/"
