@@ -431,12 +431,14 @@ CLAUDE_COST = "barograph_claude_cost_usd_total"
 RANGE = "$__range"
 
 
-def stat_now(title, expr, unit, desc="", decimals=None, thresholds=None):
+def stat_now(title, expr, unit, desc="", decimals=None, thresholds=None, no_value=None):
     """One number over the selected range (an instant query, no sparkline)."""
     defaults = {"unit": unit, "color": {"mode": "thresholds"},
                 "thresholds": {"mode": "absolute", "steps": thresholds or [{"color": "text", "value": None}]}}
     if decimals is not None:
         defaults["decimals"] = decimals
+    if no_value:
+        defaults["noValue"] = no_value
     return {
         "type": "stat", "title": title, "description": desc, "datasource": DS,
         "targets": [target(expr, instant=True)],
@@ -495,6 +497,9 @@ OUTPUT = "output_.*"
 UNSEEN = "not_in_session_files|other"
 # Tools Claude Code needs to work at all: never counted as ones to deny.
 CORE_TOOLS = "Bash|Read|Edit|MultiEdit|Write|Glob|Grep|ToolSearch"
+# What an empty panel means, where "No data" would leave you guessing.
+NO_TIMING = "Only with the OpenTelemetry source: session files, and history imported from them, have no request timing"
+NO_PROCESSES = "No process metrics in this range (barograph's exporter records them from when it runs)"
 # MCP servers the Claude desktop app runs for itself, and the claude.ai connectors it
 # names by an id rather than claude_ai_<Name>: never suggested for removal.
 APP_SERVERS = "ccd_.*|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -826,19 +831,20 @@ def claude():
     L.add(hourly(timeseries("Request duration p50 / p95, by model", [
         target('histogram_quantile(0.5, sum by (model, le) (increase(barograph_claude_api_request_seconds_bucket{model=~"$model"}[$__interval])))', "p50 {{model}}", "A"),
         target('histogram_quantile(0.95, sum by (model, le) (increase(barograph_claude_api_request_seconds_bucket{model=~"$model"}[$__interval])))', "p95 {{model}}", "B")],
-        unit="s", legend_calcs=("mean", "max"))), 12, 8)
+        unit="s", legend_calcs=("mean", "max"), no_value=NO_TIMING)), 12, 8)
     L.add(hourly(timeseries("Time to first token (p50)", [target('histogram_quantile(0.5, sum by (model, le) (increase(barograph_claude_api_ttft_seconds_bucket{model=~"$model"}[$__interval])))', "{{model}}")],
-                            unit="s", legend_calcs=("mean",))), 6, 8)
+                            unit="s", legend_calcs=("mean",), no_value=NO_TIMING)), 6, 8)
     L.add(hourly(timeseries("API errors (after retries)", [target('sum by (status) (increase(barograph_claude_api_errors_total[$__interval]))', "{{status}}")],
-                            unit="short", stack=True, draw="bars", legend_calcs=("sum",))), 6, 8)
+                            unit="short", stack=True, draw="bars", legend_calcs=("sum",), no_value="No API errors")), 6, 8)
 
     L.row("Claude Code on this Mac")
     L.add(timeseries("CPU: Claude Code and MCP servers", [target('sum by (process) (barograph_process_cpu_percent{process=~"claude|node"})', "{{process}}")],
-                     unit="percent", stack=True, legend_calcs=("mean", "max"),
+                     unit="percent", stack=True, legend_calcs=("mean", "max"), no_value=NO_PROCESSES,
                      desc="From barograph's process metrics. node is where npx-launched MCP servers usually run."), 8, 7)
     L.add(timeseries("Memory footprint", [target('sum by (process) (barograph_process_footprint_bytes{process=~"claude|node"})', "{{process}}")],
-                     unit="bytes", stack=True, legend_calcs=("mean", "max")), 8, 7)
+                     unit="bytes", stack=True, legend_calcs=("mean", "max"), no_value=NO_PROCESSES), 8, 7)
     L.add(stat_now("Energy used by Claude Code locally", 'sum(integrate(barograph_process_energy_watts{process=~"claude|node"}[$__range])) / 3600', "watth", decimals=1,
+                   no_value=NO_PROCESSES,
                  desc="The local share only: CPU work on this Mac. The model's own compute happens in the cloud and isn't counted."), 8, 7)
 
     variables = [

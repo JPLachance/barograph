@@ -71,6 +71,11 @@ package func readSecretFile(_ path: String) -> Result<String, SecretFileError> {
     return .success(secret)
 }
 
+package struct PushError: Error, CustomStringConvertible {
+    package let description: String
+    package init(_ description: String) { self.description = description }
+}
+
 package enum SecretFileError: Error, CustomStringConvertible {
     case unreadable(String), notRegular(String), wrongOwner(String), tooOpen(String)
     package var description: String {
@@ -147,6 +152,41 @@ package final class Pusher {
         }
     }
 
+    /// Sends one body now, without buffering. Returns nil once VictoriaMetrics
+    /// accepted it, or an error description (imports must know).
+    package func send(_ body: String) -> String? {
+        post(Data(body.utf8))
+    }
+
+    /// Asks VictoriaMetrics to drop its cache of query results, after samples
+    /// were written in the past (it caches results for older time ranges).
+    /// `authKey` comes from a file; it only travels in this request.
+    /// The value of an instant query to the same VictoriaMetrics (nil when the
+    /// query has no result), or an error.
+    package func query(_ promql: String) -> Result<Double?, PushError> {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return .failure(PushError("bad URL")) }
+        c.path = "/api/v1/query"
+        c.queryItems = [URLQueryItem(name: "query", value: promql)]
+        guard let target = c.url else { return .failure(PushError("bad URL")) }
+        let (data, error) = exchange(nil, to: target)
+        if let error { return .failure(PushError(error)) }
+        guard let data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              obj["status"] as? String == "success", let result = (obj["data"] as? [String: Any])?["result"] as? [[String: Any]] else {
+            return .failure(PushError("unexpected answer"))
+        }
+        guard let value = result.first?["value"] as? [Any], value.count == 2,
+              let text = value[1] as? String, let v = Double(text), v.isFinite else { return .success(nil) }
+        return .success(v)
+    }
+
+    package func resetCache(authKey: String) -> String? {
+        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "bad URL" }
+        c.path = "/internal/resetRollupResultCache"
+        c.queryItems = [URLQueryItem(name: "authKey", value: authKey)]
+        guard let reset = c.url else { return "bad URL" }
+        return post(Data(), to: reset)   // VictoriaMetrics answers 405 to a GET here
+    }
+
     private func enqueue(_ data: Data) {
         pending.append(data)
         pendingBytes += data.count
@@ -159,25 +199,33 @@ package final class Pusher {
     }
 
     /// Returns nil on success, or an error description.
-    private func post(_ body: Data) -> String? {
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("text/plain", forHTTPHeaderField: "Content-Type")
+    private func post(_ body: Data?, to target: URL? = nil) -> String? {
+        exchange(body, to: target).1
+    }
+
+    /// Sends a request (POST with a body, GET without) and returns the answer's
+    /// body on success, or an error description.
+    private func exchange(_ body: Data?, to target: URL? = nil) -> (Data?, String?) {
+        var req = URLRequest(url: target ?? url)
+        req.httpMethod = body == nil ? "GET" : "POST"
+        if body != nil { req.setValue("text/plain", forHTTPHeaderField: "Content-Type") }
         if let authorization { req.setValue(authorization, forHTTPHeaderField: "Authorization") }
         req.httpBody = body
 
         let done = DispatchSemaphore(value: 0)
         var result: String? = "no response"
-        session.dataTask(with: req) { _, resp, err in
+        var answer: Data?
+        session.dataTask(with: req) { data, resp, err in
             if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
                 result = nil
+                answer = data
             } else {
                 result = err?.localizedDescription ?? "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? -1)"
             }
             done.signal()
         }.resume()
         done.wait()
-        return result
+        return (answer, result)
     }
 }
 

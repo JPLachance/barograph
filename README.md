@@ -210,6 +210,7 @@ dashboard, *Claude Code: where the tokens go*. It is off until you turn it on:
 ```bash
 barograph claude enable      # then restart open Claude Code sessions
 barograph claude status      # which source is on, and when data last arrived
+barograph claude import      # write past sessions at the times they happened (enable does it once)
 barograph claude disable     # stop, and undo the settings change
 ```
 
@@ -256,7 +257,24 @@ the tokens the split covers.
 Either way, barograph keeps numbers only: no prompts, code, file paths, email
 addresses or account ids, and session ids cut to 8 characters. What requests
 carried is kept as sizes and tool names, in memory. Projects are named after their
-folder. Recording starts when you enable it; earlier sessions are not imported.
+folder.
+
+`enable` also imports your past sessions once, at the times they happened, so the
+dashboard starts with your history rather than at zero. It reads what is still in
+the session files: Claude Code deletes them after 30 days unless
+`cleanupPeriodDays` says otherwise, and VictoriaMetrics keeps what is newer than
+`BAROGRAPH_RETENTION` (30 days). From then on barograph keeps the history that
+Claude Code deletes. Claude Code records each session's cost as a running total
+without a time, so the import shares it among the session's requests by their
+tokens, weighted by price; tokens and requests are exact. If you already record,
+`barograph install` imports once too: only what barograph has not recorded yet
+(usage from before you enabled it, and what requests carried from before this
+version), so nothing counts twice. The import runs once per Mac; `disable` and
+`uninstall` keep its marker, since what it wrote stays in VictoriaMetrics. If it
+stops half-way (VictoriaMetrics down, the Mac asleep), `barograph claude import`
+goes on from where it stopped and sends only what VictoriaMetrics did not accept.
+If the session files changed in between in a way that would count something twice,
+it stops for good instead, says so, and keeps what was already sent.
 
 It covers Claude Code in a terminal, in an IDE and in the Claude desktop app's
 Code tab (local sessions). Chats in the Claude app, Cowork, cloud sessions (even

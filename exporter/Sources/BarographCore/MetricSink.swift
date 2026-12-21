@@ -4,6 +4,7 @@ import Foundation
 /// which VictoriaMetrics ingests on /api/v1/import/prometheus.
 package struct MetricSink {
     package private(set) var lines: [String] = []
+    package private(set) var bytes = 0
     package let timestampMs: Int64
 
     package init(timestampMs: Int64) {
@@ -11,6 +12,11 @@ package struct MetricSink {
     }
 
     package mutating func add(_ name: String, _ value: Double, _ labels: [(String, String)] = []) {
+        add(name, value, labels, timestampMs: timestampMs)
+    }
+
+    /// A sample at its own time (past samples imported at the time they happened).
+    package mutating func add(_ name: String, _ value: Double, _ labels: [(String, String)], timestampMs: Int64) {
         guard value.isFinite else { return }
         var line = "barograph_" + sanitize(name)
         if !labels.isEmpty {
@@ -20,6 +26,7 @@ package struct MetricSink {
         }
         line += " " + format(value) + " " + String(timestampMs)
         lines.append(line)
+        bytes += line.utf8.count + 1
     }
 
     package mutating func add<T: BinaryInteger>(_ name: String, _ value: T, _ labels: [(String, String)] = []) {

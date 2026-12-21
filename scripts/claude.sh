@@ -5,6 +5,7 @@
 #                                       where another setup already collects it (a company
 #                                       collector, your shell), read Claude Code's session files
 #   barograph claude enable --sessions  read the session files and change no Claude Code setting
+#   barograph claude import             write past sessions at the times they happened (enable does it once)
 #   barograph claude disable            stop, and take barograph's keys out of Claude Code's settings
 #   barograph claude status             which source is on, and when data last arrived
 #
@@ -29,6 +30,55 @@ write_source() {   # otlp | sessions
   chmod 700 "$USAGE_DIR"
   rm -f "$USAGE_SOURCE_FILE"
   (umask 077; printf '%s\n' "$1" > "$USAGE_SOURCE_FILE")
+}
+
+# Past sessions, at the times they happened, once per Mac (barograph-usage --import):
+# it marks the import done in $USAGE_DIR/import.json, which disable and uninstall
+# keep, as VictoriaMetrics keeps what it wrote: a second import would count it twice.
+# An import that stopped half-way notes how far it got in import-pending.json (also
+# kept), and the next try sends only the rest.
+# The VictoriaMetrics password and admin key travel as files only.
+import_history() {
+  local out rc=0
+  out="$("$BAROGRAPH_VAR/bin/barograph-usage" --import --state-dir "$USAGE_DIR" --claude-dir "$BAROGRAPH_CLAUDE_DIR" \
+           --push-url "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus" \
+           --push-password-file "$VM_PASSWORD_FILE" --admin-key-file "$VM_ADMIN_KEY_FILE" \
+           2>>"$BAROGRAPH_LOGS/usage.log")" || rc=$?
+  [[ -n "$out" ]] && echo "    $out"
+  return "$rc"
+}
+
+# Exit status 75: another import is running with the agent stopped, and starts it when it ends.
+import_busy() { (( $1 != 75 )) || die "another import of past sessions is running; it starts the agent again when it ends"; }
+
+import_cmd() {
+  [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+  [[ -x "$BAROGRAPH_VAR/bin/barograph-usage" ]] || die "this needs barograph-usage: run barograph install first"
+  # The import hands its state to the live reader: with none running, a later enable
+  # would count everything since then at once. enable imports by itself.
+  [[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]] || die "Claude Code usage is off: barograph claude enable turns it on and imports past sessions"
+  (umask 077; mkdir -p "$USAGE_DIR")
+  # The live reader must not start from scratch while the import writes its state.
+  stop_agent || die "the Claude Code agent did not stop, so nothing was imported; try again in a moment"
+  local rc=0
+  import_history || rc=$?
+  import_busy "$rc"
+  restart_agent || warn "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
+  (( rc == 0 )) || die "could not import past sessions; see $BAROGRAPH_LOGS/usage.log"
+}
+
+# bootout returns before the agent has stopped: wait until it is gone (at most
+# 10 s), so it cannot save its state or push while an import hands over to it.
+stop_agent() {
+  launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
+  for _ in $(seq 1 50); do
+    if ! launchctl print "$DOMAIN/$AGENT" >/dev/null 2>&1 \
+       && ! pgrep -u "$(id -u)" -x barograph-usage >/dev/null 2>&1; then   # by name: a path would be a regex
+      return 0
+    fi
+    sleep 0.2
+  done
+  return 1
 }
 
 restart_agent() {
@@ -82,6 +132,16 @@ enable() {
     settings disable || die "could not take barograph's keys out of Claude Code's settings"
     write_source sessions
   fi
+  # Stopped while past sessions are imported: the import hands over to it where it ended.
+  if stop_agent; then
+    local rc=0
+    import_history || rc=$?
+    import_busy "$rc"
+    (( rc == 0 )) || warn "could not import past sessions (see $BAROGRAPH_LOGS/usage.log); try again with: barograph claude import"
+  else
+    # Starting it again now could run two readers at once.
+    die "the Claude Code agent did not stop, so nothing changed in how it runs; run barograph claude enable again in a moment"
+  fi
   restart_agent || die "could not start the Claude Code agent; see $BAROGRAPH_LOGS/usage.log"
 
   if [[ "$mode" == otlp ]]; then
@@ -90,7 +150,7 @@ enable() {
     echo "    Claude Code sessions that are already open keep their old settings: restart them."
   else
     say "barograph now reads Claude Code's session files in $BAROGRAPH_CLAUDE_DIR/projects"
-    echo "    It counts work from now on; earlier sessions are not imported. No Claude Code setting changed."
+    echo "    No Claude Code setting changed."
   fi
   echo "    Dashboard: $BAROGRAPH_URL/d/barograph-claude"
 }
@@ -99,7 +159,8 @@ disable() {
   [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
   launchctl bootout "$DOMAIN/$AGENT" 2>/dev/null || true
   settings disable || warn "could not take barograph's keys out of $BAROGRAPH_CLAUDE_DIR/settings.json; remove the OTEL_ and CLAUDE_CODE_ENABLE_TELEMETRY keys yourself"
-  # A later enable starts again from the end of each session file.
+  # A later enable starts again from the end of each session file. import.json stays:
+  # what the import wrote stays in VictoriaMetrics, and must not be imported twice.
   rm -f "$USAGE_SOURCE_FILE" "$USAGE_DIR/reader-state.json"
   say "Stopped recording Claude Code usage"
   echo "    What was recorded stays until retention ($BAROGRAPH_RETENTION) removes it."
@@ -133,8 +194,9 @@ cmd="${1:-status}"
 [[ $# -gt 0 ]] && shift
 case "$cmd" in
   enable)  enable "$@" ;;
+  import)  import_cmd ;;
   disable) disable ;;
   status)  status ;;
-  -h|--help|help) sed -n '2,9s/^# \{0,1\}//p' "$0" ;;
+  -h|--help|help) sed -n '2,10s/^# \{0,1\}//p' "$0" ;;
   *) die "unknown command '$cmd' (try: barograph claude help)" ;;
 esac

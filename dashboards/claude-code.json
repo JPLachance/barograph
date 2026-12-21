@@ -3444,7 +3444,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "noValue": "Only with the OpenTelemetry source: session files, and history imported from them, have no request timing"
         },
         "overrides": []
       },
@@ -3515,7 +3516,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "noValue": "Only with the OpenTelemetry source: session files, and history imported from them, have no request timing"
         },
         "overrides": []
       },
@@ -3585,7 +3587,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "noValue": "No API errors"
         },
         "overrides": []
       },
@@ -3667,7 +3670,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "noValue": "No process metrics in this range (barograph's exporter records them from when it runs)"
         },
         "overrides": []
       },
@@ -3735,7 +3739,8 @@
           },
           "color": {
             "mode": "palette-classic"
-          }
+          },
+          "noValue": "No process metrics in this range (barograph's exporter records them from when it runs)"
         },
         "overrides": []
       },
@@ -3800,7 +3805,8 @@
               }
             ]
           },
-          "decimals": 1
+          "decimals": 1,
+          "noValue": "No process metrics in this range (barograph's exporter records them from when it runs)"
         },
         "overrides": []
       },

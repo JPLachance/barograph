@@ -25,6 +25,16 @@ change is listed under **Changed**.
   that touch the most dollars, how big each conversation got, and every tool and
   MCP server's cost next to its uses; `claude_report.py` gains the same `levers`,
   `tool_costs`, `unused_tools` and `servers`. Sizes and tool names only, in memory.
+- Past Claude Code sessions, at the times they happened: `barograph claude enable`
+  imports them once, and so does `barograph install` on a Mac that already records
+  (or `barograph claude import`). It reads what the session files still hold,
+  writes into VictoriaMetrics, with each sample's own time, only what barograph
+  had not recorded, and hands over to the live reader where it ended, so nothing
+  is counted twice. Each session's cost is shared among its requests by their
+  price-weighted tokens. An import that stopped half-way goes on from where it
+  stopped, without sending anything twice.
+- An empty panel on the Claude Code dashboard says why: request timing needs the
+  OpenTelemetry source, CPU and memory need barograph's process metrics.
 - Settings `BAROGRAPH_OTLP_PORT` and `BAROGRAPH_CLAUDE_DIR`.
 - The health check skill answers "where do my Claude Code tokens go?": a new
   read-only `claude_report.py` ranks spend and flags what to change, and
