@@ -154,6 +154,8 @@ mutations=(
   "exporter/Sources/barograph-usage/Importer.swift|s/guard let kept = pending.digests, piece < kept.count, kept\[piece\] == digest(body) else {/guard true else {/"
   "exporter/Sources/barograph-usage/Importer.swift|s/open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW/open(tmp, O_WRONLY | O_CREAT | O_TRUNC/"
   "exporter/Sources/barograph-usage/Importer.swift|s/_ = unlink(tmp)//"
+  "exporter/Sources/barograph-usage/Importer.swift|s/guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {/guard lock >= 0 else {/"
+  "exporter/Sources/barograph-usage/Importer.swift|s/== data.count \&\& fsync(fd) == 0/== data.count/"
   "exporter/Sources/barograph-usage/Importer.swift|s/if writeMarker(markerPath, outcome: Outcome(gaveUp: true), now: now) { unlink(pendingPath) }/_ = writeMarker(markerPath, outcome: Outcome(gaveUp: true), now: now); unlink(pendingPath)/"
   "exporter/Sources/barograph-usage/SessionReader.swift|s/if let limits = importing?.limits { order.removeAll { limits\[\$0.rel\] == nil } }//"
   "exporter/Sources/barograph-usage/SessionReader.swift|s/let size = min(Int(st.st_size), importing?.limits?\[rel\] ?? Int.max)/let size = Int(st.st_size)/"

@@ -262,6 +262,8 @@ require $US/Importer.swift 'log.until = pending.until' "an import tried again co
 require $US/Importer.swift 'if piece < pending.sent {' "an import tried again sends what VictoriaMetrics already accepted, which then counts twice"
 require $US/Importer.swift 'guard let kept = pending.digests, piece < kept.count, kept[piece] == digest(body) else {' "an import tried again after the session files changed sends history that does not fit what was sent"
 require $US/Importer.swift 'open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)' "the import's progress is written through a link planted in its place"
+require $US/Importer.swift 'guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {' "two imports at once share the progress file and send history twice"
+require $US/Importer.swift '== data.count && fsync(fd) == 0' "after a power loss the progress file comes back empty and the import starts over"
 require $US/Importer.swift '_ = unlink(tmp)' "a temporary file left as a second name of the progress file makes its writes non-atomic"
 require $US/Importer.swift 'if writeMarker(markerPath, outcome: Outcome(gaveUp: true), now: now) { unlink(pendingPath) }' "an unreadable progress file is removed without the marker, so a fresh import sends the history again"
 require $US/SessionReader.swift 'if let limits = importing?.limits { order.removeAll { limits[$0.rel] == nil } }' "a retry reads files the first try did not"

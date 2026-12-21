@@ -189,6 +189,15 @@ enum Importer {
                     now: Double = Date().timeIntervalSince1970) -> Int32 {
         let markerPath = stateDir + "/import.json"
         let pendingPath = stateDir + "/import-pending.json"
+        // One import at a time (enable in one terminal, import in another): two would
+        // share the progress file, and could send the same history twice.
+        let lock = open(stateDir + "/import.lock", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard lock >= 0, flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            log("import: another import is running; nothing done")
+            if lock >= 0 { close(lock) }
+            return 1
+        }
+        defer { close(lock) }   // the lock goes with it
         var st = stat()
         if lstat(markerPath, &st) == 0 {
             print("Past Claude Code sessions were already imported (\(markerPath)); nothing to do.")
@@ -374,7 +383,8 @@ enum Importer {
         _ = unlink(tmp)
         let fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return false }
-        let ok = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == data.count
+        // On disk before it replaces the last one: after a power loss, the old or the new, never empty.
+        let ok = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) } == data.count && fsync(fd) == 0
         close(fd)
         // The first write never replaces a file already there (link() fails then, even on a link); later ones do.
         if ok, (create ? link(tmp, path) : rename(tmp, path)) == 0 {
