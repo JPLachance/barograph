@@ -31,8 +31,9 @@ change is listed under **Changed**.
   conversation as if Claude Code had compacted at 100K to 1M tokens, prices each
   window against what was paid, and suggests the cheapest that keeps the median
   conversation at one compaction or fewer (`autoCompactWindow`, never applied by
-  `tune apply`). The summary size comes from the compactions it sees, or an
-  assumed 10,000 tokens; every assumption is printed beside the figures. It also
+  `tune apply`). The size a conversation has after a compaction comes from the
+  compactions it sees, or an assumed 40,000 tokens; every assumption is printed
+  beside the figures. It also
   replays subagents' conversations under both cache lifetimes
   (`subagentPromptCacheTtl`).
 

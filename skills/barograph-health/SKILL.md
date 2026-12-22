@@ -106,7 +106,7 @@ sessions started since: relay a "propose revert" verdict, and the
 `barograph claude tune revert <id>` that undoes it.
 
 Its "Auto-compact window" section is modeled, not exact: relay its figure with the
-assumptions printed beside it (summary size, and that what a summary drops isn't
+assumptions printed beside it (the size after a compaction, and that what a summary drops isn't
 priced), and suggest trying the window for a week (`/autocompact <size>`) and
 reading the report again, rather than presenting the saving as certain.
 
