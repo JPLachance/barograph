@@ -607,6 +607,11 @@ class Tracker(object):
 
 # --- Reading every session file once --------------------------------------------------------
 
+# Lines a file can lose (counted by lines()), and caps that drop data of any project.
+LINE_SKIPS = ("lines_malformed", "lines_over_cap", "lines_half_written", "lines_cut_short")
+SCAN_CAPS = ("files_over_cap", "projects_over_cap", "items_over_cap", "requests_over_cap")
+
+
 class Scan(object):
     def __init__(self, claude_dir, now, days):
         self.root = os.path.join(claude_dir, "projects")
@@ -619,6 +624,7 @@ class Scan(object):
         self.projects = {}        # folder -> what its requests carried and used
         self.conversations = {}   # (folder, session) -> [(time, read, w1h, w5m, input, model)]
         self.instruction_names = set()   # MCP servers as configured, from their instructions
+        self.unread_by_folder = {}       # folder -> files and lines of it that could not be read
 
     def project(self, folder):
         p = self.projects.get(folder)
@@ -635,17 +641,30 @@ class Scan(object):
             opened = open_owned(path)
             if opened is None:
                 self.stats["files_unreadable"] += 1   # gone since it was listed, a link, or not this user's
+                self.unread(folder, 1)
                 continue
             f, size, mtime = opened
             with f:
                 if mtime < self.start:
                     continue   # last written before the window: no request of it is in the window
                 self.stats["files"] += 1
+                before = self.lines_skipped()
                 try:
                     self.read_file(f, size, folder, session, sub)
                 except (OSError, MemoryError):
                     self.stats["files_unreadable"] += 1
+                    self.unread(folder, 1)
+                self.unread(folder, self.lines_skipped() - before)
         return self
+
+    def lines_skipped(self):
+        return sum(self.stats[k] for k in LINE_SKIPS)
+
+    def unread(self, folder, n):
+        """A file or line of this project tune could not read: a use in it would be
+        missed, so the project gets no advice."""
+        if n > 0:
+            self.unread_by_folder[folder] = self.unread_by_folder.get(folder, 0) + n
 
     def read_file(self, f, size, folder, session, sub):
         led, tr = Ledger(), self.tracker
@@ -696,9 +715,9 @@ class Scan(object):
             self.stats["items_over_cap"] += 1
 
     def typed(self, obj, proj):
-        """A /name the person typed: Claude Code writes <command-name>/name</command-name>."""
-        if not self.in_window(obj):
-            return
+        """A /name the person typed: Claude Code writes <command-name>/name</command-name>.
+        Counted wherever it is in a file tune reads, even before the window: an item
+        used in a conversation still going on is not unused."""
         msg = obj.get("message")
         content = msg.get("content") if isinstance(msg, dict) else None
         if isinstance(content, str):
@@ -731,10 +750,9 @@ class Scan(object):
             led.add(uid, Node(parent))
             return
         parts, uses = tr.assistant_parts(msg, led)
+        for name, inp in uses:   # before the window too, as for typed()
+            self.tool_use(proj, name, inp)
         in_window = self.in_window(obj)
-        if in_window:
-            for name, inp in uses:
-                self.tool_use(proj, name, inp)
         usage, model = msg.get("usage"), msg.get("model")
         key = obj.get("requestRef") if isinstance(obj.get("requestRef"), str) else msg.get("id")
         if not isinstance(usage, dict) or model == "<synthetic>" or obj.get("isApiErrorMessage") is True \
@@ -789,6 +807,14 @@ class Scan(object):
 
 # --- What is configured ------------------------------------------------------------------
 
+def claude_json_path(claude_dir, home):
+    """Where Claude Code keeps .claude.json for this folder: beside the default
+    ~/.claude, inside any other (CLAUDE_CONFIG_DIR)."""
+    if os.path.realpath(claude_dir) == os.path.realpath(os.path.join(home, ".claude")):
+        return os.path.join(home, ".claude.json")
+    return os.path.join(claude_dir, ".claude.json")
+
+
 def inventory(claude_dir, home, cwds):
     """Names only: personal skills, enabled plugins, MCP servers as configured."""
     skills = set(n for n in list_dir(os.path.join(claude_dir, "skills")) if not n.startswith("."))
@@ -799,8 +825,7 @@ def inventory(claude_dir, home, cwds):
         if isinstance(k, str) and "@" in k:
             plugins.setdefault(k.split("@", 1)[0], k)
     servers = set()
-    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
-    claude_json = read_json(os.path.join(cfg, ".claude.json") if cfg else os.path.join(home, ".claude.json")) or {}
+    claude_json = read_json(claude_json_path(claude_dir, home)) or {}
     scopes = [claude_json]
     if isinstance(claude_json.get("projects"), dict):
         scopes += [p for p in claude_json["projects"].values() if isinstance(p, dict)]
@@ -906,7 +931,7 @@ def replay(conversations):
     for reqs in conversations.values():
         reqs = sorted((r for r in reqs if r[0] is not None), key=lambda r: r[0])
         floor = reqs[0][1] if reqs else 0.0   # what even a new session reads (the shared system prompt)
-        prev_t = prev_cached = None
+        prev_t = prev_cached = prev_model = None
         for ts, read, w1h, w5m, inp, model in reqs:
             d = out.setdefault(model, {"paid": 0.0, "5m": 0.0, "1h": 0.0, "gaps_over_5m": 0, "gaps_over_1h": 0})
             cached = read + w1h + w5m
@@ -916,6 +941,8 @@ def replay(conversations):
             for label, life, weight in (("5m", 300.0, WEIGHTS["cache_write_5m"]), ("1h", 3600.0, WEIGHTS["cache_write_1h"])):
                 if gap is None:
                     r = read
+                elif model != prev_model:
+                    r = min(read, floor)   # another model has its own cache: this one starts over
                 elif gap <= life:
                     r = max(read, min(prev_cached, cached))
                 else:
@@ -924,7 +951,7 @@ def replay(conversations):
             if gap is not None:
                 d["gaps_over_5m"] += gap > 300
                 d["gaps_over_1h"] += gap > 3600
-            prev_t, prev_cached = ts, cached
+            prev_t, prev_cached, prev_model = ts, cached, model
     return out
 
 
@@ -1014,8 +1041,20 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
             a = all_items.setdefault(k, {"value": 0.0, "requests": 0})
             a["value"] += d["value"]
             a["requests"] += d["requests"]
+    # Advice says "unused", so it needs every use seen: none where a line, file or cap
+    # dropped data (the costs are still shown).
+    capped = ", ".join("%s %d" % (k.replace("_", " "), scan.stats[k]) for k in SCAN_CAPS if scan.stats[k])
+    unread = sum(scan.unread_by_folder.values())
     everywhere, everywhere_settings, everywhere_names = [], {}, set()
-    enough_everywhere = covered_days >= EVERYWHERE_DAYS - 0.01
+    if capped:
+        no_everywhere = "the scan hit a limit (%s), so a use may have been missed" % capped
+    elif unread:
+        no_everywhere = "%d session files or lines could not be read, so a use may have been missed" % unread
+    elif covered_days < EVERYWHERE_DAYS - 0.01:
+        no_everywhere = "%.1f days of session files; off everywhere needs %d" % (covered_days, EVERYWHERE_DAYS)
+    else:
+        no_everywhere = None
+    enough_everywhere = no_everywhere is None
     if enough_everywhere:
         for (name, kind), a in sorted(all_items.items(), key=lambda kv: -kv[1]["value"]):
             settings, words = decide(all_uses, name, kind, inv, names)
@@ -1040,6 +1079,13 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
         if len(p["sessions"]) < MIN_SESSIONS or pdays < MIN_DAYS:
             entry["not_enough_data"] = "%d sessions over %.1f days; advice needs %d sessions and %d days" % (
                 len(p["sessions"]), pdays, MIN_SESSIONS, MIN_DAYS)
+            continue
+        if capped:
+            entry["not_enough_data"] = "the scan hit a limit (%s), so a use may have been missed" % capped
+            continue
+        if scan.unread_by_folder.get(folder):
+            entry["not_enough_data"] = "%d of its session files or lines could not be read, so a use may have been missed" \
+                % scan.unread_by_folder[folder]
             continue
         items, settings, saving = [], {}, 0.0
         connectors_unused = connectors_all = 0
@@ -1074,7 +1120,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
                         "spend_covered": covered,
                         "skipped": {k: v for k, v in sorted(scan.stats.items()) if v and k != "files"}},
            "everywhere": {"items": everywhere, "settings_not_applied": everywhere_settings} if enough_everywhere else
-           {"not_enough_data": "%.1f days of session files; off everywhere needs %d" % (covered_days, EVERYWHERE_DAYS)},
+           {"not_enough_data": no_everywhere},
            "projects": projects}
     if not rate:
         rep["prices"] = "%s: figures are priced tokens (uncached-input equivalents), not dollars" % why
@@ -1138,11 +1184,11 @@ def to_markdown(r):
             if p["settings_not_applied"]:
                 out += ["", "Worth about %s per 30 days." % amount(p["saving_per_30_days"], u)]
     if thin:
-        out += ["", "## Not enough data for advice (%d sessions and %d days needed)" % (MIN_SESSIONS, MIN_DAYS), "",
-                "| project | sessions | days | requests | %s in the window |" % ("$" if u == "usd" else "priced tokens"),
-                "|---|---|---|---|---|"]
-        out += ["| %s | %d | %.1f | %d | %s |" % (p["project"], p["sessions"], p["days"], p["requests"],
-                                                  amount(p["spend"], u)) for p in thin]
+        out += ["", "## No advice yet", "",
+                "| project | sessions | days | requests | %s in the window | why |" % ("$" if u == "usd" else "priced tokens"),
+                "|---|---|---|---|---|---|"]
+        out += ["| %s | %d | %.1f | %d | %s | %s |" % (p["project"], p["sessions"], p["days"], p["requests"],
+                                                       amount(p["spend"], u), p["not_enough_data"]) for p in thin]
     k = r["cache_lifetime"]
     out += ["", "## Cache lifetime", ""]
     if k:

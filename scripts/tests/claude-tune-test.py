@@ -188,6 +188,40 @@ class Tune(unittest.TestCase):
                                                       "skillOverrides": {"notes": "off"}})
         self.assertIn("Not applied", ct.to_markdown(self.f.build()))
 
+    def test_a_use_before_the_window_still_keeps_the_item(self):
+        # A conversation still going on carries its old use of docs and /notes into the window.
+        self.f.busy_project()
+        s = Session("long", NOW - 40 * 86400).setup()
+        s.request("rold", content=[{"type": "tool_use", "id": "tu_old", "name": "mcp__docs__search", "input": {}},
+                                   {"type": "tool_use", "id": "tu_sk", "name": "Skill", "input": {"skill": "notes"}}])
+        s.request("rnew", dt=39 * 86400)
+        self.f.session(s)
+        p = project(self.f.build())
+        self.assertEqual(item(p, "docs")["switch"], ct.KEEP)
+        self.assertEqual(item(p, "notes")["switch"], ct.KEEP)
+
+    def test_a_project_with_lines_it_could_not_read_gets_no_advice(self):
+        self.f.busy_project()
+        self.f.busy_project(project="-Users-x-blog")
+        self.f.write("projects/-Users-x-shop/bad.jsonl", "{not json\n")
+        rep = self.f.build()
+        self.assertIn("could not be read", project(rep)["not_enough_data"])
+        self.assertNotIn("settings_not_applied", project(rep))
+        self.assertIn("settings_not_applied", project(rep, "blog"))   # the other project is whole
+        md = ct.to_markdown(rep)
+        self.assertIn("## No advice yet", md)
+        self.assertIn("could not be read", md)
+        # A scan-wide cap withholds advice everywhere.
+        os.remove(os.path.join(self.f.claude, "projects/-Users-x-shop/bad.jsonl"))
+        ct.MAX_ITEMS = 3
+        rep = self.f.build(days=40)
+        self.assertTrue(all("not_enough_data" in p for p in rep["projects"]))
+        self.assertIn("hit a limit", rep["everywhere"]["not_enough_data"])
+
+    def test_claude_json_is_read_where_claude_code_keeps_it(self):
+        self.assertEqual(ct.claude_json_path(HOME + "/.claude", HOME), HOME + "/.claude.json")
+        self.assertEqual(ct.claude_json_path("/elsewhere/claude", HOME), "/elsewhere/claude/.claude.json")
+
     def test_an_item_used_once_is_kept(self):
         self.f.busy_project(uses=[("mcp__docs__search", {"q": "x"}), ("Skill", {"skill": "kit:lint"})])
         p = project(self.f.build())
@@ -425,6 +459,16 @@ class Tune(unittest.TestCase):
         self.assertAlmostEqual(rep["coverage"]["spend_covered"], 1000 * 2.0 * 0.5)
 
     # --- Cache lifetime replay -------------------------------------------------------------------
+    def test_a_model_switch_starts_the_replayed_cache_over(self):
+        floor = 100.0
+        same = {"c": [(0.0, floor, 0, 0, 0, "m"), (60.0, 5000.0, 0, 0, 0, "m")]}
+        switch = {"c": [(0.0, floor, 0, 0, 0, "m"), (60.0, 0.0, 0, 5000.0, 0, "n")]}
+        self.assertEqual(ct.replay(same)["m"]["5m"], ct.replay(same)["m"]["paid"])
+        n = ct.replay(switch)["n"]
+        # A minute later, but on another model: written again (bar the shared floor), as paid.
+        self.assertAlmostEqual(n["5m"], 0.0 * ct.WEIGHTS["cache_read"] + 5000 * ct.WEIGHTS["cache_write_5m"])
+        self.assertAlmostEqual(n["5m"], n["paid"])
+
     def test_the_cache_lifetime_replay(self):
         s = Session("s1", NOW - 7200).setup()
         s.request("r1", read=100, write=1000, w1h=1000, inp=0)
