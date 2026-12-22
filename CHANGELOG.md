@@ -62,6 +62,27 @@ change is listed under **Changed**.
   `permissions.deny` rule `mcp__<server>` leaves the server's instructions in every
   request (measured with Claude Code 2.1.353: `references/claude-tune.md`). The
   dashboard's advice says the same.
+- `barograph-usage --admin-key-file` is now `--cache-key-file`. Run
+  `barograph install` after updating: it creates the new key, and
+  `barograph claude enable` and `import` ask for it.
+
+### Security
+
+Found by a CodeRabbit Deep Scan:
+
+- The pre-commit hook's installer and the documented command name `refs/heads/main`
+  in full. A tag called `main`, fetched from someone else's remote, could replace the
+  hook with code that ran on your next commit.
+- Importing past sessions resets VictoriaMetrics' query cache with a key of its own.
+  It used the admin key, which can delete the history, so a program squatting the
+  port could have received it.
+- `barograph install` drops macOS ACLs inherited from a parent folder, which could
+  open the data folder and secrets to another account despite their modes.
+  `barograph doctor` reports them.
+- `barograph claude tune revert` and an experiment's switch refuse a linked `.claude`
+  folder, or one another account can change, as `apply` does.
+- The pre-commit hook and the invariants refuse symbolic links before reading
+  anything: one to `/dev/zero` hung them.
 
 ## [0.2.0] - 2026-12-21
 

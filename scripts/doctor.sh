@@ -134,10 +134,18 @@ for d in "$BAROGRAPH_VAR" "$BAROGRAPH_SECRETS" "$BAROGRAPH_LOGS"; do
   [[ -d "$d" ]] || continue
   [[ "$(mode_of "$d")" == 700 ]] && pass "$d is private (700)" || fail "$d is mode $(mode_of "$d"); run: chmod 700 '$d'"
 done
-for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_NETRC" "$GRAFANA_METRICS_PASSWORD_FILE" "$GRAFANA_NETRC" "$OTLP_TOKEN_FILE" "$AGENTS_DIR/$LABEL_PREFIX.telegraf.plist" "$AGENTS_DIR/$LABEL_PREFIX.grafana.plist"; do
+for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_CACHE_KEY_FILE" "$VM_NETRC" "$GRAFANA_METRICS_PASSWORD_FILE" "$GRAFANA_NETRC" "$OTLP_TOKEN_FILE" "$AGENTS_DIR/$LABEL_PREFIX.telegraf.plist" "$AGENTS_DIR/$LABEL_PREFIX.grafana.plist"; do
   [[ -f "$f" ]] || continue
   [[ "$(mode_of "$f")" == 600 ]] && pass "$(basename "$f") is private (600)" || fail "$f is mode $(mode_of "$f"); run: chmod 600 '$f'"
 done
+# Modes do not show ACLs: an inherited one can open a 600 file to another account.
+opened=""
+for p in "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS" "$BAROGRAPH_SECRETS" "$BAROGRAPH_SECRETS"/* "$AGENTS_DIR/$LABEL_PREFIX".*.plist; do
+  [[ -e "$p" ]] || continue
+  acl="$(acl_grants "$p")"
+  [[ -z "$acl" ]] || { opened=1; fail "$p has an ACL that opens it to another account (${acl%%$'\n'*}); run: chmod -N '$p'"; }
+done
+[[ -n "$opened" ]] || pass "no ACL opens them to another account"
 writable="$(find "$BAROGRAPH_HOME/scripts" "$BAROGRAPH_HOME/config" "$BAROGRAPH_HOME/dashboards" \( -perm -g+w -o -perm -o+w \) -print -quit 2>/dev/null)"
 [[ -z "$writable" ]] && pass "the checkout is writable only by you" || fail "$writable is writable by other accounts"
 

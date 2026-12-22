@@ -30,7 +30,7 @@ struct Options {
     var interval: Double = 15
     var source: String?
     var importPast = false
-    var adminKeyFile: String?
+    var cacheKeyFile: String?
 
     static func parse(_ args: [String]) -> Options {
         var o = Options()
@@ -58,7 +58,7 @@ struct Options {
             case "--source":
                 o.source = value(a)
             case "--import": o.importPast = true
-            case "--admin-key-file": o.adminKeyFile = value(a)
+            case "--cache-key-file": o.cacheKeyFile = value(a)
             case "--version": print(version); exit(0)
             case "-h", "--help":
                 print("""
@@ -74,7 +74,7 @@ struct Options {
                   --push-password-file <path>
                   --interval <seconds>       push interval (default 15)
                   --import                   write past sessions at the times they happened, once, then exit
-                  --admin-key-file <path>    VictoriaMetrics' admin key, to reset its query cache after --import
+                  --cache-key-file <path>    VictoriaMetrics' key to reset its query cache after --import
                 """)
                 exit(0)
             default:
@@ -115,7 +115,7 @@ func secret(_ path: String?) -> String? {
 if options.importPast {
     let pusher = Pusher(url: options.pushURL, user: options.pushUser, password: secret(options.pushPasswordFile))
     exit(Importer.run(stateDir: stateDir, claudeDir: options.claudeDir, pusher: pusher,
-                      adminKey: secret(options.adminKeyFile), version: version))
+                      cacheKey: secret(options.cacheKeyFile), version: version))
 }
 
 let usage = ClaudeUsage()

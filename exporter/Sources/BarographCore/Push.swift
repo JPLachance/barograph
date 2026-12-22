@@ -158,9 +158,6 @@ package final class Pusher {
         post(Data(body.utf8))
     }
 
-    /// Asks VictoriaMetrics to drop its cache of query results, after samples
-    /// were written in the past (it caches results for older time ranges).
-    /// `authKey` comes from a file; it only travels in this request.
     /// The value of an instant query to the same VictoriaMetrics (nil when the
     /// query has no result), or an error.
     package func query(_ promql: String) -> Result<Double?, PushError> {
@@ -179,6 +176,10 @@ package final class Pusher {
         return .success(v)
     }
 
+    /// Asks VictoriaMetrics to drop its cache of query results, after samples
+    /// were written in the past (it caches results for older time ranges).
+    /// `authKey` comes from a file and only travels in this request. It is the
+    /// cache reset's own key, never the admin key: whatever listens there gets it.
     package func resetCache(authKey: String) -> String? {
         guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "bad URL" }
         c.path = "/internal/resetRollupResultCache"

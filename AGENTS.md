@@ -18,7 +18,8 @@ python3 -I skills/barograph-health/scripts/claude_report.py --hours 168         
 ```
 
 `scripts/tests/e2e-stack.sh` needs `brew install victoriametrics grafana telegraf`.
-Install the pre-commit hook with `git show main:scripts/install-hooks.sh | bash -s` (main's installer copies
+Install the pre-commit hook with `git show refs/heads/main:scripts/install-hooks.sh | bash -s` (the full name: a fetched tag
+called `main` would win over a bare `main`; main's installer copies
 main's hook into `.git/barograph-hooks`); never run the installer from the working tree,
 and never point `core.hooksPath` at `.githooks`.
 

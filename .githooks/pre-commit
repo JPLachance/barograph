@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pre-commit guard: refuses a commit that removes a security measure, leaks a
 # secret or breaks the security tests. Install it once per clone with:
-#   git show main:scripts/install-hooks.sh | bash -s
+#   git show refs/heads/main:scripts/install-hooks.sh | bash -s
 # That copies this hook and the test programs it runs from a revision you
 # trust (main by default) into .git/barograph-hooks, outside the working tree.
 # The staged files are only ever read, never run: a branch from someone else
@@ -20,8 +20,13 @@ run() { printf '\033[1;34m==>\033[0m %s\n' "$1"; shift; "$@"; }
 
 tests=(security-invariants.sh)
 for t in "${tests[@]}"; do
-  [[ -f "$trusted/$t" ]] || { echo "This hook runs from the working tree. Install it with: git show main:scripts/install-hooks.sh | bash -s" >&2; exit 1; }
+  [[ -f "$trusted/$t" ]] || { echo "This hook runs from the working tree. Install it with: git show refs/heads/main:scripts/install-hooks.sh | bash -s" >&2; exit 1; }
 done
+
+# A staged link is read as whatever it points at: /dev/zero or a terminal would
+# hang every check below. The repository has one link, to the skill's folder.
+links="$(git ls-files -s | awk -F '\t' '/^120000 / && $2 != ".claude/skills/barograph-health" { print $2 }')"
+[[ -z "$links" ]] || { echo "Refusing staged symbolic links: $links" >&2; exit 1; }
 
 # Check exactly what is being committed (the index), not the working tree,
 # so a partly staged change cannot slip past.
@@ -37,7 +42,7 @@ for t in "${tests[@]}"; do
 done
 if (( ${#changed[@]} )); then
   echo "The staged ${changed[*]} differ from the copies this hook trusts." >&2
-  echo "Read the changes (git diff --cached -- ${changed[*]}), then run: git show main:scripts/install-hooks.sh | bash -s -- --staged, and commit again." >&2
+  echo "Read the changes (git diff --cached -- ${changed[*]}), then run: git show refs/heads/main:scripts/install-hooks.sh | bash -s -- --staged, and commit again." >&2
   exit 1
 fi
 

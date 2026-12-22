@@ -10,7 +10,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # The scripts under test: this repository's, or those of [repo-root] (the
 # pre-commit hook passes the staged snapshot, and runs this file from its own copy).
 scripts="$(cd "${1:-$here/../..}/scripts" && pwd)" || exit 2
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d)" || exit 2   # an empty tmp would run the tests on /
 trap 'rm -rf "$tmp"' EXIT
 failures=0
 check() {   # <description> <command...>: the command must succeed
@@ -159,16 +159,26 @@ rm -rf "$tmp/home/.config" "$tmp/custom-var" "$tmp/elsewhere.env"
   ensure_secrets
   first="$(<"$VM_PASSWORD_FILE")"
   [[ "$(mode "$BAROGRAPH_SECRETS")" == 700 ]] || { echo "  ✘ secrets folder is not 700"; exit 1; }
-  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_NETRC" "$GRAFANA_METRICS_PASSWORD_FILE" "$GRAFANA_NETRC" "$OTLP_TOKEN_FILE"; do
+  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_CACHE_KEY_FILE" "$VM_NETRC" "$GRAFANA_METRICS_PASSWORD_FILE" "$GRAFANA_NETRC" "$OTLP_TOKEN_FILE"; do
     [[ "$(mode "$f")" == 600 ]] || { echo "  ✘ $(basename "$f") is not 600"; exit 1; }
   done
   # Claude Code's settings hold the OTLP token: it must never be the password.
   secret_file_ok "$OTLP_TOKEN_FILE" || { echo "  ✘ the OTLP token has the wrong form"; exit 1; }
-  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$GRAFANA_METRICS_PASSWORD_FILE"; do
+  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_CACHE_KEY_FILE" "$GRAFANA_METRICS_PASSWORD_FILE"; do
     [[ "$(<"$OTLP_TOKEN_FILE")" != "$(<"$f")" ]] || { echo "  ✘ the OTLP token reuses $(basename "$f")"; exit 1; }
   done
   secret_value_ok "$first" || { echo "  ✘ generated password has the wrong form"; exit 1; }
   [[ "$first" != "$(<"$VM_ADMIN_KEY_FILE")" ]] || { echo "  ✘ password and admin key are equal"; exit 1; }
+  # The import sends the cache key: it must open nothing else.
+  secret_file_ok "$VM_CACHE_KEY_FILE" && [[ "$(<"$VM_CACHE_KEY_FILE")" != "$(<"$VM_ADMIN_KEY_FILE")" && "$(<"$VM_CACHE_KEY_FILE")" != "$first" ]] ||
+    { echo "  ✘ the cache-reset key reuses the admin key or the password"; exit 1; }
+  vm_args
+  for a in "${VM_ARGS[@]}"; do
+    case "$a" in
+      -search.resetCacheAuthKey=*) [[ "$a" == *"$VM_CACHE_KEY_FILE" ]] || { echo "  ✘ the cache reset does not use its own key"; exit 1; } ;;
+      *AuthKey=*) [[ "$a" == *"$VM_ADMIN_KEY_FILE" ]] || { echo "  ✘ ${a%%=*} does not use the admin key"; exit 1; } ;;
+    esac
+  done
   grep -q "password $first" "$VM_NETRC" || { echo "  ✘ netrc does not hold the password"; exit 1; }
   secret_file_ok "$GRAFANA_METRICS_PASSWORD_FILE" || { echo "  ✘ Grafana /metrics password has the wrong form"; exit 1; }
   [[ "$(<"$GRAFANA_METRICS_PASSWORD_FILE")" != "$first" ]] || { echo "  ✘ Grafana /metrics reuses the VictoriaMetrics password"; exit 1; }
@@ -183,6 +193,62 @@ rm -rf "$tmp/home/.config" "$tmp/custom-var" "$tmp/elsewhere.env"
   [[ ! -L "$VM_PASSWORD_FILE" ]] || { echo "  ✘ ensure_secrets kept a symlinked password"; exit 1; }
   echo "password" > "$VM_PASSWORD_FILE"
   secret_file_ok "$VM_PASSWORD_FILE" && { echo "  ✘ a weak password passes secret_file_ok"; exit 1; }
+  exit 0
+) || failures=$((failures + 1))
+
+# An ACL a parent folder hands down opens no secret, new or already there (macOS).
+if [[ "$(uname -s)" == Darwin ]]; then (
+  export HOME="$tmp/acl-home"; mkdir -p "$HOME"
+  # shellcheck source=../common.sh disable=SC1091
+  source "$scripts/common.sh"
+  grant="group:everyone allow read,execute,list,search,readattr,readextattr,readsecurity,file_inherit,directory_inherit"
+  /bin/chmod +a "$grant" "$HOME"
+  mkdir -p "$BAROGRAPH_SECRETS"
+  openssl rand -hex 24 > "$VM_PASSWORD_FILE"; echo old > "$VM_NETRC"; chmod 600 "$VM_PASSWORD_FILE" "$VM_NETRC"
+  [[ -n "$(acl_grants "$VM_PASSWORD_FILE")" ]] || { echo "  ✘ acl_grants misses an inherited ACL"; exit 1; }
+  ensure_secrets
+  for f in "$BAROGRAPH_SECRETS" "$BAROGRAPH_SECRETS"/*; do
+    [[ -z "$(acl_grants "$f")" ]] || { echo "  ✘ $(basename "$f") keeps an ACL that opens it to others"; exit 1; }
+  done
+  exit 0
+) || failures=$((failures + 1)); fi
+
+# The hook installer takes main's branch, never a tag of that name fetched from someone else.
+(
+  export HOME="$tmp/git-home" GIT_CONFIG_NOSYSTEM=1; mkdir -p "$HOME"
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  g() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false "$@"; }
+  mkdir -p "$tmp/hooks" && cd "$tmp/hooks" && g init -q -b main . || exit 1
+  mkdir -p .githooks scripts/tests
+  echo GOOD > .githooks/pre-commit; echo GOOD > scripts/tests/security-invariants.sh
+  g add -A && g commit -qm good && g update-ref refs/remotes/origin/main HEAD || exit 1
+  g checkout -q -b evil; echo EVIL > .githooks/pre-commit; g commit -qam evil
+  g tag main; g tag origin/main
+  installs() {   # <expected> [args]
+    local want="$1"; shift
+    rm -rf .git/barograph-hooks
+    bash "$scripts/install-hooks.sh" "$@" >/dev/null 2>&1
+    [[ "$(cat .git/barograph-hooks/pre-commit 2>/dev/null)" == "$want" ]]
+  }
+  installs GOOD || { echo "  ✘ a tag named main replaces the hook"; exit 1; }
+  installs GOOD main || { echo "  ✘ a tag named main replaces the hook (main given)"; exit 1; }
+  installs GOOD origin/main || { echo "  ✘ a tag named origin/main replaces the hook (origin/main given)"; exit 1; }
+  installs EVIL "$(g rev-parse HEAD)" || { echo "  ✘ a reviewed commit cannot be installed"; exit 1; }
+  short="$(g rev-parse --short refs/heads/main)"; g tag "$short"
+  for rev in main~1 main^0 "$short" no-such; do   # Git would read a tag into each
+    installs "" "$rev" || { echo "  ✘ the hook is installed from the ambiguous '$rev'"; exit 1; }
+  done
+  installs GOOD refs/heads/main || { echo "  ✘ a full ref name is refused"; exit 1; }
+  installs EVIL --staged || { echo "  ✘ the staged hook cannot be installed"; exit 1; }
+  g update-ref -d refs/heads/main
+  installs GOOD || { echo "  ✘ without a local main, a tag replaces the hook"; exit 1; }
+  g update-ref -d refs/remotes/origin/main
+  installs "" || { echo "  ✘ with no main branch, a tag is installed"; exit 1; }
+  # The hook refuses a staged link before anything opens it.
+  g reset -q --hard && ln -s /dev/zero link && g add link
+  mkdir -p trusted && cp "$scripts/../.githooks/pre-commit" trusted/ && echo 'exit 0' > trusted/security-invariants.sh
+  out="$(bash trusted/pre-commit 2>&1)" && { echo "  ✘ the hook accepts a staged link"; exit 1; }
+  [[ "$out" == *"Refusing staged symbolic links: link"* ]] || { echo "  ✘ the hook misses a staged link: $out"; exit 1; }
   exit 0
 ) || failures=$((failures + 1))
 

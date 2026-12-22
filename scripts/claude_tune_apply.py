@@ -206,6 +206,22 @@ def ignored_by_git(cwd):
     return r.returncode == 0
 
 
+def own_chain(real, home_real):
+    """Every folder from your home to the project: none another account can change."""
+    parent = real
+    while parent != home_real:
+        own_dir(parent, False, 0o755)
+        parent = os.path.dirname(parent)
+
+
+def own_claude(project, create):
+    """The project's .claude folder, never a link; made if create, and may be missing otherwise."""
+    claude = os.path.join(project, ".claude")
+    if create or os.path.lexists(claude):
+        own_dir(claude, create, 0o755)
+    return claude
+
+
 def project_file(entry, home, create):
     """<project>/.claude/settings.local.json for a report entry (paths=True); create
     makes its .claude folder when missing (never on a dry run)."""
@@ -217,17 +233,11 @@ def project_file(entry, home, create):
     real, home_real = os.path.realpath(cwd), os.path.realpath(home)
     if not real.startswith(home_real + os.sep):
         raise Refused("%s is not inside your home folder" % cwd)
-    parent = real
-    while parent != home_real:   # every folder from your home to the project: none another account can change
-        own_dir(parent, False, 0o755)
-        parent = os.path.dirname(parent)
+    own_chain(real, home_real)
     if not ignored_by_git(cwd):
         raise Refused("git does not ignore %s/.claude/settings.local.json, so it would be committed: "
                       "add it to .gitignore first" % cwd)
-    claude = os.path.join(cwd, ".claude")
-    if create or os.path.lexists(claude):
-        own_dir(claude, create, 0o755)
-    return os.path.join(claude, "settings.local.json")
+    return os.path.join(own_claude(cwd, create), "settings.local.json")
 
 
 # --- Changes ------------------------------------------------------------------------------------
@@ -548,6 +558,9 @@ def recorded_file(c, claude_dir, home):
             or os.path.basename(os.path.dirname(path)) != ".claude" or ct.folder_name(project) != c.get("folder") \
             or not os.path.realpath(project).startswith(os.path.realpath(home) + os.sep):
         raise Refused("the record names a file apply does not write: %s" % path)
+    if os.path.exists(project):   # a deleted project has nothing left to write: its change can be closed
+        own_chain(os.path.realpath(project), os.path.realpath(home))   # as apply
+    own_claude(project, False)   # as apply
     return path
 
 
