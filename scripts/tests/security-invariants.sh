@@ -221,6 +221,9 @@ require $AP 'if not ct.in_effect(data, op):' "revert overwrites a value someone 
 require $AP 'if busy:  # revert waits for sessions too' "revert changes a project's tools under a running session"
 require $AP '            self.reconcile()' "a change recorded but never written claims what a later change writes, so revert undoes the wrong one"
 require $AP 'live = [op for op in ops if ct.in_effect(data, op)]' "a change keeps ops that are no longer in its file"
+require $AP 'if st.st_mode & 0o022:' "another account swaps a folder tune apply checked for a link to somewhere else"
+require $AP '    while parent != home_real:' "a folder between your home and the project that another account can change is trusted"
+require $AP 'path = recorded_file(c, claude_dir, home)' "a record naming any settings file makes revert write it"
 # Every other write in apply is one of its two: the lock file and a folder it makes.
 hits="$(grep -nE 'open\(|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil|write_text|write_bytes|json\.dump\(' $AP | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(os.path.join(tune, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)' | grep -vF '        os.mkdir(path, mode)')"
 [[ -z "$hits" ]] || bad "$AP: writes a file other than through write() (claude_settings.write_json)"

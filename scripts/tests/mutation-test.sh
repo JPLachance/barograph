@@ -109,6 +109,9 @@ mutations=(
   "scripts/claude_tune_apply.py|s/live = \[op for op in ops if ct.in_effect(data, op)\]/live = ops/"
   "scripts/claude_tune_apply.py|s/^def main():/def main():  open(\"tune.log\", \"a\").close()  #/"
   "scripts/claude_tune_apply.py|s/        os.mkdir(path, mode)/        os.makedirs(path, mode)/"
+  "scripts/claude_tune_apply.py|s/    if st.st_mode & 0o022:/    if False:/"
+  "scripts/claude_tune_apply.py|s/    while parent != home_real:/    while False:/"
+  "scripts/claude_tune_apply.py|s/path = recorded_file(c, claude_dir, home)/path = c.get(\"file\")/"
   # Root-run scripts: fixed interpreter and PATH; ACL-aware checks.
   "scripts/install-root-exporter.sh|1s|^#!/bin/bash|#!/usr/bin/env bash|"
   "scripts/install-root-exporter.sh|s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin$|:|"

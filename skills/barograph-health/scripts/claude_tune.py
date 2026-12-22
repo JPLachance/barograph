@@ -992,11 +992,7 @@ def verify(state, scan, plugins, now, unit):
     """Each change apply made and has not reverted: whether it is in its file, and
     what the requests of sessions started since show. Sessions running when it
     landed keep the tools they started with, so only newer sessions count."""
-    first = {}   # (folder, session) -> its first request
-    for r in scan.requests.values():
-        k = (r["project"]["folder"], r["session"])
-        if r["time"] is not None and (k not in first or r["time"] < first[k]):
-            first[k] = r["time"]
+    first = scan.session_first   # (folder, session) -> its earliest line, even before the window
     out = []
     for c in state_list(state, "changes"):
         applied, ops = number(c.get("applied")), [op for op in c.get("ops") or [] if isinstance(op, dict)]

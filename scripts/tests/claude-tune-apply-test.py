@@ -252,7 +252,7 @@ class Apply(unittest.TestCase):
         hook = os.path.join(self.e.home, "monitor.sh")
         with open(hook, "w") as f:
             f.write("#!/bin/sh\ntouch %s\n" % ran)
-        os.chmod(hook, 0o755)
+        os.chmod(hook, 0o700)
         git("config", "core.fsmonitor", hook)
         rc, out = self.e.apply()
         self.assertEqual(rc, 3)
@@ -481,6 +481,86 @@ class Apply(unittest.TestCase):
                 self.assertEqual(e.exception.code, 2)
         finally:
             sys.argv = argv
+
+
+
+class Review(unittest.TestCase):
+    """Cases from review: true against 1, equal entries added again, folders other
+    accounts can write, a record naming another file, sessions older than the window."""
+
+    def setUp(self):
+        self.e = Env()
+        self.e.sessions()
+        self.home_env = os.environ.get("HOME")
+        os.environ["HOME"] = self.e.home
+
+    def tearDown(self):
+        os.environ["HOME"] = self.home_env
+        shutil.rmtree(self.e.home, ignore_errors=True)
+
+    def test_revert_restores_one_where_apply_wrote_true(self):
+        self.e.put(self.e.local, {"disableClaudeAiConnectors": 1})
+        self.assertEqual(self.e.apply()[0], 0)
+        self.assertIs(self.e.read(self.e.local)["disableClaudeAiConnectors"], True)
+        self.assertEqual(self.e.revert("c1")[0], 0)
+        v = self.e.read(self.e.local)["disableClaudeAiConnectors"]
+        self.assertEqual((v, type(v)), (1, int))
+
+    def test_revert_removes_one_entry_and_keeps_an_equal_one_added_since(self):
+        self.e.apply()
+        data = self.e.read(self.e.local)
+        data["deniedMcpServers"].append({"serverName": "docs"})   # added again by hand
+        self.e.put(self.e.local, data)
+        self.e.revert("c1")
+        self.assertEqual(self.e.read(self.e.local)["deniedMcpServers"], [{"serverName": "docs"}])
+
+    def test_a_folder_other_accounts_can_write_is_refused(self):
+        os.chmod(self.e.cwd, 0o777)
+        rc, out = self.e.apply()
+        self.assertEqual(rc, 3)
+        self.assertIn("can be written by other accounts", out)
+        os.chmod(self.e.cwd, 0o755)
+        os.chmod(self.e.home, 0o775)   # a parent between home and the project is checked too: home itself is not
+        inner = os.path.join(self.e.home, "group")
+        os.makedirs(inner)
+        os.chmod(inner, 0o775)
+        self.assertRaises(ap.Refused, ap.own_dir, inner, False, 0o755)
+        os.chmod(self.e.home, 0o700)
+        self.assertEqual(self.e.apply()[0], 0)
+
+    def test_revert_refuses_a_record_naming_a_file_apply_does_not_write(self):
+        self.e.apply()
+        rec_path = os.path.join(self.e.var, "tune", "changes.json")
+        other = os.path.join(self.e.home, "elsewhere", "settings.local.json")
+        self.e.put(other, dict(self.e.read(self.e.local), keep=True))   # holds the change: only the path is wrong
+        kept = self.e.read(other)
+        fake_user = os.path.join(self.e.home, "settings.json")
+        self.e.put(fake_user, self.e.read(self.e.local))
+        original = self.e.read(rec_path)
+        for path, scope in ((other, "project"), (fake_user, "everywhere")):
+            rec = json.loads(json.dumps(original))
+            rec["changes"][0].update(file=path, scope=scope)
+            self.e.put(rec_path, rec)
+            rc, out = self.e.revert("c1")
+            self.assertEqual(rc, 3, out)
+            self.assertIn("the record names", out)
+        self.assertEqual(self.e.read(other), kept)
+
+    def test_a_session_started_before_the_window_is_not_newer_than_a_change(self):
+        shutil.rmtree(os.path.join(self.e.claude, "projects", self.e.folder))
+        self.e.sessions(count=12, days=18, start=NOW - 28 * DAY)
+        s = Session("old-long", NOW - 45 * DAY, cwd=self.e.cwd).setup()
+        s.request("r-old")
+        s.t = NOW - 3 * DAY
+        s.request("r-late")
+        path = os.path.join(self.e.claude, "projects", self.e.folder, s.sid + ".jsonl")
+        with open(path, "w") as f:
+            f.write(s.text())
+        os.utime(path, (NOW - 10 * DAY, NOW - 10 * DAY))   # not running when the change lands
+        self.assertEqual(self.e.apply(now=NOW - 9 * DAY)[0], 0)
+        os.utime(path, (NOW - 3 * DAY, NOW - 3 * DAY))
+        row = self.e.report()["changes"][0]
+        self.assertEqual(row["new_session_requests"], 0, row)
 
 
 if __name__ == "__main__":

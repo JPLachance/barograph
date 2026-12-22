@@ -81,6 +81,8 @@ def own_dir(path, create, mode):
         raise Refused("%s is a link or not a folder" % path)
     if st.st_uid != os.geteuid():
         raise Refused("%s belongs to another account" % path)
+    if st.st_mode & 0o022:
+        raise Refused("%s can be written by other accounts, which could swap what is in it" % path)
     return path
 
 
@@ -214,7 +216,10 @@ def project_file(entry, home, create):
     real, home_real = os.path.realpath(cwd), os.path.realpath(home)
     if not real.startswith(home_real + os.sep):
         raise Refused("%s is not inside your home folder" % cwd)
-    own_dir(cwd, False, 0o755)
+    parent = real
+    while parent != home_real:   # every folder from your home to the project: none another account can change
+        own_dir(parent, False, 0o755)
+        parent = os.path.dirname(parent)
     if not ignored_by_git(cwd):
         raise Refused("git does not ignore %s/.claude/settings.local.json, so it would be committed: "
                       "add it to .gitignore first" % cwd)
@@ -276,8 +281,10 @@ def undo(data, ops):
         key, current = op["key"], data.get(op["key"])
         if "add" in op:
             if isinstance(current, list):
-                data[key] = [x for x in current if not ct.same(x, op["add"])]
-                if not data[key] and op.get("created"):
+                at = [i for i, x in enumerate(current) if ct.same(x, op["add"])]
+                if at:
+                    del current[at[-1]]   # one: an equal entry added again since is someone else's
+                if not current and op.get("created"):
                     del data[key]
             continue
         if not ct.in_effect(data, op):
@@ -384,7 +391,27 @@ def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rate
     return 3 if refused else 0
 
 
-def revert(claude_dir, var, which, yes, say=print):
+def recorded_file(c, claude_dir, home):
+    """The settings file a change in the record names, if it is one apply writes: the
+    user settings in Claude Code's folder, or a project's .claude/settings.local.json
+    inside your home folder whose session folder is the one recorded."""
+    path = c.get("file")
+    if not isinstance(path, str) or not os.path.isabs(path):
+        raise Refused("the record names no settings file for it")
+    if c.get("scope") == "everywhere":
+        if os.path.realpath(path) != os.path.realpath(os.path.join(claude_dir, "settings.json")):
+            raise Refused("the record names a file that is not your user settings: %s" % path)
+        return path
+    project = os.path.dirname(os.path.dirname(path))
+    if c.get("scope") != "project" or os.path.basename(path) != "settings.local.json" \
+            or os.path.basename(os.path.dirname(path)) != ".claude" or ct.folder_name(project) != c.get("folder") \
+            or not os.path.realpath(project).startswith(os.path.realpath(home) + os.sep):
+        raise Refused("the record names a file apply does not write: %s" % path)
+    return path
+
+
+def revert(claude_dir, var, which, yes, say=print, home=None):
+    home = home or os.path.expanduser("~")
     refused = 0
     with Record(var, yes) as rec:
         changes = [c for c in rec.data["changes"] if c.get("reverted") is None and (which is None or c.get("id") == which)]
@@ -396,11 +423,9 @@ def revert(claude_dir, var, which, yes, say=print):
                                             else "%s is reverted, or no longer in its file" % which))
             return 0
         for c in reversed(changes):
-            path = c.get("file")
             ops = [op for op in c.get("ops") or [] if isinstance(op, dict)]
             try:
-                if not isinstance(path, str) or os.path.basename(path) not in TARGETS:
-                    raise Refused("the record names no settings file for it")
+                path = recorded_file(c, claude_dir, home)
                 busy = running_here(claude_dir, c.get("folder"), os.path.dirname(os.path.dirname(path)), time.time()) \
                     if c.get("scope") == "project" else running_here(claude_dir, None, None, time.time())
                 if busy:  # revert waits for sessions too
@@ -419,7 +444,7 @@ def revert(claude_dir, var, which, yes, say=print):
                 say("    left as it is (changed since): " + describe(op))
             if not yes:
                 continue
-            if new != data:
+            if json.dumps(new, sort_keys=True) != json.dumps(data, sort_keys=True):   # true and 1 differ
                 try:
                     write(path, new, seen)
                 except (cs.Refused, OSError) as e:
