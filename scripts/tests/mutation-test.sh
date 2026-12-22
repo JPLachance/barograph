@@ -88,8 +88,8 @@ mutations=(
   "skills/barograph-health/scripts/claude_tune.py|s/flags = os.O_RDONLY | os.O_NONBLOCK/flags = os.O_RDWR | os.O_NONBLOCK/"
   "skills/barograph-health/scripts/claude_tune.py|s/(0 if follow else os.O_NOFOLLOW)/0/"
   "skills/barograph-health/scripts/claude_tune.py|s/^def main():/def main():  open(\"tune.log\", \"a\").close()  #/"
-  "skills/barograph-health/scripts/claude_tune.py|s/^    rep = build(a.days)$/    rep = build(a.days); Path(\"tune.json\").write_text(\"{}\")/"
-  "skills/barograph-health/scripts/claude_tune.py|s/^    rep = build(a.days)$/    rep = build(a.days); Path(\"tune.json\").open(\"a\").close()/"
+  "skills/barograph-health/scripts/claude_tune.py|s/^        rep = build(a.days)$/        rep = build(a.days); Path(\"tune.json\").write_text(\"{}\")/"
+  "skills/barograph-health/scripts/claude_tune.py|s/^        rep = build(a.days)$/        rep = build(a.days); Path(\"tune.json\").open(\"a\").close()/"
   "skills/barograph-health/scripts/claude_tune.py|s/return os.fdopen(fd, \"rb\")/return os.fdopen(fd, \"rb+\")/"
   # Root-run scripts: fixed interpreter and PATH; ACL-aware checks.
   "scripts/install-root-exporter.sh|1s|^#!/bin/bash|#!/usr/bin/env bash|"

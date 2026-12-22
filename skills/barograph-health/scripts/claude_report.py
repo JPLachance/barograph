@@ -329,9 +329,23 @@ def build(hours, top):
     return rep
 
 
+def claude_dir_as_set():
+    """Claude Code's folder as configured, in the same order as barograph's own scripts
+    (scripts/common.sh), made absolute but not resolved: where .claude.json lives
+    depends on it (claude_tune.claude_json_path)."""
+    raw = os.environ.get("BAROGRAPH_CLAUDE_DIR") or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"
+    return os.path.normpath(os.path.abspath(os.path.expanduser(raw)))
+
+
 def claude_dir():
-    """Claude Code's folder, in the same order as barograph's own scripts (scripts/common.sh)."""
-    return str(Path(os.environ.get("BAROGRAPH_CLAUDE_DIR") or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser())
+    """Claude Code's folder, resolved. It must be inside your home folder, as
+    claude_settings.claude_folder requires for writing: barograph reads only your
+    own Claude Code's files."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    real = os.path.realpath(claude_dir_as_set())
+    if not real.startswith(home + os.sep):
+        raise ValueError("Claude Code's folder %s is not inside your home folder" % real)
+    return real
 
 
 def settings_file():

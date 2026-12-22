@@ -796,6 +796,8 @@ class Scan(object):
         shape_hash = led.request_shapes.get(key)
         items, coverage = tr.split(newer, older, tr.shapes.get(shape_hash) if shape_hash else None,
                                    read, w1h, written - w1h, inp, previous_total)
+        if coverage == "partial":
+            self.unread(proj["folder"], 1)   # part of its context was not seen: a use in it could be missed
         ts = timestamp(obj.get("timestamp"))
         model = clean(model)
         self.requests[key] = {
@@ -814,14 +816,17 @@ class Scan(object):
 # --- What is configured ------------------------------------------------------------------
 
 def claude_json_path(claude_dir, home):
-    """Where Claude Code keeps .claude.json for this folder: beside the default
-    ~/.claude, inside any other (CLAUDE_CONFIG_DIR)."""
-    if os.path.realpath(claude_dir) == os.path.realpath(os.path.join(home, ".claude")):
+    """Where Claude Code keeps .claude.json for its folder as configured: beside the
+    default ~/.claude, inside any other (CLAUDE_CONFIG_DIR), even a link to ~/.claude.
+    So the paths are compared as written, not resolved."""
+    def norm(p):
+        return os.path.normpath(os.path.abspath(p))
+    if norm(claude_dir) == norm(os.path.join(home, ".claude")):
         return os.path.join(home, ".claude.json")
     return os.path.join(claude_dir, ".claude.json")
 
 
-def inventory(claude_dir, home, cwds):
+def inventory(claude_dir, home, cwds, as_set=None):
     """Names only: personal skills, enabled plugins, MCP servers as configured."""
     skills = set(n for n in list_dir(os.path.join(claude_dir, "skills")) if not n.startswith("."))
     settings = read_json(os.path.join(claude_dir, "settings.json")) or {}
@@ -831,7 +836,7 @@ def inventory(claude_dir, home, cwds):
         if isinstance(k, str) and "@" in k:
             plugins.setdefault(k.split("@", 1)[0], k)
     servers = set()
-    claude_json = read_json(claude_json_path(claude_dir, home)) or {}
+    claude_json = read_json(claude_json_path(as_set or claude_dir, home)) or {}
     scopes = [claude_json]
     if isinstance(claude_json.get("projects"), dict):
         scopes += [p for p in claude_json["projects"].values() if isinstance(p, dict)]
@@ -994,6 +999,7 @@ def prices(days):
 def build(days, now=None, claude_dir=None, home=None, rates=None):
     now = time.time() if now is None else now
     home = home or str(Path.home())
+    as_set = None if claude_dir else claude_report.claude_dir_as_set()
     claude_dir = claude_dir or claude_report.claude_dir()
     scan = Scan(claude_dir, now, days).run()
     rate, overall, why = prices(days) if rates is None else rates
@@ -1002,7 +1008,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
     def value(model, priced):
         return priced * (rate.get(model, overall) if rate else 1.0)
 
-    inv = inventory(claude_dir, home, sorted(set(p["cwd"] for p in scan.projects.values() if p["cwd"])))
+    inv = inventory(claude_dir, home, sorted(set(p["cwd"] for p in scan.projects.values() if p["cwd"])), as_set)
     names = scan.instruction_names | inv["servers"]
     plugins = plugins_of(inv, names)
 
@@ -1217,7 +1223,11 @@ def main():
     a = p.parse_args()
     if not 1 <= a.days <= 400:
         p.error("--days must be between 1 and 400")
-    rep = build(a.days)
+    try:
+        rep = build(a.days)
+    except ValueError as e:
+        print("barograph claude tune: %s" % e, file=sys.stderr)
+        return 1
     print(json.dumps(rep, indent=1, sort_keys=True) if a.json else to_markdown(rep))
     return 0
 

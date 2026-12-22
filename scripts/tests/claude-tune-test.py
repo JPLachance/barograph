@@ -224,7 +224,25 @@ class Tune(unittest.TestCase):
 
     def test_claude_json_is_read_where_claude_code_keeps_it(self):
         self.assertEqual(ct.claude_json_path(HOME + "/.claude", HOME), HOME + "/.claude.json")
+        self.assertEqual(ct.claude_json_path(HOME + "/./.claude/", HOME), HOME + "/.claude.json")
         self.assertEqual(ct.claude_json_path("/elsewhere/claude", HOME), "/elsewhere/claude/.claude.json")
+        # A link to ~/.claude set as CLAUDE_CONFIG_DIR: Claude Code reads .claude.json inside it.
+        link = os.path.join(self.f.dir, "link")
+        os.symlink(self.f.claude, link)
+        self.assertEqual(ct.claude_json_path(link, self.f.dir), os.path.join(link, ".claude.json"))
+
+    def test_claude_folder_must_be_inside_home(self):
+        env = dict(os.environ)
+        try:
+            os.environ["BAROGRAPH_CLAUDE_DIR"] = "/tmp/../etc"
+            with self.assertRaises(ValueError):
+                cr.claude_dir()
+            os.environ["BAROGRAPH_CLAUDE_DIR"] = "~/.claude"
+            self.assertEqual(cr.claude_dir(), os.path.realpath(os.path.expanduser("~/.claude")))
+            self.assertEqual(cr.claude_dir_as_set(), os.path.expanduser("~/.claude"))
+        finally:
+            os.environ.clear()
+            os.environ.update(env)
 
     def test_an_item_used_once_is_kept(self):
         self.f.busy_project(uses=[("mcp__docs__search", {"q": "x"}), ("Skill", {"skill": "kit:lint"})])
@@ -397,6 +415,8 @@ class Tune(unittest.TestCase):
         self.f.session(s)
         scan = ct.Scan(self.f.claude, NOW, 30).run()
         self.assertEqual(scan.requests["r2"]["coverage"], "partial")
+        # Part of its context went unseen: a use there could be missed, so no advice.
+        self.assertEqual(scan.unread_by_folder, {"-Users-x-shop": 1})
 
     # --- Inputs that look alike --------------------------------------------------------------
     def test_defer_loading_one_is_not_true_and_boolean_usage_is_not_a_number(self):
