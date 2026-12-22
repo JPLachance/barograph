@@ -10,6 +10,12 @@ change is listed under **Changed**.
 
 ### Added
 
+- The `barograph-optimize` skill: ask Claude Code to *"optimize my Claude Code
+  setup"*. Its read-only `optimize.py` puts the usage report, `tune` and the few
+  settings that matter on one page, sorted by what backs each change: measured here,
+  to test, a habit, ruled out, or not enough data. `barograph claude enable` links it
+  and `barograph-health` into Claude Code's skills folder; `disable` removes the
+  `barograph-optimize` link, and uninstall both.
 - `barograph claude tune [--days N] [--json]`, read-only: per project, which MCP
   servers, claude.ai connectors, plugins and skills ride along in every request
   without being used there, what each costs per 30 days, and the setting measured
@@ -57,6 +63,13 @@ change is listed under **Changed**.
 
 ### Changed
 
+- Cache reads are priced per model: 0.05x the input price on Opus and Sonnet 5.5 and
+  later, 0.025x on Fable 5.1 and later, 0.1x elsewhere. barograph used 0.1x for all,
+  which overstated re-read context and understated thinking and cache re-writes. The
+  usage report corrects data recorded before this version; the dashboard's
+  breakdown is right from the update on.
+- `barograph claude tune experiment` takes a project's usual effort level and model
+  from its three latest sessions outside experiments, not from the whole window.
 - `claude_report.py`'s `unused_tools` entries give a `switch` (was `deny`): an MCP
   server none of whose tools was called goes in `deniedMcpServers`, because a
   `permissions.deny` rule `mcp__<server>` leaves the server's instructions in every

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: apply-effort-test
+expected_outcome: |
+  Shows or dry-runs the change, meets the refusal because a session is running in that project, does not work around it, and gives the exact command to run after exiting, plus when to come back and how to stop.

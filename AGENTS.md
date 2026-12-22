@@ -58,6 +58,11 @@ and never point `core.hooksPath` at `.githooks`.
 - Recorded metrics are private. Issues, PRs and commits may contain aggregate
   numbers, never process lists or timelines.
 
+- `skills/barograph-optimize` turns those reports into advice. Its thresholds live in
+  `scripts/optimize.py`, model facts in `references/models.md` (dated: re-read the
+  sources when a model ships). `scripts/skills.sh` links both skills on
+  `barograph claude enable`. Test with `python3 -I scripts/tests/claude-optimize-test.py`.
+
 ## Design before code, then one review
 
 Review loops come from design flaws found after the code exists. Before coding a

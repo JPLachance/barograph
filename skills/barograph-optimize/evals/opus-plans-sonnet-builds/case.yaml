@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: opus-plans-sonnet-builds
+expected_outcome: |
+  A clear answer: not by default. Delegation pays when work exceeds one context or splits into independent parts; otherwise lower effort on the main model has better evidence. Says which evidence is from the previous model generation.

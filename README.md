@@ -221,6 +221,17 @@ barograph claude tune trim   # which skill descriptions are worth trimming; --sk
 barograph claude statusline  # the statusLine setting for context, cache time left and a cold turn's re-write
 ```
 
+**Or just ask.** `enable` also links barograph's two skills into `~/.claude/skills`, so in a
+new Claude Code session you can say *"optimize my Claude Code setup"*. The
+`barograph-optimize` skill reads what barograph measured and proposes at most a few
+changes, each with its evidence, its exact command and its undo. It also names the
+popular advice your own data rules out. It changes nothing until you say yes, and
+effort or model changes are tested on your own sessions first, by the experiments
+described below. Its advice on Opus 5.6 and Sonnet 5.6 is dated and sourced in
+[`references/models.md`](skills/barograph-optimize/references/models.md). `disable`
+removes the `barograph-optimize` link and `barograph uninstall` both; a skill of yours with
+the same name is never touched.
+
 `tune` reads the session files to find MCP servers, claude.ai connectors and skills
 that ride along in every request of a project without being used there, and the
 setting measured to remove each one. `tune apply` writes those settings into each
@@ -524,7 +535,7 @@ listens on `127.0.0.1`. Cloud chat apps can't reach it.
 | Agent | Install |
 |---|---|
 | Claude Code, inside this repository | Nothing to do: `.claude/skills/barograph-health` links to it |
-| Claude Code, everywhere | `ln -s ~/barograph/skills/barograph-health ~/.claude/skills/barograph-health` |
+| Claude Code, everywhere | `barograph claude enable` links it. Without Claude Code usage: `ln -s ~/barograph/skills/barograph-health ~/.claude/skills/barograph-health` |
 | Another agent that supports Agent Skills | Link or copy `skills/barograph-health` into that agent's skills folder (see its docs) |
 | Any other agent with a shell | Ask: *"Read ~/barograph/skills/barograph-health/SKILL.md and follow it to check my Mac's health."* |
 
@@ -569,8 +580,8 @@ for a custom `BAROGRAPH_VAR` or `BAROGRAPH_LOGS`, and only inside your home fold
 you pointed a setting at a folder that already existed, barograph leaves that folder
 alone and tells you so.
 
-Uninstalling also takes barograph's keys out of Claude Code's settings, if
-`barograph claude enable` put them there.
+Uninstalling also takes barograph's keys out of Claude Code's settings, and its skill
+links out of Claude Code's skills folder, if `barograph claude enable` put them there.
 
 Homebrew packages are left installed. Remove them with
 `brew uninstall victoriametrics telegraf grafana`.
@@ -619,6 +630,7 @@ scripts/
   sbom.sh, sbom_audit.py        SBOM generation and license audit
   tests/                        security invariants, mutation, behaviour and end-to-end tests
 skills/barograph-health/           Agent Skill: health check from the recorded metrics
+skills/barograph-optimize/         Agent Skill: a better Claude Code setup, from the recorded usage
 sbom/                           CycloneDX SBOMs and the license audit
 docs/security/                  threat model, open-source readiness (SLSA, OpenSSF)
 .githooks/pre-commit            runs the security checks before each commit (install: see below)

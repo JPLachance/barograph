@@ -52,8 +52,9 @@ DAY = 86400.0
 
 # --- ContextTracker's constants and order of parts --------------------------------------
 FIXED_TPC, HISTORY_TPC, SIGNATURE_TPC, IMAGE_TOKENS = 0.43, 0.39, 0.37, 1500.0
-WEIGHTS = {"input": 1.0, "cache_read": 0.1, "cache_write_5m": 1.25, "cache_write_1h": 2.0}
+WEIGHTS = {"input": 1.0, "cache_write_5m": 1.25, "cache_write_1h": 2.0}
 OUTPUT_WEIGHT = 5.0
+read_weight = claude_report.cache_read_weight   # cache reads: by model
 (SYSTEM_PROMPT, TOOLS_BUILTIN, TOOLS_MCP, LISTINGS, MEMORY, REMINDERS, FILES, SKILLS, USER_TEXT, ASSISTANT_TEXT,
  THINKING, TOOL_CALLS, TOOL_RESULTS, IMAGES, COMPACT_SUMMARY, OTHER, UNATTRIBUTED) = range(17)
 N_CATEGORIES = 17
@@ -559,7 +560,7 @@ class Tracker(object):
                 parts.append((OTHER, None, json_length(b)))
         return parts, uses
 
-    def split(self, newer, older, shape, read, w1h, w5m, inp, previous_total):
+    def split(self, newer, older, shape, read, w1h, w5m, inp, previous_total, model=""):
         """ContextTracker.record: {item: (tokens, priced tokens)} in this request, and its coverage."""
         segments = []   # (category, key, estimate)
         complete = newer.complete and older.complete
@@ -594,7 +595,7 @@ class Tracker(object):
         elif total - estimate > 0:
             segments.insert(0 if shape is None else gap_index, (UNATTRIBUTED, None, total - estimate))
         rewrite = max(0.0, min(w1h + w5m, (previous_total or 0.0) - read))
-        bounds = [(WEIGHTS["cache_read"], read)]
+        bounds = [(read_weight(model), read)]
         for weight, size, start in ((WEIGHTS["cache_write_1h"], w1h, 0.0), (WEIGHTS["cache_write_5m"], w5m, w1h)):
             again = max(0.0, min(size, rewrite - start))
             bounds += [(weight, again), (weight, size - again)]
@@ -873,15 +874,15 @@ class Scan(object):
             self.stats["requests_over_cap"] += 1
             return
         shape_hash = led.request_shapes.get(key)
+        model = clean(model)
         items, coverage = tr.split(newer, older, tr.shapes.get(shape_hash) if shape_hash else None,
-                                   read, w1h, written - w1h, inp, previous_total)
+                                   read, w1h, written - w1h, inp, previous_total, model)
         if coverage == "partial":
             self.unread(proj["folder"], 1)   # part of its context was not seen: a use in it could be missed
         ts = timestamp(obj.get("timestamp"))
-        model = clean(model)
         self.requests[key] = {
             "project": proj, "model": model, "items": items, "coverage": coverage, "time": ts, "session": session,
-            "input_priced": read * WEIGHTS["cache_read"] + w1h * WEIGHTS["cache_write_1h"]
+            "input_priced": read * read_weight(model) + w1h * WEIGHTS["cache_write_1h"]
             + (written - w1h) * WEIGHTS["cache_write_5m"] + inp * WEIGHTS["input"],
             "output": number(usage.get("output_tokens")) or 0.0}
         proj["requests"] += 1
@@ -1118,7 +1119,7 @@ def replay(conversations):
         for ts, read, w1h, w5m, inp, model in reqs:
             d = out.setdefault(model, {"paid": 0.0, "5m": 0.0, "1h": 0.0, "gaps_over_5m": 0, "gaps_over_1h": 0})
             cached = read + w1h + w5m
-            d["paid"] += read * WEIGHTS["cache_read"] + w1h * WEIGHTS["cache_write_1h"] \
+            d["paid"] += read * read_weight(model) + w1h * WEIGHTS["cache_write_1h"] \
                 + w5m * WEIGHTS["cache_write_5m"] + inp
             first = not last
             prev_t, prev_cached = last.get(model, (None, 0.0))
@@ -1132,7 +1133,7 @@ def replay(conversations):
                     r = max(read, min(prev_cached, cached))
                 else:
                     r = min(read, floor)
-                d[label] += r * WEIGHTS["cache_read"] + (cached - r) * weight + inp
+                d[label] += r * read_weight(model) + (cached - r) * weight + inp
             if gap is not None:
                 d["gaps_over_5m"] += gap > 300
                 d["gaps_over_1h"] += gap > 3600
@@ -1195,11 +1196,11 @@ def replay_window(conversations, boundaries, window, after):
             else:
                 w = min(w1h + w5m, sim)
                 r = max(0.0, sim - w - inp)
-            cost[model] = cost.get(model, 0.0) + r * WEIGHTS["cache_read"] + w * weight + inp
+            cost[model] = cost.get(model, 0.0) + r * read_weight(model) + w * weight + inp
             just = just and not ours
             reached = reached or (window is not None and s > window * TRIGGER)
             if window is not None and ours and sim > window * TRIGGER:
-                cost[model] += sim * WEIGHTS["cache_read"] + max(0.0, after - floor) * OUTPUT_WEIGHT
+                cost[model] += sim * read_weight(model) + max(0.0, after - floor) * OUTPUT_WEIGHT
                 offset, just, n = s - after, True, n + 1
             prev_t = ts
         counts.append((n, reached))
@@ -1488,14 +1489,23 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                  "requests": p["requests"], "spend": spend, "spend_per_30_days": spend * per30}
         if paths:   # for barograph claude tune apply only: the report shows labels
             entry.update(folder=folder, cwd=p["cwd"])
-            seen = {"effort": {}, "model": {}}
-            for (f, _), s in scan.session_stats.items():
-                if f == folder:
-                    for k in seen:
-                        for v, n in s[k].items():
-                            seen[k][v] = seen[k].get(v, 0) + n
-            entry["ran_with"] = {key: max(sorted(seen[k]), key=lambda v: seen[k][v])
-                                 for key, k in (("effortLevel", "effort"), ("model", "model")) if seen[k]}
+            # What the project runs with now: its latest sessions, since an older model
+            # or effort level says nothing about the next one.
+            # One vote each, so one long session at another level decides nothing, and
+            # none for an experiment's sessions: it chose their value, not you.
+            tests = [(number(c.get("applied")) or 0.0, number(c.get("reverted")) or now) for c in state_list(state, "changes")
+                     if c.get("folder") == folder and c.get("experiment") is not None]
+            latest = []
+            for (f, session), s in scan.session_stats.items():
+                began = scan.session_first.get((f, session), s["start"])
+                if f == folder and began is not None and not any(a <= began <= b for a, b in tests):
+                    latest.append((began, s))
+            latest.sort(key=lambda x: -x[0])
+            entry["ran_with"] = {}
+            for key, k in (("effortLevel", "effort"), ("model", "model")):
+                votes = [max(sorted(s[k]), key=lambda v: s[k][v]) for _, s in latest if s[k]][:3]
+                if votes:
+                    entry["ran_with"][key] = max(votes, key=votes.count)   # a tie: the newest
         projects.append(entry)
         if p["ambiguous"]:
             entry["not_enough_data"] = "two project folders share its session folder's name, so advice could land in the wrong one"

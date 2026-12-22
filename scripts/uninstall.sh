@@ -85,6 +85,8 @@ if [[ -f "$BAROGRAPH_CLAUDE_DIR/settings.json" ]]; then
   ${as_user[@]+"${as_user[@]}"} python3 -I "$BAROGRAPH_HOME/scripts/claude_settings.py" disable --claude-dir "$BAROGRAPH_CLAUDE_DIR" ||
     warn "could not take barograph's keys out of $BAROGRAPH_CLAUDE_DIR/settings.json; remove its OTEL_ and CLAUDE_CODE_ENABLE_TELEMETRY keys yourself"
 fi
+${as_user[@]+"${as_user[@]}"} env BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" "$BAROGRAPH_HOME/scripts/skills.sh" remove ||
+  warn "could not remove barograph's skill links from $BAROGRAPH_CLAUDE_DIR/skills"
 # Claude Code usage is opt-in: a later install must not turn it back on (install.sh
 # starts barograph-usage when this marker names a source), as `barograph claude
 # disable` does.

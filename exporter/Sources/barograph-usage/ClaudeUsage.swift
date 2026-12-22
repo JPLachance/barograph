@@ -132,7 +132,7 @@ final class ClaudeUsage {
     }
 
     /// The same tokens weighted by price, in uncached-input tokens of the
-    /// request's model (cache reads 0.1, cache writes 1.25 or 2, output 5).
+    /// request's model (cache reads 0.1, 0.05 or 0.025, cache writes 1.25 or 2, output 5).
     /// `size` is the request's context size band.
     func pricedTokens(category: String, model: String, source: String, size: String, _ v: Double) {
         add("claude_priced_tokens_total", [("category", category), ("model", model), ("source", source), ("size", size)], v)

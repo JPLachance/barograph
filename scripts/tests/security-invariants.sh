@@ -226,6 +226,20 @@ forbid $CT 'O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC|write_text|write_bytes|\.wr
 # Every open( in tune is one of its two read-only calls (os.open with the flags above, then fdopen "rb").
 hits="$(grep -nE 'open\(' $CT | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(path, flags)' | grep -vF 'return os.fdopen(fd, "rb"), st.st_size, st.st_mtime')"
 [[ -z "$hits" ]] || bad "$CT: opens a file other than read-only through open_owned (tune must never write a file)"
+# The barograph-optimize skill's fact sheet: read-only, through the two reports above,
+# and it shows settings by an allow-list (settings.json can hold keys and headers).
+OPT=skills/barograph-optimize/scripts/optimize.py
+require $OPT 'import claude_report as cr  # noqa' "the optimizer must reach VictoriaMetrics through claude_report"
+forbid $OPT 'urllib|urlopen|http\.client|socket|subprocess|os\.system|popen' "the optimizer must not have its own HTTP client or run commands"
+forbid $OPT 'open\(|write_text|write_bytes|\.write\(|json\.dump\(|mkdir|makedirs|os\.(replace|rename|remove|unlink|symlink|link|chmod)|shutil|tempfile' "the optimizer must never write: it is read-only"
+require $OPT 'out = dict((k, plain(data[k])) for k in SETTINGS if k in data)' "the optimizer prints settings outside its allow-list"
+require $OPT 'out.update(("env." + k, plain(env[k])) for k in ENV if k in env)' "the optimizer prints env values outside its allow-list (API keys)"
+# Linking the skills: only links, only barograph's own, never over something of yours.
+SK=scripts/skills.sh
+require $SK 'if [[ -L "$link" || -e "$link" ]]; then' "linking a skill can replace one of yours"
+require $SK 'if [[ -L "$link" && "$(readlink "$link")" == "$source_dir" ]]; then rm -f -- "$link"; fi' "removing the skill links can delete a skill of yours"
+require $SK '[[ $EUID -ne 0 ]] || die' "skills.sh as root writes through links in your home folder"
+forbid $SK 'rm -[a-zA-Z]*r|ln -[a-zA-Z]*f' "skills.sh must only create and remove its own links"
 # barograph claude tune apply, revert and pin: the only part of tune that writes. It
 # writes three files, through claude_settings' checked loader and atomic write, under
 # a lock, never under a running session, never where git would commit the file, and

@@ -766,6 +766,13 @@ class Experiment(unittest.TestCase):
         self.assertLess(x["signals"]["cost"]["high"], 0)
         self.assertIn("## Experiments", ct.to_markdown(self.e.report()))
 
+    def test_an_experiments_sessions_do_not_become_the_usual_level(self):
+        self.arm_sessions(3, "medium", start=NOW - 12 * DAY)
+        self.start(now=NOW - 10 * DAY)
+        self.arm_sessions(4, "low", start=NOW - 9 * DAY)
+        rep = ct.build(30, now=NOW, claude_dir=self.e.claude, home=self.e.home, rates=RATES, state=self.e.record(), paths=True)
+        self.assertEqual([p["ran_with"]["effortLevel"] for p in rep["projects"] if p.get("ran_with")], ["medium"])
+
     def test_a_cheaper_arm_that_is_worse_on_quality_is_not_kept(self):
         self.start(now=NOW - 10 * DAY)
         self.arm_sessions(12, "medium", start=NOW - 9 * DAY, out=4000)
