@@ -547,47 +547,86 @@ class Tune(unittest.TestCase):
 
     def test_without_a_window_the_replay_is_what_was_paid(self):
         conv = self.growing()
-        cost, counts = ct.replay_window(conv, {}, None, 1000)
+        cost, counts = ct.replay_window(conv, {}, None, 40000)
         self.assertAlmostEqual(cost["m"], ct.replay(conv)["m"]["paid"])
-        self.assertEqual(counts, [0])
+        self.assertEqual(counts, [(0, False)])
 
     def test_a_smaller_window_compacts_and_reads_less(self):
         conv = self.growing()   # reaches 790K
-        paid = ct.replay_window(conv, {}, None, 1000)[0]["m"]
-        cost, counts = ct.replay_window(conv, {}, 200000, 1000)
-        self.assertGreater(counts[0], 1)
+        paid = ct.replay_window(conv, {}, None, 40000)[0]["m"]
+        cost, counts = ct.replay_window(conv, {}, 200000, 40000)
+        self.assertGreater(counts[0][0], 1)
+        self.assertTrue(counts[0][1])
         self.assertLess(cost["m"], paid)
-        # A window the conversation never reaches changes nothing.
-        self.assertAlmostEqual(ct.replay_window(conv, {}, 1000000, 1000)[0]["m"], paid)
-        # A huge summary makes compacting cost more than it saves.
+        self.assertAlmostEqual(ct.replay_window(conv, {}, 1000000, 40000)[0]["m"], paid)
+        # Left with almost the whole window after each compaction, compacting costs more than it saves.
         self.assertGreater(ct.replay_window(conv, {}, 100000, 90000)[0]["m"], paid)
 
-    def test_compactions_that_really_happened_still_happen_and_size_the_summary(self):
+    def test_the_size_after_a_compaction_is_measured_and_real_ones_are_not_counted(self):
         conv = self.growing(n=10)
         reqs = conv[("p", "s")]
-        # Compacted after the 5th request: the 6th starts again at 30K.
-        reqs[5] = (300.0, 0.0, 0.0, 30000.0, 10.0, "m")
-        reqs[6:] = [(360.0 + i * 60, 30000.0 + i * 20000, 0.0, 20000.0, 10.0, "m") for i in range(4)]
-        bounds = {("p", "s"): [290.0]}
-        self.assertEqual(ct.summary_size(conv, bounds), 30010.0 - 10010.0)
-        self.assertEqual(ct.replay_window(conv, bounds, None, 0)[1], [1])
-        self.assertIsNone(ct.summary_size(conv, {}))
+        reqs[5:] = [(300.0 + i * 60, 30000.0 + i * 20000 - (20000 if i else 30000), 0.0, 20000.0 if i else 30000.0,
+                     10.0, "m") for i in range(5)]
+        bounds = {("p", "s"): [290.0], ("p", "other"): [5.0]}
+        self.assertEqual(ct.after_size(conv, bounds), 30010.0)
+        self.assertIsNone(ct.after_size(conv, {}))
+        self.assertEqual(ct.replay_window(conv, bounds, None, 0)[1], [(0, False)])
+
+    def test_a_conversation_already_deep_when_the_window_opens_compacts_once(self):
+        conv = {("p", "old"): [(i * 60.0, 150000.0 + i * 1000, 0.0, 1000.0, 10.0, "m") for i in range(5)]}
+        self.assertEqual(ct.replay_window(conv, {}, 100000, 40000)[1], [(1, True)])
+
+    def test_a_real_compaction_after_a_modeled_one_adds_none(self):
+        # Really compacted at 180K, down to 30K: at a 150K window the model compacts once, at 137.6K.
+        reqs = [(i * 60.0, 20000.0 * i, 0.0, 20000.0, 0.0, "m") for i in range(9)]           # to 180K
+        reqs += [(600.0 + i * 60, 30000.0 + 20000 * i, 0.0, 20000.0, 0.0, "m") for i in range(3)]
+        counts = ct.replay_window({("p", "s"): reqs}, {("p", "s"): [590.0]}, 150000, 40000)[1]
+        self.assertEqual(counts, [(1, True)])
+
+    def test_a_model_switch_keeps_the_compacted_size(self):
+        big = [(i * 60.0, 20000.0 * i, 0.0, 20000.0, 0.0, "opus") for i in range(15)]   # to 300K
+        alone = ct.replay_window({("p", "s"): big}, {}, 200000, 40000)
+        switched = big[:10] + [(r[0], r[1], r[2], r[3], r[4], "sonnet") for r in big[10:]]
+        both = ct.replay_window({("p", "s"): switched}, {}, 200000, 40000)
+        self.assertEqual(both[1], alone[1])
+        self.assertAlmostEqual(sum(both[0].values()), sum(alone[0].values()))
+        # A small request in between (a helper model) is priced as paid and loses nothing.
+        mixed = sorted(big + [(i * 60.0 + 30, 0.0, 0.0, 5000.0, 0.0, "haiku") for i in range(15)], key=lambda r: r[0])
+        m = ct.replay_window({("p", "s"): mixed}, {}, 200000, 40000)
+        self.assertEqual(m[1], alone[1])
+        self.assertAlmostEqual(m[0]["opus"], alone[0]["opus"])
+        self.assertAlmostEqual(m[0]["haiku"], 15 * 5000 * ct.WEIGHTS["cache_write_5m"])
+
+    def test_after_a_compaction_the_rewrite_costs_the_conversations_own_write_rate(self):
+        reqs = [(0.0, 0.0, 300000.0, 0.0, 0.0, "m"), (60.0, 300000.0, 0.0, 0.0, 0.0, "m")]
+        cost = ct.replay_window({("p", "s"): reqs}, {}, 200000, 40000)[0]["m"]
+        compaction = 300000 * ct.WEIGHTS["cache_read"] + 40000 * ct.OUTPUT_WEIGHT   # floor 0: all 40K written
+        second = 40000 * ct.WEIGHTS["cache_write_1h"]
+        self.assertAlmostEqual(cost, 300000 * ct.WEIGHTS["cache_write_1h"] + compaction + second)
+
+    def test_the_cap_counts_only_conversations_that_reach_the_window(self):
+        conv = {("p", "short%d" % i): [(0.0, 0.0, 0.0, 20000.0, 10.0, "m")] for i in range(25)}
+        for i in range(5):
+            conv[("p", "long%d" % i)] = self.growing()[("p", "s")]   # to 790K
+        a = ct.compaction_advice(conv, {}, lambda model, v: v, 1.0)
+        w100 = [w for w in a["windows"] if w["window"] == 100000][0]
+        self.assertEqual(w100["conversations_reaching_it"], 5)
+        self.assertGreater(w100["median_per_conversation"], 1)
+        self.assertNotEqual(a.get("best"), 100000)
 
     def test_the_advice_keeps_the_median_conversation_at_one_compaction(self):
         conv = self.growing()
         unit = lambda model, v: v   # noqa: E731
         a = ct.compaction_advice(conv, {}, unit, 1.0)
-        self.assertEqual(a["summary_from"], "assumed (no compaction in the window; the docs give no rule)")
-        self.assertEqual(a["summary_tokens"], ct.ASSUMED_SUMMARY)
+        self.assertEqual(a["after_from"], "assumed (no compaction in the window; the docs give no rule)")
+        self.assertEqual(a["after_tokens"], ct.ASSUMED_AFTER)
         best = [w for w in a["windows"] if w["window"] == a["best"]][0]
         self.assertLessEqual(best["median_per_conversation"], 1)
         self.assertTrue(all(w["median_per_conversation"] > 1 or w["per_30_days"] >= best["per_30_days"]
                             for w in a["windows"]))
         self.assertEqual(a["settings_not_applied"], {"autoCompactWindow": a["best"]})
         self.assertAlmostEqual(a["saving_per_30_days"], a["paid_per_30_days"] - best["per_30_days"])
-        # A short conversation: nothing to gain, no setting.
-        a = ct.compaction_advice(self.growing(n=3), {}, unit, 1.0)
-        self.assertNotIn("best", a)
+        self.assertNotIn("best", ct.compaction_advice(self.growing(n=3), {}, unit, 1.0))
 
     def test_each_subagent_is_its_own_conversation_and_compactions_are_found(self):
         s = Session("s1", NOW - 3600).setup().request("r1")

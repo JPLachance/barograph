@@ -1086,90 +1086,90 @@ def replay(conversations):
 # Claude Code compacts at about 367K of a 400K window (model-config docs): the same share of any.
 TRIGGER = 367.0 / 400.0
 WINDOWS = (100000, 150000, 200000, 300000, 400000, 600000, 800000, 1000000)
-ASSUMED_SUMMARY = 10000   # tokens a summary adds when no compaction was seen: the docs give no rule
+ASSUMED_AFTER = 40000   # tokens a conversation carries right after a compaction, when none was seen
 
 
-def summary_size(conversations, boundaries):
-    """Median tokens a real compaction left on top of the conversation's first
-    request, from the first request after each boundary; None when none was seen."""
+def after_size(conversations, boundaries):
+    """Median tokens the first request after a real compaction carried; None when
+    no compaction was seen."""
     sizes = []
     for k, ts in boundaries.items():
         reqs = sorted((r for r in conversations.get(k, []) if r[0] is not None), key=lambda r: r[0])
-        if not reqs:
-            continue
-        base = sum(reqs[0][1:5])
         for b in ts:
             after = [r for r in reqs if r[0] > b]
             if after:
-                sizes.append(max(0.0, sum(after[0][1:5]) - base))
+                sizes.append(sum(after[0][1:5]))
     sizes.sort()
     return sizes[len(sizes) // 2] if sizes else None
 
 
-def replay_window(conversations, boundaries, window, summary):
-    """Priced input tokens per model, and compactions per conversation, had Claude Code
-    compacted at window. When the replayed context passes TRIGGER of it, one summary
-    request reads it (a cache read) and writes summary tokens (output), and the
-    conversation goes on from its first request's size plus the summary, growing as
-    it really did. Compactions that really happened still happen. window None: as paid."""
+def replay_window(conversations, boundaries, window, after):
+    """Priced input tokens per model, and per conversation (modeled compactions,
+    reached the trigger), had Claude Code compacted at window.
+
+    A modeled compaction removes the tokens above after: the offset. Every later
+    request carries its real size less the offset, whatever its model, so a model
+    switch keeps the conversation's size. A request smaller than the offset is not
+    the compacted context and is priced as paid. A real compaction resets the
+    offset and is not counted: it would have come later than a modeled one.
+    The compaction request reads the context from the cache and writes the
+    summary (after less the shared system prompt) as output. window None: as paid."""
     cost, counts = {}, []
     for k, reqs in conversations.items():
         reqs = sorted((r for r in reqs if r[0] is not None), key=lambda r: r[0])
         if not reqs:
             continue
-        real = sorted(boundaries.get(k, []))
-        base, floor, n = sum(reqs[0][1:5]), reqs[0][1], 0
-        sim = prev_s = prev_t = None
-        just = False
+        real = boundaries.get(k, [])
+        floor = min(reqs[0][1], after)   # cached even right after a compaction: the shared system prompt
+        weight, offset, n, reached, just, prev_t = WEIGHTS["cache_write_5m"], 0.0, 0, False, False, None
         for ts, read, w1h, w5m, inp, model in reqs:
             s = read + w1h + w5m + inp
-            weight = (w1h * WEIGHTS["cache_write_1h"] + w5m * WEIGHTS["cache_write_5m"]) / (w1h + w5m) \
-                if w1h + w5m > 0 else WEIGHTS["cache_write_5m"]
-            if sim is None or any(prev_t < b <= ts for b in real):
-                n += sim is not None   # a compaction that really happened (or the start)
-                sim, just = s, False
-            else:
-                sim = max(floor, sim + s - prev_s)
-            if just:
-                r = min(floor, sim)   # after a compaction only the shared system prompt is cached
+            if w1h + w5m > 0:   # the write rate this conversation pays, kept for requests that write nothing
+                weight = (w1h * WEIGHTS["cache_write_1h"] + w5m * WEIGHTS["cache_write_5m"]) / (w1h + w5m)
+            if prev_t is not None and any(prev_t < b <= ts for b in real):
+                offset, just = 0.0, False
+            ours = offset == 0 or s > offset
+            sim = s - offset if ours else s
+            if just and ours:
+                r = min(floor, sim)
                 w = max(0.0, sim - r - inp)
             else:
                 w = min(w1h + w5m, sim)
                 r = max(0.0, sim - w - inp)
-            c = cost.setdefault(model, 0.0)
-            cost[model] = c + r * WEIGHTS["cache_read"] + w * weight + inp
-            just = False
-            if window is not None and sim > window * TRIGGER:
-                cost[model] += sim * WEIGHTS["cache_read"] + summary * OUTPUT_WEIGHT
-                sim, just, n = base + summary, True, n + 1
-            prev_s, prev_t = s, ts
-        counts.append(n)
+            cost[model] = cost.get(model, 0.0) + r * WEIGHTS["cache_read"] + w * weight + inp
+            just = just and not ours
+            reached = reached or (window is not None and s > window * TRIGGER)
+            if window is not None and ours and sim > window * TRIGGER:
+                cost[model] += sim * WEIGHTS["cache_read"] + max(0.0, after - floor) * OUTPUT_WEIGHT
+                offset, just, n = s - after, True, n + 1
+            prev_t = ts
+        counts.append((n, reached))
     return cost, counts
 
 
 def compaction_advice(conversations, boundaries, value, per30):
     """Each window's replayed cost against what was paid, and the cheapest one that
-    keeps the median conversation at one compaction or fewer (the design's cap)."""
-    seen = summary_size(conversations, boundaries)
-    summary = seen if seen is not None else ASSUMED_SUMMARY
-
-    def total(window):
-        cost, counts = replay_window(conversations, boundaries, window, summary)
-        counts.sort()
-        return sum(value(m, v) for m, v in cost.items()) * per30, counts[len(counts) // 2] if counts else 0, sum(counts)
-    paid, _, real = total(None)
+    keeps the median conversation reaching it at one modeled compaction or fewer."""
+    seen = after_size(conversations, boundaries)
+    after = seen if seen is not None else ASSUMED_AFTER
+    paid = sum(value(m, v) for m, v in replay_window(conversations, boundaries, None, after)[0].items()) * per30
     rows, best = [], None
     for w in WINDOWS:
-        cost, median, n = total(w)
-        rows.append({"window": w, "per_30_days": cost, "compactions": n - real, "median_per_conversation": median})
-        if median <= 1 and cost < paid and (best is None or cost < best["per_30_days"]):
-            best = rows[-1]
-    out = {"class": "modeled", "paid_per_30_days": paid, "windows": rows, "summary_tokens": summary,
-           "summary_from": ("the median of %d compactions seen" % sum(len(v) for v in boundaries.values())) if seen is not None
-           else "assumed (no compaction in the window; the docs give no rule)",
+        cost, counts = replay_window(conversations, boundaries, w, after)
+        hit = sorted(n for n, reached in counts if reached)
+        row = {"window": w, "per_30_days": sum(value(m, v) for m, v in cost.items()) * per30,
+               "compactions": sum(n for n, _ in counts), "conversations_reaching_it": len(hit),
+               "median_per_conversation": hit[len(hit) // 2] if hit else 0}
+        rows.append(row)
+        if row["median_per_conversation"] <= 1 and row["per_30_days"] < paid and \
+                (best is None or row["per_30_days"] < best["per_30_days"]):
+            best = row
+    out = {"class": "modeled", "paid_per_30_days": paid, "windows": rows, "after_tokens": after,
+           "after_from": ("the median after %d compactions seen" % sum(len(v) for v in boundaries.values()))
+           if seen is not None else "assumed (no compaction in the window; the docs give no rule)",
            "assumptions": ["compaction at %d%% of the window, as Claude Code's 367K of 400K" % round(TRIGGER * 100),
-                           "a summary request reads the whole context from the cache and writes the summary as output",
-                           "the conversation then grows as it really did, from its first request plus the summary",
+                           "a compaction reads the whole context from the cache and writes the summary as output",
+                           "the conversation then grows as it really did, from the size it has after a compaction",
                            "what the summary drops, and re-reading it later, is not modeled"]}
     if best:
         out.update(best=best["window"], saving_per_30_days=paid - best["per_30_days"],
@@ -1465,14 +1465,15 @@ def to_markdown(r):
     if m:
         out += ["", "## Auto-compact window (modeled, not exact)", "",
                 "What input would have cost had Claude Code compacted each conversation at a smaller window. "
-                "Assumptions: %s. Summary: %s tokens, %s." % ("; ".join(m["assumptions"]), "{:,.0f}".format(m["summary_tokens"]),
-                                                             m["summary_from"]), "",
-                "| window | input %s | compactions added | per conversation (median) |" % head, "|---|---|---|---|",
-                "| as paid | %s | 0 | |" % amount(m["paid_per_30_days"], u)]
-        out += ["| %dK | %s | %d | %d |" % (w["window"] // 1000, amount(w["per_30_days"], u), w["compactions"],
-                                           w["median_per_conversation"]) for w in m["windows"]]
+                "Assumptions: %s. Size after a compaction: %s tokens, %s." % (
+                    "; ".join(m["assumptions"]), "{:,.0f}".format(m["after_tokens"]), m["after_from"]), "",
+                "| window | input %s | compactions modeled | conversations reaching it | compactions in each (median) |" % head,
+                "|---|---|---|---|---|", "| as paid | %s | 0 | | |" % amount(m["paid_per_30_days"], u)]
+        out += ["| %dK | %s | %d | %d | %d |" % (w["window"] // 1000, amount(w["per_30_days"], u), w["compactions"],
+                                                w["conversations_reaching_it"], w["median_per_conversation"])
+                for w in m["windows"]]
         if m.get("best"):
-            out += ["", "Cheapest with at most one compaction in the median conversation: %dK, about %s per 30 days less. "
+            out += ["", "Cheapest with at most one compaction in the median conversation that reaches it: %dK, about %s per 30 days less. "
                     "Not applied (`tune apply` writes only exact advice). To try it, merge into your user settings:"
                     % (m["best"] // 1000, amount(m["saving_per_30_days"], u)), "", "```json",
                     json.dumps(m["settings_not_applied"], indent=2), "```", "",
