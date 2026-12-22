@@ -114,7 +114,31 @@ class Record(object):
                 or not isinstance(data.get("pins"), list):
             raise Refused("%s is not a record this version understands: move it away to start a new one" % self.path)
         self.data = data
+        if self.writing:
+            self.reconcile()
         return self
+
+    def reconcile(self):
+        """Each change keeps only its ops still in their file: one never written (a
+        crash between the two writes) or undone by hand belongs to no one. apply
+        records only ops not in effect, so no two changes then hold the same one."""
+        changed = False
+        for c in self.data["changes"]:
+            if c.get("reverted") is not None or not isinstance(c.get("file"), str):
+                continue
+            try:
+                data = cs.load_object(c["file"])
+            except cs.Refused:
+                continue   # revert says why
+            ops = [op for op in c.get("ops") or [] if isinstance(op, dict)]
+            live = [op for op in ops if ct.in_effect(data, op)]
+            if len(live) != len(ops):
+                c["ops"], changed = live, True
+                c.setdefault("gone", []).extend(describe(op) for op in ops if op not in live)
+                if not live:
+                    c["reverted"] = time.time()
+        if changed:
+            self.save()
 
     def save(self):
         if not self.writing:
@@ -274,11 +298,6 @@ def undo(data, ops):
     return data, left
 
 
-def identity(op):
-    """Which setting an op is about: two changes can make the same one."""
-    return json.dumps([op.get("key"), op.get("add"), op.get("name")], sort_keys=True)
-
-
 def describe(op):
     if "add" in op:
         return "%s += %s" % (op["key"], json.dumps(op["add"], sort_keys=True))
@@ -370,14 +389,14 @@ def revert(claude_dir, var, which, yes, say=print):
     with Record(var, yes) as rec:
         changes = [c for c in rec.data["changes"] if c.get("reverted") is None and (which is None or c.get("id") == which)]
         if not changes:
-            say("Nothing to revert%s." % ("" if which is None else " by that id"))
-            return 0 if which is None else 3
-        going = set(id(c) for c in changes)
+            if which is not None and not any(c.get("id") == which for c in rec.data["changes"]):
+                say("%s: no change by that id" % which)
+                return 3
+            say("Nothing to revert: %s." % ("every change is reverted, or no longer in its file" if which is None
+                                            else "%s is reverted, or no longer in its file" % which))
+            return 0
         for c in reversed(changes):
             path = c.get("file")
-            # What another change, staying, also wrote stays: it is that change's too.
-            held = set(identity(op) for o in rec.data["changes"] if id(o) not in going and o.get("reverted") is None
-                       and o.get("file") == path for op in o.get("ops") or [] if isinstance(op, dict))
             ops = [op for op in c.get("ops") or [] if isinstance(op, dict)]
             try:
                 if not isinstance(path, str) or os.path.basename(path) not in TARGETS:
@@ -388,17 +407,16 @@ def revert(claude_dir, var, which, yes, say=print):
                     raise Refused(busy + ": run revert again when it has ended")
                 seen = cs.file_state(path)
                 data = cs.load_object(path)
-                new, left = undo(data, [op for op in ops if identity(op) not in held])
+                new, left = undo(data, ops)
             except cs.Refused as e:
                 say("%s: refused, %s" % (c.get("id"), e))
                 refused += 1
                 continue
             say("%s: %s %s" % (c["id"], "reverting" if yes else "would revert", path))
+            for g in c.get("gone") or []:
+                say("    left as it is (changed since): " + str(g))
             for op in left:
                 say("    left as it is (changed since): " + describe(op))
-            for op in ops:
-                if identity(op) in held:
-                    say("    kept (another change also made it): " + describe(op))
             if not yes:
                 continue
             if new != data:

@@ -152,7 +152,8 @@ class Apply(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.e.read(self.e.local), original)
         self.assertIsNotNone(self.e.record()["changes"][0]["reverted"])
-        self.assertEqual(self.e.revert("c1")[0], 3)   # nothing left to revert by that id
+        self.assertEqual(self.e.revert("c1")[0], 0)   # reverted already: nothing to do
+        self.assertEqual(self.e.revert("c9"), (3, "c9: no change by that id"))
         # Changed since: notes set to name-only by hand, and another server denied.
         self.e.apply()
         data = self.e.read(self.e.local)
@@ -361,7 +362,7 @@ class Apply(unittest.TestCase):
         self.e.revert(None)
         self.assertEqual(self.e.read(user), {"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1"}})
 
-    def test_revert_keeps_what_another_change_also_made(self):
+    def test_a_change_never_written_holds_nothing_a_later_change_writes(self):
         real = cs.write_json
 
         def crash(path, data, expect):
@@ -374,13 +375,27 @@ class Apply(unittest.TestCase):
                 self.e.apply()   # c1: recorded, never written
         finally:
             cs.write_json = real
-        self.e.apply()   # c2 writes the same settings
-        rc, out = self.e.revert("c1")
-        self.assertIn('kept (another change also made it): deniedMcpServers += {"serverName": "docs"}', out)
-        self.assertEqual(self.e.read(self.e.local)["deniedMcpServers"], [{"serverName": "docs"}])
-        self.assertEqual(self.e.report()["changes"][0]["in_effect"], "yes")
-        self.e.revert("c2")
-        self.assertEqual(self.e.read(self.e.local), {})
+        self.e.apply()   # c2 writes the same settings; c1, never written, is closed first
+        c1 = self.e.record()["changes"][0]
+        self.assertIsNotNone(c1["reverted"])
+        self.assertEqual(c1["ops"], [])
+        self.assertIn('deniedMcpServers += {"serverName": "docs"}', c1["gone"])
+        self.assertEqual(self.e.revert("c1"), (0, "Nothing to revert: c1 is reverted, or no longer in its file."))
+        self.assertEqual([c["id"] for c in self.e.report()["changes"]], ["c2"])
+        rc, out = self.e.revert("c2")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(os.path.exists(self.e.local) and self.e.read(self.e.local))
+        # A change partly undone by hand keeps only what is still in its file.
+        self.e.apply()
+        data = self.e.read(self.e.local)
+        del data["skillOverrides"]
+        self.e.put(self.e.local, data)
+        self.e.apply()   # c4 sets notes again; c3 no longer holds it
+        c3, c4 = self.e.record()["changes"][2:]
+        self.assertEqual([op["key"] for op in c4["ops"]], ["skillOverrides"])
+        self.assertNotIn("skillOverrides", [op["key"] for op in c3["ops"]])
+        self.e.revert("c3")
+        self.assertEqual(self.e.read(self.e.local), {"skillOverrides": {"notes": "off"}})
 
     def test_revert_waits_for_a_running_session(self):
         self.e.apply()

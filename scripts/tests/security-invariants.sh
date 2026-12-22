@@ -219,7 +219,8 @@ require $AP 'if ct.folder_name(cwd) != folder:' "a session file naming another f
 require $AP 'rec.save()   # the record first' "a crash leaves a settings change that revert cannot find"
 require $AP 'if not ct.in_effect(data, op):' "revert overwrites a value someone changed since"
 require $AP 'if busy:  # revert waits for sessions too' "revert changes a project's tools under a running session"
-require $AP 'new, left = undo(data, [op for op in ops if identity(op) not in held])' "reverting one change undoes what another change, still applied, also wrote"
+require $AP '            self.reconcile()' "a change recorded but never written claims what a later change writes, so revert undoes the wrong one"
+require $AP 'live = [op for op in ops if ct.in_effect(data, op)]' "a change keeps ops that are no longer in its file"
 # Every other write in apply is one of its two: the lock file and a folder it makes.
 hits="$(grep -nE 'open\(|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil|write_text|write_bytes|json\.dump\(' $AP | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(os.path.join(tune, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)' | grep -vF '        os.mkdir(path, mode)')"
 [[ -z "$hits" ]] || bad "$AP: writes a file other than through write() (claude_settings.write_json)"
