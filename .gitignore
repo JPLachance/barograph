@@ -2,6 +2,8 @@
 exporter/.build/
 exporter/.swiftpm/
 .vscode/
+__pycache__/
+*.pyc
 
 # Security-tool output (never commit; may quote private notes)
 .claude-security/
