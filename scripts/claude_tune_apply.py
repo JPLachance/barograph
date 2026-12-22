@@ -480,7 +480,7 @@ def main():
             return pin(var, args.item, args.cmd == "pin")
         p.print_help()
         return 2
-    except cs.Refused as e:
+    except (cs.Refused, ValueError) as e:   # ValueError: Claude Code's folder is outside your home folder
         print("barograph claude tune: %s" % e, file=sys.stderr)
         return 1
 
