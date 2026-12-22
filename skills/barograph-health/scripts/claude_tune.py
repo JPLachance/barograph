@@ -815,18 +815,26 @@ class Scan(object):
 
 # --- What is configured ------------------------------------------------------------------
 
-def claude_json_path(claude_dir, home):
-    """Where Claude Code keeps .claude.json for its folder as configured: beside the
-    default ~/.claude, inside any other (CLAUDE_CONFIG_DIR), even a link to ~/.claude.
-    So the paths are compared as written, not resolved."""
+def is_default_folder(as_set, home):
+    """Whether Claude Code's folder, as configured, is the default ~/.claude. Compared
+    as written, not resolved: a CLAUDE_CONFIG_DIR that is a link to ~/.claude is not
+    the default to Claude Code."""
     def norm(p):
         return os.path.normpath(os.path.abspath(p))
-    if norm(claude_dir) == norm(os.path.join(home, ".claude")):
-        return os.path.join(home, ".claude.json")
-    return os.path.join(claude_dir, ".claude.json")
+    return norm(as_set) == norm(os.path.join(home, ".claude"))
 
 
-def inventory(claude_dir, home, cwds, as_set=None):
+def claude_json_path(claude_dir, home, default=None):
+    """Where Claude Code keeps .claude.json: beside the default ~/.claude, inside any
+    other folder (CLAUDE_CONFIG_DIR). default says which, for a claude_dir that is
+    the resolved folder (claude_report.claude_dir); without it, claude_dir is taken
+    as configured."""
+    if default is None:
+        default = is_default_folder(claude_dir, home)
+    return os.path.join(home, ".claude.json") if default else os.path.join(claude_dir, ".claude.json")
+
+
+def inventory(claude_dir, home, cwds, default=None):
     """Names only: personal skills, enabled plugins, MCP servers as configured."""
     skills = set(n for n in list_dir(os.path.join(claude_dir, "skills")) if not n.startswith("."))
     settings = read_json(os.path.join(claude_dir, "settings.json")) or {}
@@ -836,7 +844,7 @@ def inventory(claude_dir, home, cwds, as_set=None):
         if isinstance(k, str) and "@" in k:
             plugins.setdefault(k.split("@", 1)[0], k)
     servers = set()
-    claude_json = read_json(claude_json_path(as_set or claude_dir, home)) or {}
+    claude_json = read_json(claude_json_path(claude_dir, home, default)) or {}
     scopes = [claude_json]
     if isinstance(claude_json.get("projects"), dict):
         scopes += [p for p in claude_json["projects"].values() if isinstance(p, dict)]
@@ -999,7 +1007,9 @@ def prices(days):
 def build(days, now=None, claude_dir=None, home=None, rates=None):
     now = time.time() if now is None else now
     home = home or str(Path.home())
-    as_set = None if claude_dir else claude_report.claude_dir_as_set()
+    # Only a yes or no leaves the configured path: files are read from the resolved
+    # folder, which claude_dir() keeps inside your home folder.
+    default = None if claude_dir else is_default_folder(claude_report.claude_dir_as_set(), home)
     claude_dir = claude_dir or claude_report.claude_dir()
     scan = Scan(claude_dir, now, days).run()
     rate, overall, why = prices(days) if rates is None else rates
@@ -1008,7 +1018,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
     def value(model, priced):
         return priced * (rate.get(model, overall) if rate else 1.0)
 
-    inv = inventory(claude_dir, home, sorted(set(p["cwd"] for p in scan.projects.values() if p["cwd"])), as_set)
+    inv = inventory(claude_dir, home, sorted(set(p["cwd"] for p in scan.projects.values() if p["cwd"])), default)
     names = scan.instruction_names | inv["servers"]
     plugins = plugins_of(inv, names)
 

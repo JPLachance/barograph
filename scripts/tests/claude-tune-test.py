@@ -230,6 +230,10 @@ class Tune(unittest.TestCase):
         link = os.path.join(self.f.dir, "link")
         os.symlink(self.f.claude, link)
         self.assertEqual(ct.claude_json_path(link, self.f.dir), os.path.join(link, ".claude.json"))
+        # Resolved, that link is ~/.claude; told it is not the default, tune reads inside it.
+        self.assertEqual(ct.claude_json_path(self.f.claude, self.f.dir, default=False),
+                         os.path.join(self.f.claude, ".claude.json"))
+        self.assertFalse(ct.is_default_folder(link, self.f.dir))
 
     def test_claude_folder_must_be_inside_home(self):
         env = dict(os.environ)
