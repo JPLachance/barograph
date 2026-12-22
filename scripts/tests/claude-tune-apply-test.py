@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -515,18 +516,28 @@ class Review(unittest.TestCase):
         self.assertEqual(self.e.read(self.e.local)["deniedMcpServers"], [{"serverName": "docs"}])
 
     def test_a_folder_other_accounts_can_write_is_refused(self):
-        os.chmod(self.e.cwd, 0o777)
-        rc, out = self.e.apply()
-        self.assertEqual(rc, 3)
-        self.assertIn("can be written by other accounts", out)
-        os.chmod(self.e.cwd, 0o755)
-        os.chmod(self.e.home, 0o775)   # a parent between home and the project is checked too: home itself is not
-        inner = os.path.join(self.e.home, "group")
-        os.makedirs(inner)
-        os.chmod(inner, 0o775)
-        self.assertRaises(ap.Refused, ap.own_dir, inner, False, 0o755)
-        os.chmod(self.e.home, 0o700)
-        self.assertEqual(self.e.apply()[0], 0)
+        # The folders' modes are never changed: lstat reports them writable by the group.
+        writable = set()
+        real_lstat = os.lstat
+
+        def lstat(path):
+            st = real_lstat(path)
+            if os.path.abspath(path) in writable:
+                return os.stat_result((st.st_mode | 0o020,) + tuple(st)[1:])
+            return st
+        with mock.patch.object(ap.os, "lstat", lstat):
+            writable.add(os.path.abspath(self.e.cwd))
+            rc, out = self.e.apply()
+            self.assertEqual(rc, 3)
+            self.assertIn("can be written by other accounts", out)
+            writable.clear()
+            writable.add(os.path.abspath(self.e.home))   # home itself is not checked; a folder below it is
+            inner = os.path.join(self.e.home, "group")
+            os.makedirs(inner)
+            writable.add(os.path.abspath(inner))
+            self.assertRaises(ap.Refused, ap.own_dir, inner, False, 0o755)
+            writable.discard(os.path.abspath(inner))
+            self.assertEqual(self.e.apply()[0], 0)
 
     def test_revert_refuses_a_record_naming_a_file_apply_does_not_write(self):
         self.e.apply()
