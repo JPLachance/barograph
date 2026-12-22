@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -482,6 +483,292 @@ class Apply(unittest.TestCase):
                 self.assertEqual(e.exception.code, 2)
         finally:
             sys.argv = argv
+
+
+class Experiment(unittest.TestCase):
+    """barograph claude tune experiment: start, the SessionEnd flip, stop, and the analysis."""
+
+    def setUp(self):
+        self.e = Env()
+        self.home_env = os.environ.get("HOME")
+        os.environ["HOME"] = self.e.home
+        self.arm_sessions(12, "medium", start=NOW - 20 * DAY)
+
+    def tearDown(self):
+        os.environ["HOME"] = self.home_env
+        shutil.rmtree(self.e.home, ignore_errors=True)
+
+    def arm_sessions(self, count, effort, start, out=20, errors=0, model="claude-opus-5-5"):
+        for i in range(count):
+            self.e.n += 1
+            s = Session("s%03d" % self.e.n, start + i * 3600.0, cwd=self.e.cwd).setup()
+            s.request("r%03d" % self.e.n, out=out, effort=effort, requestedModel=model)
+            for j in range(errors):
+                s.link({"type": "user", "message": {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "t%d" % j, "is_error": True, "content": "failed"}]}})
+            path = os.path.join(self.e.claude, "projects", self.e.folder, s.sid + ".jsonl")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(s.text())
+            t = min(NOW - 3600, s.t)
+            os.utime(path, (t, t))
+
+    def start(self, setting="effortLevel=low", yes=True, now=NOW):
+        out = []
+        key, _, value = setting.partition("=")
+        rc = ap.experiment_start(self.e.claude, self.e.home, self.e.var, "shop", key, value, yes, now=now,
+                                 rates=RATES, say=out.append)
+        return rc, "\n".join(out)
+
+    def flip(self, raw=None):
+        out = []
+        raw = json.dumps({"session_id": "ending", "cwd": self.e.cwd}) if raw is None else raw
+        self.assertEqual(ap.flip(self.e.claude, self.e.var, raw, say=out.append), 0)
+        return "\n".join(out)
+
+    def stop(self, which="c1", keep=None):
+        out = []
+        rc = ap.revert(self.e.claude, self.e.var, which, True, say=out.append, keep=keep)
+        return rc, "\n".join(out)
+
+    def test_start_shows_first_then_writes_the_value_and_the_hook(self):
+        before = snapshot(self.e.home)
+        rc, out = self.start(yes=False)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("between medium and low", out)
+        self.assertEqual(snapshot(self.e.home), before)
+        rc, out = self.start()
+        self.assertEqual(rc, 0, out)
+        data = self.e.read(self.e.local)
+        self.assertEqual(data["effortLevel"], "low")
+        cmd = data["hooks"]["SessionEnd"][0]["hooks"][0]["command"]
+        self.assertEqual(shlex.split(cmd), ["/usr/bin/python3", "-I", os.path.abspath(ap.__file__), "flip"])
+        c = self.e.record()["changes"][0]
+        self.assertEqual(c["experiment"], {"key": "effortLevel", "a": "medium", "b": "low", "command": cmd})
+
+    def test_the_hook_command_quotes_its_paths(self):
+        real = ap.__file__
+        ap.__file__ = "/tmp/a b/$(touch x)/claude_tune_apply.py"
+        try:
+            cmd = ap.hook_entry()["hooks"][0]["command"]
+        finally:
+            ap.__file__ = real
+        self.assertEqual(shlex.split(cmd)[2], "/tmp/a b/$(touch x)/claude_tune_apply.py")
+
+    def test_start_refuses_what_it_cannot_undo_cleanly(self):
+        self.e.put(self.e.local, {"effortLevel": "high"})
+        self.assertIn("is set in", self.start()[1])
+        self.e.put(self.e.local, {"hooks": {"SessionEnd": {"x": 1}}})
+        self.assertIn("not what Claude Code reads", self.start()[1])
+        self.e.put(self.e.local, {})
+        self.assertIn("already run with medium", self.start("effortLevel=medium")[1])
+        with self.assertRaises(cs.Refused):
+            self.start("effortLevel=max")
+        with self.assertRaises(cs.Refused):
+            self.start("model=bad model")
+        with self.assertRaises(cs.Refused):
+            self.start("permissions=x")
+        self.assertEqual(self.start()[0], 0)
+        self.assertIn("already runs here", self.start("model=sonnet")[1])
+        self.assertIsNone(self.e.record()["changes"][-1].get("reverted"))
+        self.assertEqual(len(self.e.record()["changes"]), 1)
+
+    def test_start_waits_for_a_running_session(self):
+        sessions = os.path.join(self.e.claude, "sessions")
+        os.makedirs(sessions)
+        self.e.put(os.path.join(sessions, "1.json"), {"pid": os.getpid(), "cwd": self.e.cwd, "sessionId": "other"})
+        rc, out = self.start()
+        self.assertEqual(rc, 3)
+        self.assertIn("is running here", out)
+        self.assertFalse(os.path.exists(self.e.local))
+
+    def test_each_session_end_switches_to_the_other_value(self):
+        self.start()
+        self.flip()
+        self.assertEqual(self.e.read(self.e.local)["effortLevel"], "medium")
+        self.flip()
+        self.assertEqual(self.e.read(self.e.local)["effortLevel"], "low")
+        # Other sessions running here keep the value they started with: the flip goes on.
+        sessions = os.path.join(self.e.claude, "sessions")
+        os.makedirs(sessions)
+        self.e.put(os.path.join(sessions, "1.json"), {"pid": os.getpid(), "cwd": self.e.cwd, "sessionId": "other"})
+        self.flip()
+        self.assertEqual(self.e.read(self.e.local)["effortLevel"], "medium")
+
+    def test_a_write_of_claude_codes_own_meanwhile_skips_the_flip(self):
+        self.start()
+        real = cs.load_object
+
+        def meanwhile(path, *a, **k):
+            data = real(path, *a, **k)
+            if path == self.e.local:
+                with open(path, "w") as f:   # Claude Code saves a permission between the read and the write
+                    json.dump(dict(data, permissions={"allow": ["Bash(ls)"]}), f)
+            return data
+        cs.load_object = meanwhile
+        try:
+            self.assertIn("changed", self.flip())
+        finally:
+            cs.load_object = real
+        data = self.e.read(self.e.local)
+        self.assertEqual((data["effortLevel"], data["permissions"]), ("low", {"allow": ["Bash(ls)"]}))
+
+    def test_other_session_end_hooks_are_kept_and_stop_removes_only_its_own(self):
+        mine = {"matcher": "", "hooks": [{"type": "command", "command": "say bye"}]}
+        self.e.put(self.e.local, {"hooks": {"SessionEnd": [mine], "Stop": [mine]}})
+        self.assertEqual(self.start()[0], 0)
+        data = self.e.read(self.e.local)
+        self.assertEqual(len(data["hooks"]["SessionEnd"]), 2)
+        data["hooks"]["SessionEnd"][1]["matcher"] = ""   # rewritten by /hooks: still found
+        self.e.put(self.e.local, data)
+        self.flip()
+        self.assertEqual(self.e.read(self.e.local)["effortLevel"], "medium")
+        self.assertEqual(self.stop()[0], 0)
+        self.assertEqual(self.e.read(self.e.local), {"hooks": {"SessionEnd": [mine], "Stop": [mine]}})
+
+    def test_the_other_arm_is_checked_like_the_one_given(self):
+        self.arm_sessions(30, "max", start=NOW - 15 * DAY)   # /effort max: not a value an experiment writes
+        rc, out = self.start()
+        self.assertEqual(rc, 3)
+        self.assertIn('ran with no effortLevel an experiment can set ("max")', out)
+
+    def test_a_resumed_session_does_not_count_its_signals_twice(self):
+        s = Session("orig", NOW - 3 * DAY, cwd=self.e.cwd).setup()
+        s.request("r-orig", effort="medium")
+        s.link({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t", "is_error": True, "content": "failed"}]}})
+        copy = Session("a-resumed", NOW - 2 * DAY, cwd=self.e.cwd)   # its name sorts first
+        copy.lines = [dict(l, sessionId="a-resumed") for l in s.lines]   # Claude Code copies the lines, uuids and all
+        copy.last = s.last
+        copy.request("r-new", effort="low")
+        for x, t in ((s, NOW - 3 * DAY + 60), (copy, NOW - 2 * DAY + 60)):
+            path = os.path.join(self.e.claude, "projects", self.e.folder, x.sid + ".jsonl")
+            with open(path, "w") as f:
+                f.write(x.text())
+            os.utime(path, (t, t))
+        scan = ct.Scan(self.e.claude, NOW, 30).run()
+        st = {k[1]: v for k, v in scan.session_stats.items() if k[1] in ("orig", "a-resumed")}
+        self.assertEqual((st["orig"]["tool_errors"], st["a-resumed"]["tool_errors"]), (1, 0))
+        self.assertEqual((st["orig"]["effort"], st["a-resumed"]["effort"]), ({"medium": 1}, {"low": 1}))
+        self.assertGreater(st["a-resumed"]["start"], NOW - 2 * DAY)   # from its own request, not the copied one
+
+    def test_a_session_ending_in_a_subfolder_flips(self):
+        self.start()
+        sub = os.path.join(self.e.cwd, "web")
+        os.makedirs(sub)
+        self.flip(json.dumps({"cwd": sub}))
+        self.assertEqual(self.e.read(self.e.local)["effortLevel"], "medium")
+        self.flip(json.dumps({"cwd": self.e.cwd + "-other"}))   # a sibling folder is another project
+        self.assertEqual(self.e.read(self.e.local)["effortLevel"], "medium")
+
+    def test_a_model_experiment_needs_each_models_price(self):
+        rc, out = self.start("model=sonnet", now=NOW - 10 * DAY)
+        self.assertEqual(rc, 0, out)
+        self.arm_sessions(12, "medium", start=NOW - 9 * DAY, model="claude-opus-5-5")
+        self.arm_sessions(12, "medium", start=NOW - 8 * DAY, model="claude-sonnet-5-6")
+        x = self.e.report()["experiments"][0]
+        self.assertEqual(x["sessions"], {"a": 12, "b": 12})
+        self.assertIn("no cost verdict", x["verdict"])
+
+    def test_stop_keeps_only_a_value_an_experiment_can_set(self):
+        self.start()
+        rec_path = os.path.join(self.e.var, "tune", "changes.json")
+        rec = self.e.read(rec_path)
+        rec["changes"][0]["experiment"]["a"] = {"evil": True}
+        self.e.put(rec_path, rec)
+        rc, out = self.stop(keep="a")
+        self.assertEqual(rc, 3)
+        self.assertIn("no effortLevel value an experiment can set for arm a", out)
+        self.assertEqual(self.e.read(self.e.local)["effortLevel"], "low")
+
+    def test_the_flip_writes_only_its_key_and_only_to_an_arm(self):
+        self.start()
+        data = self.e.read(self.e.local)
+        data["effortLevel"] = "high"   # set by hand since
+        data["permissions"] = {"allow": ["Bash(ls)"]}
+        self.e.put(self.e.local, data)
+        self.flip()
+        self.assertEqual(self.e.read(self.e.local), data)
+        data["effortLevel"] = "low"
+        del data["hooks"]   # hook removed by hand: no flip, and the report says so
+        self.e.put(self.e.local, data)
+        self.flip()
+        self.assertEqual(self.e.read(self.e.local), data)
+        self.assertIn("its hook is gone", ct.to_markdown(self.e.report()))
+
+    def test_the_flip_never_fails_a_session_end(self):
+        self.start()
+        before = self.e.read(self.e.local)
+        for raw in ("", "not json", "[1]", json.dumps({"session_id": 5, "cwd": ["x"]}), "x" * (ap.MAX_HOOK_INPUT + 10),
+                    json.dumps({"session_id": "s", "cwd": os.path.join(self.e.home, "elsewhere")})):
+            self.flip(raw)
+        self.assertEqual(self.e.read(self.e.local), before)   # no cwd matched this project
+        lock = os.path.join(self.e.var, "tune", "lock")
+        fd = os.open(lock, os.O_RDWR)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            self.assertIn("another barograph claude tune", self.flip())
+        finally:
+            os.close(fd)
+        self.assertEqual(self.e.read(self.e.local), before)
+
+    def test_stop_unsets_the_key_or_keeps_an_arm_and_leaves_hand_changes(self):
+        self.e.put(self.e.local, {"permissions": {"allow": ["Bash(ls)"]}})
+        self.start()
+        self.flip()
+        rc, out = self.stop()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.e.read(self.e.local), {"permissions": {"allow": ["Bash(ls)"]}})
+        self.start()
+        self.assertEqual(self.stop("c2", keep="b")[0], 0)
+        self.assertEqual(self.e.read(self.e.local), {"permissions": {"allow": ["Bash(ls)"]}, "effortLevel": "low"})
+
+    def test_a_hook_removed_by_hand_still_lets_stop_restore_the_key(self):
+        self.start()
+        data = self.e.read(self.e.local)
+        del data["hooks"]
+        self.e.put(self.e.local, data)
+        with ap.Record(self.e.var, True):   # a writing run reconciles: it must not close an experiment
+            pass
+        self.assertIsNone(self.e.record()["changes"][0]["reverted"])
+        rc, out = self.stop()
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.e.read(self.e.local), {})
+
+    def test_the_report_compares_the_arms_from_what_sessions_ran_with(self):
+        self.start(now=NOW - 10 * DAY)
+        rep = self.e.report()
+        x = rep["experiments"][0]
+        self.assertEqual(x["sessions"], {"a": 0, "b": 0})
+        self.assertIn("measuring", x["verdict"])
+        # Twelve sessions each since: low writes far less output.
+        self.arm_sessions(12, "medium", start=NOW - 9 * DAY, out=4000)
+        self.arm_sessions(12, "low", start=NOW - 8 * DAY, out=500)
+        x = self.e.report()["experiments"][0]
+        self.assertEqual(x["sessions"], {"a": 12, "b": 12})
+        self.assertEqual(x.get("keep"), "b", x)
+        self.assertLess(x["signals"]["cost"]["high"], 0)
+        self.assertIn("## Experiments", ct.to_markdown(self.e.report()))
+
+    def test_a_cheaper_arm_that_is_worse_on_quality_is_not_kept(self):
+        self.start(now=NOW - 10 * DAY)
+        self.arm_sessions(12, "medium", start=NOW - 9 * DAY, out=4000)
+        self.arm_sessions(12, "low", start=NOW - 8 * DAY, out=500, errors=3)
+        x = self.e.report()["experiments"][0]
+        self.assertEqual(x.get("keep"), "a", x)
+        self.assertIn("worse on tool error rate", x["verdict"])
+
+    def test_arms_match_a_model_alias_but_not_part_of_a_word(self):
+        s = {"effort": {}, "model": {"claude-sonnet-5-6": 3, "claude-opus-5-5": 1}}
+        self.assertEqual(ct.arm_of(s, "model", "claude-opus-5-5", "sonnet"), "b")
+        self.assertIsNone(ct.arm_of(s, "model", "opus", "son"))
+        self.assertEqual(ct.arm_of({"effort": {"low": 2, "medium": 1}, "model": {}}, "effortLevel", "medium", "low"), "b")
+        self.assertIsNone(ct.arm_of({"effort": {}, "model": {}}, "effortLevel", "medium", "low"))
+
+    def test_welch_interval(self):
+        d, h = ct.welch([1.0, 2.0, 3.0], [1.0, 2.0, 3.0])
+        self.assertEqual((d, round(h, 2)), (0.0, round(2.78 * (2 / 3.0) ** 0.5, 2)))
+        self.assertEqual(ct.welch([5.0] * 4, [3.0] * 4), (-2.0, 0.0))
 
 
 

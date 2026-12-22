@@ -21,6 +21,7 @@ import argparse
 import json
 import math
 import os
+import re
 import stat
 import sys
 import time
@@ -43,6 +44,7 @@ MAX_ITEMS = 2000              # items (and uses) kept per project
 MAX_REQUEST_KEYS = 2000000
 MAX_CONFIG_BYTES = 4 << 20
 MAX_LABEL = 128
+MAX_BLOCKS = 500   # content blocks of one user line read for quality signals
 
 # --- Rules ----------------------------------------------------------------------------
 MIN_SESSIONS, MIN_DAYS, EVERYWHERE_DAYS = 10, 14, 30
@@ -190,6 +192,13 @@ def session_files(root, stats, since=None, over=None):
                 else:
                     out.append(x)
     return out
+
+
+def written_at(path):
+    try:
+        return os.lstat(path).st_mtime
+    except OSError:
+        return 0.0
 
 
 def open_owned(path, follow=False):
@@ -631,6 +640,8 @@ class Scan(object):
         self.conversations = {}   # (folder, session) -> [(time, read, w1h, w5m, input, model)]
         self.subagents = {}       # (folder, session, file) -> the same, for each subagent's conversation
         self.boundaries = {}      # (folder, session) -> times of its compactions
+        self.session_stats = {}   # (folder, session) -> counts for experiments (session_stat)
+        self.counted = set()      # uuids of lines already counted: a resumed session's file repeats them
         self.instruction_names = set()   # MCP servers as configured, from their instructions
         self.unread_by_folder = {}
         self.session_first = {}   # (folder, session) -> its earliest line: when it started, even before the window       # folder -> files and lines of it that could not be read
@@ -646,7 +657,10 @@ class Scan(object):
         return p
 
     def run(self):
-        for folder, session, rel, sub in session_files(self.root, self.stats, self.start, self.unread_by_folder):
+        # Oldest-written first: a resumed session's file copies the lines before it, and
+        # a line or request is counted for the file read first, so it stays the original's.
+        files = session_files(self.root, self.stats, self.start, self.unread_by_folder)
+        for folder, session, rel, sub in sorted(files, key=lambda x: (written_at(os.path.join(self.root, x[2])), x[2])):
             path = os.path.join(self.root, rel)
             opened = open_owned(path)
             if opened is None:
@@ -718,6 +732,8 @@ class Scan(object):
             elif t == "user":
                 led.add(uid, Node(parent, parts=tr.user_parts(obj, led)))
                 self.typed(obj, proj)
+                if self.in_window(obj) and self.first_time(uid):
+                    self.user_signals(obj, self.session_stat(folder, session))
             elif t == "attachment":
                 led.add(uid, Node(parent, parts=tr.attachment_parts(obj)))
                 a = obj.get("attachment")
@@ -728,12 +744,47 @@ class Scan(object):
             elif t == "system" and obj.get("subtype") == "compact_boundary":
                 led.add(uid, Node(None))   # a compaction starts a new context, whatever its parent
                 ts = timestamp(obj.get("timestamp"))
-                if not sub and ts is not None and self.in_window(obj):
+                if not sub and ts is not None and self.in_window(obj) and self.first_time(uid):
                     b = self.boundaries.setdefault((folder, session), [])
                     if len(b) < MAX_MEMOS_PER_FILE:
                         b.append(ts)
+                    self.session_stat(folder, session)["compactions"] += 1
             else:
                 led.add(uid, Node(parent))
+
+    def first_time(self, uid):
+        """Whether a line is counted for the first time (by its uuid, kept to a cap)."""
+        if uid in self.counted or len(self.counted) >= MAX_REQUEST_KEYS:
+            return False
+        self.counted.add(uid)
+        return True
+
+    def session_stat(self, folder, session):
+        s = self.session_stats.get((folder, session))
+        if s is None:
+            s = self.session_stats[(folder, session)] = {"start": None, "requests": 0, "tool_calls": 0, "tool_errors": 0,
+                                                         "rejects": 0, "interrupts": 0, "compactions": 0,
+                                                         "effort": {}, "model": {}}
+        return s
+
+    def user_signals(self, obj, s):
+        """Quality signals a user line carries: a tool's error, a rejected permission,
+        an interruption. Counts only; nothing of the text is kept."""
+        pd = obj.get("permissionDecision")
+        if isinstance(pd, dict) and pd.get("decision") == "reject":
+            s["rejects"] += 1
+        msg = obj.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
+        for b in blocks[:MAX_BLOCKS]:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_result":
+                s["tool_calls"] += 1
+                s["tool_errors"] += b.get("is_error") is True
+            elif b.get("type") == "text" and isinstance(b.get("text"), str) \
+                    and b["text"].startswith("[Request interrupted"):
+                s["interrupts"] += 1
 
     def in_window(self, obj):
         ts = timestamp(obj.get("timestamp"))
@@ -837,6 +888,13 @@ class Scan(object):
         if not sub:
             proj["sessions"].add(session)
         proj["first"] = ts if proj["first"] is None else min(proj["first"], ts)
+        s = self.session_stat(proj["folder"], session)
+        s["requests"] += 1
+        s["start"] = ts if s["start"] is None or (ts is not None and ts < s["start"]) else s["start"]
+        if not sub and obj.get("isSidechain") is not True:   # the arm: what the main conversation ran with
+            for k, v in (("effort", obj.get("effort")), ("model", obj.get("requestedModel") or model)):
+                if isinstance(v, str) and len(v) <= MAX_LABEL and (v in s[k] or len(s[k]) < 8):
+                    s[k][v] = s[k].get(v, 0) + 1
         if conv is not None and (sub or obj.get("isSidechain") is not True):
             conv.append((ts, read, w1h, written - w1h, inp, model))
 
@@ -1006,7 +1064,8 @@ def verify(state, scan, plugins, now, unit):
         applied, ops = number(c.get("applied")), [op for op in c.get("ops") or [] if isinstance(op, dict)]
         items = [(x["item"], x["kind"]) for x in state_list(c, "items")
                  if isinstance(x.get("item"), str) and isinstance(x.get("kind"), str)]
-        if c.get("reverted") is not None or applied is None or not ops or not isinstance(c.get("file"), str):
+        if c.get("reverted") is not None or applied is None or not ops or not isinstance(c.get("file"), str) \
+                or c.get("experiment") is not None:   # experiments have their own section
             continue
         data = read_json(c["file"]) or {}
         live = sum(1 for op in ops if in_effect(data, op))
@@ -1177,6 +1236,130 @@ def compaction_advice(conversations, boundaries, value, per30):
     return out
 
 
+# --- Experiments (barograph claude tune experiment) -------------------------------------------
+
+EXPERIMENT_MIN = 10   # sessions per arm before any claim
+SIGNALS = (("cost", "cost per session"), ("requests", "requests per session"),
+           ("tool_error_rate", "tool error rate"), ("rejects", "rejected permissions per session"),
+           ("interrupts", "interruptions per session"), ("compactions", "compactions per session"))
+T95 = ((1, 12.71), (2, 4.30), (3, 3.18), (4, 2.78), (5, 2.57), (6, 2.45), (7, 2.36), (8, 2.31), (9, 2.26),
+       (10, 2.23), (12, 2.18), (15, 2.13), (20, 2.09), (30, 2.04), (60, 2.00), (120, 1.98))
+
+
+def mean_var(xs):
+    m = sum(xs) / len(xs)
+    return m, (sum((x - m) ** 2 for x in xs) / (len(xs) - 1) if len(xs) > 1 else 0.0)
+
+
+def welch(a, b):
+    """mean(b) - mean(a) and the half-width of its 95% interval (Welch's t)."""
+    (ma, va), (mb, vb) = mean_var(a), mean_var(b)
+    sa, sb = va / len(a), vb / len(b)
+    se = (sa + sb) ** 0.5
+    if se == 0:
+        return mb - ma, 0.0
+    den = (sa ** 2 / (len(a) - 1) if len(a) > 1 else 0.0) + (sb ** 2 / (len(b) - 1) if len(b) > 1 else 0.0)
+    df = (sa + sb) ** 2 / den if den > 0 else 1.0
+    t = 1.96 if df >= 1000 else next((v for d, v in reversed(T95) if df >= d), T95[0][1])
+    return mb - ma, t * se
+
+
+EXPERIMENT_KEYS = {"effortLevel": ("low", "medium", "high", "xhigh"), "model": None}
+MODEL_ID = re.compile(r"^[a-z0-9][a-z0-9.\-\[\]]{0,63}$")
+
+
+def experiment_value(key, v):
+    """Whether v is a value an experiment may write for key."""
+    if key not in EXPERIMENT_KEYS or not isinstance(v, str):
+        return False
+    return v in EXPERIMENT_KEYS[key] if EXPERIMENT_KEYS[key] else bool(MODEL_ID.match(v))
+
+
+def has_hook(data, command):
+    """Whether a settings object holds a SessionEnd hook running command."""
+    hooks = data.get("hooks") if isinstance(data, dict) else None
+    entries = hooks.get("SessionEnd") if isinstance(hooks, dict) else None
+    return isinstance(command, str) and isinstance(entries, list) and any(
+        isinstance(e, dict) and isinstance(e.get("hooks"), list)
+        and any(isinstance(h, dict) and h.get("command") == command for h in e["hooks"]) for e in entries)
+
+
+def arm_of(stat, key, a, b):
+    """'a', 'b' or None: what the session's main conversation mostly ran with."""
+    seen = stat["effort" if key == "effortLevel" else "model"]
+    if not seen:
+        return None
+    v = max(sorted(seen), key=lambda k: seen[k])
+
+    def match(value):
+        return v == value or (key == "model" and value in re.split(r"[-\[\]]", v))
+    return "b" if match(b) else ("a" if match(a) else None)
+
+
+def experiments(state, scan, value, now, priced=None):
+    """Each experiment barograph claude tune experiment started: sessions per arm,
+    the 95% interval of each signal's difference (b - a), and a verdict. priced: the
+    models with their own price; a model experiment gets no cost verdict without
+    both (token counts don't compare across models)."""
+    cost = {}
+    for r in scan.requests.values():
+        k = (r["project"]["folder"], r["session"])
+        cost[k] = cost.get(k, 0.0) + value(r["model"], r["input_priced"] + r["output"] * OUTPUT_WEIGHT)
+    out = []
+    for c in state_list(state, "changes"):
+        e = c.get("experiment")
+        start = number(c.get("applied"))
+        if not isinstance(e, dict) or start is None or e.get("key") not in ("effortLevel", "model") \
+                or not isinstance(e.get("a"), str) or not isinstance(e.get("b"), str):
+            continue
+        end = number(c.get("reverted")) or now
+        arms = {"a": [], "b": []}
+        for (folder, session), s in scan.session_stats.items():
+            began = scan.session_first.get((folder, session), s["start"])   # its earliest line, before the window too
+            if folder != c.get("folder") or began is None or not start <= began <= end:
+                continue
+            arm = arm_of(s, e["key"], e["a"], e["b"])
+            if arm:
+                arms[arm].append(dict(s, cost=cost.get((folder, session), 0.0),
+                                      tool_error_rate=s["tool_errors"] / float(max(s["tool_calls"], 1))))
+        row = {"id": c.get("id"), "project": c.get("project"), "key": e["key"], "a": e["a"], "b": e["b"],
+               "started": time.strftime("%Y-%m-%d", time.localtime(start)),
+               "open": c.get("reverted") is None, "sessions": {"a": len(arms["a"]), "b": len(arms["b"])}}
+        if row["open"] and isinstance(c.get("file"), str) and not has_hook(read_json(c["file"]) or {}, e.get("command")):
+            row["hook_missing"] = True   # sessions no longer alternate
+        if min(len(arms["a"]), len(arms["b"])) < EXPERIMENT_MIN:
+            row["verdict"] = "measuring: %d and %d sessions; %d in each arm needed" % (
+                len(arms["a"]), len(arms["b"]), EXPERIMENT_MIN)
+            out.append(row)
+            continue
+        arms_priced = set(arm_of({"effort": {}, "model": {m: 1}}, "model", e["a"], e["b"]) for m in priced or ())
+        if e["key"] == "model" and not {"a", "b"} <= arms_priced:
+            row["verdict"] = "no cost verdict: a model experiment needs each model's own price (from VictoriaMetrics)"
+            out.append(row)
+            continue
+        diffs = {}
+        for k, _ in SIGNALS:
+            d, h = welch([s[k] for s in arms["a"]], [s[k] for s in arms["b"]])
+            diffs[k] = {"a": mean_var([s[k] for s in arms["a"]])[0], "b": mean_var([s[k] for s in arms["b"]])[0],
+                        "diff": d, "low": d - h, "high": d + h}
+        row["signals"] = diffs
+        worse = [label for k, label in SIGNALS[1:] if diffs[k]["low"] > 0]
+        c95 = diffs["cost"]
+        if c95["high"] < 0 and not worse:
+            row["verdict"] = "keep %s: %s per session cheaper, no quality signal worse" % (e["b"], "%.4g" % -c95["diff"])
+            row["keep"] = "b"
+        elif c95["high"] < 0:
+            row["verdict"] = "keep %s: %s is cheaper, but worse on %s" % (e["a"], e["b"], ", ".join(worse))
+            row["keep"] = "a"
+        elif c95["low"] > 0:
+            row["verdict"] = "keep %s: %s costs more" % (e["a"], e["b"])
+            row["keep"] = "a"
+        else:
+            row["verdict"] = "no difference yet: the cost interval still includes zero"
+        out.append(row)
+    return out
+
+
 def prices(days):
     """Each model's dollars per priced token, from claude_report: (rates, overall, None),
     or ({}, 0, why) when VictoriaMetrics can't give them."""
@@ -1305,6 +1488,14 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                  "requests": p["requests"], "spend": spend, "spend_per_30_days": spend * per30}
         if paths:   # for barograph claude tune apply only: the report shows labels
             entry.update(folder=folder, cwd=p["cwd"])
+            seen = {"effort": {}, "model": {}}
+            for (f, _), s in scan.session_stats.items():
+                if f == folder:
+                    for k in seen:
+                        for v, n in s[k].items():
+                            seen[k][v] = seen[k].get(v, 0) + n
+            entry["ran_with"] = {key: max(sorted(seen[k]), key=lambda v: seen[k][v])
+                                 for key, k in (("effortLevel", "effort"), ("model", "model")) if seen[k]}
         projects.append(entry)
         if p["ambiguous"]:
             entry["not_enough_data"] = "two project folders share its session folder's name, so advice could land in the wrong one"
@@ -1374,6 +1565,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
         for k in ("gaps_over_5m", "gaps_over_1h"):
             sub[k] = sub.get(k, 0) + d[k]
     rep["cache_lifetime_subagents"] = sub
+    rep["experiments"] = experiments(state, scan, value, now, set(rate) if rate else None)
     per30 = 30.0 / max(covered_days, 1.0)
     rep["compaction"] = compaction_advice(scan.conversations, scan.boundaries, value, per30) if scan.conversations else {}
     return rep
@@ -1481,7 +1673,22 @@ def to_markdown(r):
                     "Claude may need to read again: watch whether sessions get longer." % (m["best"] // 1000)]
         else:
             out += ["", "No smaller window would have cost less within one compaction per conversation: keep the default."]
-    out += ["", "Not covered yet: effort and tool output (later phases of barograph tune)."]
+    ex = r.get("experiments")
+    if ex:
+        out += ["", "## Experiments", "",
+                "Sessions alternate between two values of a setting; each session's arm is what its own file "
+                "says it ran with. Intervals are 95%, b minus a.", "",
+                "| id | project | setting | sessions (a / b) | cost per session, b - a | verdict |", "|---|---|---|---|---|---|"]
+        for x in ex:
+            c = (x.get("signals") or {}).get("cost")
+            out.append("| %s | %s | %s: %s / %s | %d / %d | %s | %s |" % (
+                x["id"], x["project"], x["key"], x["a"], x["b"], x["sessions"]["a"], x["sessions"]["b"],
+                ("%s (%s to %s)" % (amount(c["diff"], u), amount(c["low"], u), amount(c["high"], u))) if c else "",
+                ("its hook is gone, so sessions no longer alternate: " if x.get("hook_missing") else "")
+                + x["verdict"] + ("" if x["open"] else " (stopped)")))
+        out += ["", "Stop one with `barograph claude tune experiment stop <id>` (add `--keep a` or `--keep b` to keep "
+                "a value)."]
+    out += ["", "Not covered yet: tool output (later phases of barograph tune)."]
     return "\n".join(out)
 
 

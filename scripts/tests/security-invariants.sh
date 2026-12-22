@@ -224,6 +224,17 @@ require $AP 'live = [op for op in ops if ct.in_effect(data, op)]' "a change keep
 require $AP 'if st.st_mode & 0o022:' "another account swaps a folder tune apply checked for a link to somewhere else"
 require $AP '    while parent != home_real:' "a folder between your home and the project that another account can change is trusted"
 require $AP 'path = recorded_file(c, claude_dir, home)' "a record naming any settings file makes revert write it"
+
+# tune experiment: a SessionEnd hook switches one key between two values for the next session.
+require $AP 'if not ct.has_hook(data, e.get("command")):' "the experiment flip goes on after its hook was removed by hand"
+require $AP 'if not ct.experiment_value(key, a):' "an experiment writes a value from a session file that it would refuse from you"
+require $AP 'if not ct.experiment_value(k, e.get(keep)):' "stop --keep writes a value from the record that start would refuse"
+require skills/barograph-health/scripts/claude_tune.py 'EXPERIMENT_KEYS = {"effortLevel": ("low", "medium", "high", "xhigh"), "model": None}' "an experiment switches a setting a running session reads live"
+require $AP 'or cur not in (e["a"], e["b"]):' "the experiment flip overwrites a value set by hand"
+require $AP 'path = recorded_file(c, claude_dir, os.path.expanduser("~"))   # one apply would write' "the experiment flip writes a file other than a project's settings.local.json"
+require $AP '"command": "%s -I %s flip" % (shlex.quote(PYTHON), shlex.quote(os.path.abspath(__file__)))' "the experiment hook runs whatever the characters of a path spell"
+require $AP 'sys.stdin.read(MAX_HOOK_INPUT + 1)' "the flip reads its hook input without bound"
+require $AP 'or c.get("experiment") is not None:' "reconcile closes an experiment, so stop never unsets its key"
 # Every other write in apply is one of its two: the lock file and a folder it makes.
 hits="$(grep -nE 'open\(|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil|write_text|write_bytes|json\.dump\(' $AP | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(os.path.join(tune, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)' | grep -vF '        os.mkdir(path, mode)')"
 [[ -z "$hits" ]] || bad "$AP: writes a file other than through write() (claude_settings.write_json)"

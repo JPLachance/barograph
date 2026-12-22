@@ -36,6 +36,14 @@ change is listed under **Changed**.
   beside the figures. It also
   replays subagents' conversations under both cache lifetimes
   (`subagentPromptCacheTtl`).
+- `barograph claude tune experiment start --project LABEL effortLevel=VALUE|model=VALUE`
+  alternates a setting by session in one project: a `SessionEnd` hook switches it
+  between the project's usual value and the given one for the next session. `tune`
+  compares the two arms (read from each session's own file) on cost and on quality
+  signals (tool errors, rejected permissions, interruptions, compactions, requests
+  per session), with 95% intervals, and makes no claim before 10 sessions per arm.
+  `tune experiment stop <id> [--keep a|b]` removes the hook and unsets the setting
+  or keeps one value.
 
 ### Changed
 

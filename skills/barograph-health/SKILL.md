@@ -110,6 +110,13 @@ assumptions printed beside it (the size after a compaction, and that what a summ
 priced), and suggest trying the window for a week (`/autocompact <size>`) and
 reading the report again, rather than presenting the saving as certain.
 
+Its "Experiments" section compares two values of a setting that sessions alternate
+between (`barograph claude tune experiment start`). Report its verdict as it is:
+"measuring" and "no difference yet" mean no claim. A "keep" verdict comes with a
+95% interval; suggest `barograph claude tune experiment stop <id> --keep a|b`, and
+never run it yourself. Suggest an experiment (`effortLevel` one level lower, or a
+cheaper model) for a project with routine sessions and real spend.
+
 Never change Claude Code's settings yourself, and never touch the
 `CLAUDE_CODE_ENABLE_TELEMETRY` or `OTEL_*` keys, which `barograph claude` manages.
 

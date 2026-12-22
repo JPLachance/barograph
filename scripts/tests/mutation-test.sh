@@ -112,6 +112,16 @@ mutations=(
   "scripts/claude_tune_apply.py|s/    if st.st_mode & 0o022:/    if False:/"
   "scripts/claude_tune_apply.py|s/    while parent != home_real:/    while False:/"
   "scripts/claude_tune_apply.py|s/path = recorded_file(c, claude_dir, home)/path = c.get(\"file\")/"
+
+  "scripts/claude_tune_apply.py|s/if not ct.has_hook(data, e.get(\"command\")):/if False:/"
+  "scripts/claude_tune_apply.py|s/if not ct.experiment_value(key, a):/if False:/"
+  "scripts/claude_tune_apply.py|s/if not ct.experiment_value(k, e.get(keep)):/if False:/"
+  "skills/barograph-health/scripts/claude_tune.py|s/\"model\": None}/\"model\": None, \"outputStyle\": None}/"
+  "scripts/claude_tune_apply.py|s/ or cur not in (e\[\"a\"\], e\[\"b\"\]):/:/"
+  "scripts/claude_tune_apply.py|s/path = recorded_file(c, claude_dir, os.path.expanduser(\"~\"))   # one apply would write/path = c.get(\"file\")/"
+  "scripts/claude_tune_apply.py|s/shlex.quote(os.path.abspath(__file__))/os.path.abspath(__file__)/"
+  "scripts/claude_tune_apply.py|s/sys.stdin.read(MAX_HOOK_INPUT + 1)/sys.stdin.read()/"
+  "scripts/claude_tune_apply.py|s/ or c.get(\"experiment\") is not None:$/:/"
   # Root-run scripts: fixed interpreter and PATH; ACL-aware checks.
   "scripts/install-root-exporter.sh|1s|^#!/bin/bash|#!/usr/bin/env bash|"
   "scripts/install-root-exporter.sh|s|^PATH=/usr/bin:/bin:/usr/sbin:/sbin$|:|"

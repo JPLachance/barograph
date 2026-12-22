@@ -39,6 +39,7 @@ import argparse
 import fcntl
 import json
 import os
+import shlex
 import stat
 import subprocess
 import sys
@@ -126,8 +127,8 @@ class Record(object):
         records only ops not in effect, so no two changes then hold the same one."""
         changed = False
         for c in self.data["changes"]:
-            if c.get("reverted") is not None or not isinstance(c.get("file"), str):
-                continue
+            if c.get("reverted") is not None or not isinstance(c.get("file"), str) or c.get("experiment") is not None:
+                continue   # an experiment ends only through stop: its key must be restored
             try:
                 data = cs.load_object(c["file"])
             except cs.Refused:
@@ -391,6 +392,146 @@ def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rate
     return 3 if refused else 0
 
 
+# --- Experiments --------------------------------------------------------------------------------
+
+PYTHON = "/usr/bin/python3"   # macOS's own, at a path no upgrade moves
+MAX_HOOK_INPUT = 65536
+
+
+def hook_entry():
+    """The SessionEnd hook an experiment adds: this script's flip, and nothing taken
+    from data. Both paths are quoted for the shell."""
+    return {"hooks": [{"type": "command", "timeout": 30,
+                       "command": "%s -I %s flip" % (shlex.quote(PYTHON), shlex.quote(os.path.abspath(__file__)))}]}
+
+
+def without_hook(data, command):
+    """data without the SessionEnd hooks that run command, and without what that empties."""
+    data = json.loads(json.dumps(data))
+    hooks = data.get("hooks")
+    entries = hooks.get("SessionEnd") if isinstance(hooks, dict) else None
+    if not isinstance(entries, list):
+        return data
+    kept = []
+    for e in entries:
+        if isinstance(e, dict) and isinstance(e.get("hooks"), list):
+            e["hooks"] = [h for h in e["hooks"] if not (isinstance(h, dict) and h.get("command") == command)]
+            if not e["hooks"]:
+                continue
+        kept.append(e)
+    if kept:
+        hooks["SessionEnd"] = kept
+    else:
+        del hooks["SessionEnd"]
+        if not hooks:
+            del data["hooks"]
+    return data
+
+
+def experiment_start(claude_dir, home, var, label, key, value, yes, days=30, now=None, rates=None, say=print):
+    now = time.time() if now is None else now
+    claude_dir = cs.claude_folder(claude_dir)
+    if not ct.experiment_value(key, value):
+        raise Refused("an experiment sets effortLevel (%s) or model (a model id)" % ", ".join(ct.EXPERIMENT_KEYS["effortLevel"]))
+    with Record(var, yes) as rec:
+        rep = ct.build(days, now=now, claude_dir=claude_dir, home=home, rates=rates, state=rec.data, paths=True)
+        entry = next((p for p in rep["projects"] if p["project"] == label), None)
+        if entry is None:
+            say("%s: no project by that name in the report" % label)
+            return 3
+        a = (entry.get("ran_with") or {}).get(key)
+        try:
+            if not ct.experiment_value(key, a):   # the other arm is written too: the same checks
+                raise Refused("its sessions ran with no %s an experiment can set (%s)" % (key, json.dumps(a)))
+            if ct.arm_of({"effort": {a: 1}, "model": {a: 1}}, key, a, value) == "b":
+                raise Refused("its sessions already run with %s" % value)
+            if any(c.get("reverted") is None and c.get("experiment") is not None and c.get("folder") == entry["folder"]
+                   for c in rec.data["changes"]):
+                raise Refused("an experiment already runs here: stop it first")
+            path = project_file(entry, home, yes)
+            busy = running_here(claude_dir, entry["folder"], entry["cwd"], now)
+            if busy:
+                raise Refused(busy + ": start it when it has ended")
+            seen = cs.file_state(path)
+            data = cs.load_object(path)
+            if key in data:
+                raise Refused("%s is set in %s already: an experiment needs it unset" % (key, path))
+            hooks = data.get("hooks", {})
+            if not isinstance(hooks, dict) or not isinstance(hooks.get("SessionEnd", []), list):
+                raise Refused("hooks in this file is not what Claude Code reads")
+        except cs.Refused as e:
+            say("%s: refused, %s" % (label, e))
+            return 3
+        hook = hook_entry()
+        say("%s: %s %s" % (label, "changing" if yes else "would change", path))
+        say("    %s = %s (then each session's end switches it between %s and %s)" % (key, json.dumps(value), a, value))
+        say("    hooks.SessionEnd += %s" % json.dumps(hook, sort_keys=True))
+        if not yes:
+            say("Nothing was changed. Run it again with --yes to start.")
+            return 0
+        change = {"id": "c%d" % (1 + max([int(c["id"][1:]) for c in rec.data["changes"]
+                                            if isinstance(c.get("id"), str) and c["id"][1:].isdigit()] or [0])),
+                  "applied": now, "scope": "project", "project": label, "folder": entry["folder"], "file": path,
+                  "ops": [], "items": [], "unit": rep["unit"], "predicted_per_30_days": 0.0, "reverted": None,
+                  "experiment": {"key": key, "a": a, "b": value, "command": hook["hooks"][0]["command"]}}
+        rec.data["changes"].append(change)
+        rec.save()   # the record first, as apply
+        new = json.loads(json.dumps(data))
+        new.setdefault("hooks", {}).setdefault("SessionEnd", []).append(hook)
+        new[key] = value
+        try:
+            write(path, new, seen)
+        except (cs.Refused, OSError) as e:
+            rec.data["changes"].remove(change)
+            rec.save()
+            say("%s: refused, %s" % (label, e))
+            return 3
+        say("    done: experiment %s. Stop it with barograph claude tune experiment stop %s" % (change["id"], change["id"]))
+    return 0
+
+
+def flip(claude_dir, var, raw, say=None):
+    """The SessionEnd hook: switch this project's experiment to its other value for
+    the next session. effortLevel and model are read once, when a session starts, so
+    sessions running here keep theirs; a write of Claude Code's own in between is
+    caught by write_json, and this flip is then skipped. It never fails the
+    session's end: anything wrong, it skips."""
+    say = say or (lambda m: print("barograph claude tune: " + m, file=sys.stderr))
+    try:
+        inp = json.loads(raw) if raw and len(raw) <= MAX_HOOK_INPUT else {}
+    except ValueError:
+        inp = {}
+    cwd = inp.get("cwd") if isinstance(inp, dict) and isinstance(inp.get("cwd"), str) else os.getcwd()
+    try:
+        cs.claude_folder(claude_dir)
+        with Record(var, True) as rec:
+            for c in rec.data["changes"]:
+                e = c.get("experiment")
+                if c.get("reverted") is not None or not isinstance(e, dict) or c.get("scope") != "project":
+                    continue
+                try:
+                    path = recorded_file(c, claude_dir, os.path.expanduser("~"))   # one apply would write
+                except Refused:
+                    continue
+                project = os.path.realpath(os.path.dirname(os.path.dirname(path)))
+                here = os.path.realpath(cwd)
+                if here != project and not here.startswith(project + os.sep):
+                    continue   # a session may end in a subfolder it went into
+                seen = cs.file_state(path)
+                data = cs.load_object(path)
+                key, cur = e.get("key"), data.get(e.get("key"))
+                if not ct.has_hook(data, e.get("command")):
+                    continue   # its hook was removed by hand: tune says so, stop cleans up
+                if not (ct.experiment_value(key, e.get("a")) and ct.experiment_value(key, e.get("b"))) \
+                        or cur not in (e["a"], e["b"]):
+                    continue   # set by hand since: theirs now
+                data[key] = e["a"] if cur == e["b"] else e["b"]
+                write(path, data, seen)
+    except (cs.Refused, OSError, ValueError) as e:
+        say(str(e))
+    return 0
+
+
 def recorded_file(c, claude_dir, home):
     """The settings file a change in the record names, if it is one apply writes: the
     user settings in Claude Code's folder, or a project's .claude/settings.local.json
@@ -410,7 +551,7 @@ def recorded_file(c, claude_dir, home):
     return path
 
 
-def revert(claude_dir, var, which, yes, say=print, home=None):
+def revert(claude_dir, var, which, yes, say=print, keep=None, home=None):
     home = home or os.path.expanduser("~")
     refused = 0
     with Record(var, yes) as rec:
@@ -433,6 +574,18 @@ def revert(claude_dir, var, which, yes, say=print, home=None):
                 seen = cs.file_state(path)
                 data = cs.load_object(path)
                 new, left = undo(data, ops)
+                e = c.get("experiment")
+                if isinstance(e, dict) and e.get("key") in ct.EXPERIMENT_KEYS:
+                    new = without_hook(new, e.get("command"))
+                    k = e["key"]
+                    if k in new and new[k] not in (e.get("a"), e.get("b")):
+                        say("    left as it is (changed since): %s = %s" % (k, json.dumps(new[k])))
+                    elif keep in ("a", "b"):
+                        if not ct.experiment_value(k, e.get(keep)):
+                            raise Refused("the record holds no %s value an experiment can set for arm %s" % (k, keep))
+                        new[k] = e[keep]
+                    else:
+                        new.pop(k, None)
             except cs.Refused as e:
                 say("%s: refused, %s" % (c.get("id"), e))
                 refused += 1
@@ -487,6 +640,17 @@ def main():
     r.add_argument("--yes", action="store_true")
     for name in ("pin", "unpin"):
         sub.add_parser(name).add_argument("item")
+    x = sub.add_parser("experiment").add_subparsers(dest="action")
+    s = x.add_parser("start")
+    s.add_argument("--project", required=True, help="a project label from the report")
+    s.add_argument("setting", help="effortLevel=VALUE or model=VALUE")
+    s.add_argument("--days", type=int, default=30)
+    s.add_argument("--yes", action="store_true")
+    t = x.add_parser("stop")
+    t.add_argument("id")
+    t.add_argument("--keep", choices=("a", "b"), help="keep this arm's value instead of unsetting it")
+    t.add_argument("--yes", action="store_true")
+    sub.add_parser("flip", help=argparse.SUPPRESS)
     args = p.parse_args()
     claude_dir = ct.claude_report.claude_dir()
     try:
@@ -499,6 +663,16 @@ def main():
             if bool(args.id) == args.all:
                 p.error("give a change id, or --all")
             return revert(claude_dir, var, args.id, args.yes)
+        if args.cmd == "flip":
+            return flip(claude_dir, var, sys.stdin.read(MAX_HOOK_INPUT + 1))
+        if args.cmd == "experiment" and args.action == "start":
+            key, eq, value = args.setting.partition("=")
+            if not eq or not 1 <= args.days <= 400:
+                p.error("give effortLevel=VALUE or model=VALUE, and --days between 1 and 400")
+            return experiment_start(claude_dir, os.path.expanduser("~"), var, args.project, key, value, args.yes,
+                                    days=args.days)
+        if args.cmd == "experiment" and args.action == "stop":
+            return revert(claude_dir, var, args.id, args.yes, keep=args.keep)
         if args.cmd in ("pin", "unpin"):
             if not args.item or len(args.item) > ct.MAX_LABEL:
                 p.error("give an item name from the report")

@@ -16,6 +16,10 @@
 #                                       undo a change apply made
 #   barograph claude tune pin|unpin ITEM
 #                                       always keep an item, or stop keeping it
+#   barograph claude tune experiment start --project LABEL (effortLevel|model)=VALUE [--yes]
+#                                       switch a setting at each session's end, and compare
+#   barograph claude tune experiment stop ID [--keep a|b] [--yes]
+#                                       end it; unset the setting, or keep one arm's value
 #
 # One source per Mac. barograph never takes the export away from another setup:
 # Claude Code sends it to a single destination (see claude_settings.py).
@@ -202,7 +206,7 @@ status() {
 tune() {
   [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
   case "${1:-}" in
-    apply|revert|pin|unpin)   # the only part of tune that writes (claude_tune_apply.py)
+    apply|revert|pin|unpin|experiment)   # the only part of tune that writes (claude_tune_apply.py)
       BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
         python3 -I "$BAROGRAPH_HOME/scripts/claude_tune_apply.py" "$@" ;;
     *) BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
@@ -218,6 +222,6 @@ case "$cmd" in
   disable) disable ;;
   status)  status ;;
   tune)    tune "$@" ;;
-  -h|--help|help) sed -n '2,18s/^# \{0,1\}//p' "$0" ;;
+  -h|--help|help) sed -n '2,22s/^# \{0,1\}//p' "$0" ;;
   *) die "unknown command '$cmd' (try: barograph claude help)" ;;
 esac

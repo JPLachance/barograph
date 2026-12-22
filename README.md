@@ -215,6 +215,8 @@ barograph claude disable     # stop, and undo the settings change
 barograph claude tune        # read-only: what to switch off per project, in dollars
 barograph claude tune apply  # show the settings it would write; --yes writes them
 barograph claude tune revert c1 --yes   # undo one change (or --all)
+barograph claude tune experiment start --project shop effortLevel=low --yes
+barograph claude tune experiment stop c2 --keep b --yes
 ```
 
 `tune` reads the session files to find MCP servers, claude.ai connectors and skills
@@ -225,6 +227,17 @@ settings), records what each key held before, and refuses while a Claude Code
 session runs in that project. A week later `tune` checks that newer sessions no
 longer carry what was switched off, and proposes a revert where one still does.
 `tune pin <item>` keeps an item whatever its use.
+
+`tune experiment start` tries a lower effort level or another model in one project:
+at the end of each session a `SessionEnd` hook switches `effortLevel` (or `model`)
+in that project's `.claude/settings.local.json` between its usual value and the one
+you give, so sessions alternate. `tune` then compares the two arms (what each
+session's file says it ran with) on cost per session and on quality signals: tool
+errors, rejected permissions, interruptions, compactions and requests per session.
+It makes no claim before each arm has 10 sessions and the 95% interval of the cost
+difference excludes zero, and suggests the cheaper value only if no signal got
+worse. `tune experiment stop <id>` removes the hook and unsets the setting
+(`--keep a` or `--keep b` keeps one value).
 
 barograph gets the numbers from one of two places:
 
