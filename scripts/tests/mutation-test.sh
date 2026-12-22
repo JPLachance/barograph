@@ -104,6 +104,8 @@ mutations=(
   "scripts/claude_tune_apply.py|s/if ct.folder_name(cwd) != folder:/if False:/"
   "scripts/claude_tune_apply.py|s/rec.save()   # the record first/pass   # the record second/"
   "scripts/claude_tune_apply.py|s/if not ct.in_effect(data, op):/if False:/"
+  "scripts/claude_tune_apply.py|s/if busy:  # revert waits for sessions too/if False:/"
+  "scripts/claude_tune_apply.py|s/undo(data, \[op for op in ops if identity(op) not in held\])/undo(data, ops)/"
   "scripts/claude_tune_apply.py|s/^def main():/def main():  open(\"tune.log\", \"a\").close()  #/"
   "scripts/claude_tune_apply.py|s/        os.mkdir(path, mode)/        os.makedirs(path, mode)/"
   # Root-run scripts: fixed interpreter and PATH; ACL-aware checks.

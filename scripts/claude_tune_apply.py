@@ -274,6 +274,11 @@ def undo(data, ops):
     return data, left
 
 
+def identity(op):
+    """Which setting an op is about: two changes can make the same one."""
+    return json.dumps([op.get("key"), op.get("add"), op.get("name")], sort_keys=True)
+
+
 def describe(op):
     if "add" in op:
         return "%s += %s" % (op["key"], json.dumps(op["add"], sort_keys=True))
@@ -323,6 +328,7 @@ def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rate
                 seen = cs.file_state(path)
                 data = cs.load_object(path)
                 ops = ops_for(data, settings)
+                items = [x for x in items if ops_for(data, x["setting"])]   # not those already off
             except cs.Refused as e:
                 say("%s: refused, %s" % (name, e))
                 refused += 1
@@ -340,7 +346,8 @@ def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rate
                       "applied": now, "scope": scope, "project": entry["project"] if entry else None,
                       "folder": entry["folder"] if entry else None, "file": path, "ops": ops, "unit": rep["unit"],
                       "items": [{"item": x["item"], "kind": x["kind"], "per_request": x["per_request"]} for x in items],
-                      "predicted_per_30_days": entry["saving_per_30_days"] if entry else sum(x["per_30_days"] for x in items),
+                      "predicted_per_30_days": min(sum(x["per_30_days"] for x in items),
+                                                   entry["spend_per_30_days"] if entry else float("inf")),
                       "reverted": None}
             rec.data["changes"].append(change)
             rec.save()   # the record first: a crash after it leaves a change that is not in effect
@@ -365,14 +372,23 @@ def revert(claude_dir, var, which, yes, say=print):
         if not changes:
             say("Nothing to revert%s." % ("" if which is None else " by that id"))
             return 0 if which is None else 3
+        going = set(id(c) for c in changes)
         for c in reversed(changes):
             path = c.get("file")
+            # What another change, staying, also wrote stays: it is that change's too.
+            held = set(identity(op) for o in rec.data["changes"] if id(o) not in going and o.get("reverted") is None
+                       and o.get("file") == path for op in o.get("ops") or [] if isinstance(op, dict))
+            ops = [op for op in c.get("ops") or [] if isinstance(op, dict)]
             try:
                 if not isinstance(path, str) or os.path.basename(path) not in TARGETS:
                     raise Refused("the record names no settings file for it")
+                busy = running_here(claude_dir, c.get("folder"), os.path.dirname(os.path.dirname(path)), time.time()) \
+                    if c.get("scope") == "project" else running_here(claude_dir, None, None, time.time())
+                if busy:  # revert waits for sessions too
+                    raise Refused(busy + ": run revert again when it has ended")
                 seen = cs.file_state(path)
                 data = cs.load_object(path)
-                new, left = undo(data, [op for op in c.get("ops") or [] if isinstance(op, dict)])
+                new, left = undo(data, [op for op in ops if identity(op) not in held])
             except cs.Refused as e:
                 say("%s: refused, %s" % (c.get("id"), e))
                 refused += 1
@@ -380,6 +396,9 @@ def revert(claude_dir, var, which, yes, say=print):
             say("%s: %s %s" % (c["id"], "reverting" if yes else "would revert", path))
             for op in left:
                 say("    left as it is (changed since): " + describe(op))
+            for op in ops:
+                if identity(op) in held:
+                    say("    kept (another change also made it): " + describe(op))
             if not yes:
                 continue
             if new != data:

@@ -361,6 +361,59 @@ class Apply(unittest.TestCase):
         self.e.revert(None)
         self.assertEqual(self.e.read(user), {"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1"}})
 
+    def test_revert_keeps_what_another_change_also_made(self):
+        real = cs.write_json
+
+        def crash(path, data, expect):
+            if path.endswith("settings.local.json"):
+                raise KeyboardInterrupt
+            real(path, data, expect)
+        cs.write_json = crash
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                self.e.apply()   # c1: recorded, never written
+        finally:
+            cs.write_json = real
+        self.e.apply()   # c2 writes the same settings
+        rc, out = self.e.revert("c1")
+        self.assertIn('kept (another change also made it): deniedMcpServers += {"serverName": "docs"}', out)
+        self.assertEqual(self.e.read(self.e.local)["deniedMcpServers"], [{"serverName": "docs"}])
+        self.assertEqual(self.e.report()["changes"][0]["in_effect"], "yes")
+        self.e.revert("c2")
+        self.assertEqual(self.e.read(self.e.local), {})
+
+    def test_revert_waits_for_a_running_session(self):
+        self.e.apply()
+        reg = os.path.join(self.e.claude, "sessions")
+        os.makedirs(reg)
+        self.e.put(os.path.join(reg, "1.json"), {"pid": os.getpid(), "cwd": self.e.cwd})
+        rc, out = self.e.revert("c1")
+        self.assertEqual(rc, 3)
+        self.assertIn("is running here: run revert again", out)
+        self.assertIn("disableClaudeAiConnectors", self.e.read(self.e.local))
+
+    def test_a_second_apply_records_only_what_it_switches_off(self):
+        self.e.put(self.e.local, {"deniedMcpServers": [{"serverName": "docs"}]})   # off by hand already
+        self.e.apply()
+        c = self.e.record()["changes"][0]
+        self.assertNotIn("docs", [x["item"] for x in c["items"]])
+        self.assertEqual(sorted(x["item"] for x in c["items"]), ["claude_ai_Gmail", "notes"])
+        rows = dict((x["item"], x) for x in ct.build(30, now=NOW, claude_dir=self.e.claude, home=self.e.home,
+                                                     rates=RATES)["projects"][0]["items"])
+        self.assertAlmostEqual(c["predicted_per_30_days"], rows["claude_ai_Gmail"]["per_30_days"] + rows["notes"]["per_30_days"])
+
+    def test_measured_counts_only_the_time_the_window_covers(self):
+        self.earlier()
+        self.e.sessions(count=3, days=5, start=NOW - 8 * DAY, servers=(), skills=("simplify",))
+        rep = ct.build(5, now=NOW, claude_dir=self.e.claude, home=self.e.home, rates=RATES,
+                       state=ct.read_json(ct.state_path(self.e.var)))
+        whole = self.e.report()["changes"][0]
+        window = rep["changes"][0]
+        # 5 days read, applied 9 days ago: one of the three newer sessions, over 5 days, not 9.
+        self.assertEqual((whole["new_session_requests"], window["new_session_requests"]), (3, 1))
+        per_request_30 = whole["measured_per_30_days"] / 3 * 9   # over the 9 days since the change
+        self.assertAlmostEqual(window["measured_per_30_days"], per_request_30 * 1 / 5, places=9)
+
     def test_an_unknown_project_label_is_reported(self):
         rc, out = self.e.apply(projects=["nope"])
         self.assertEqual(rc, 3)

@@ -1020,14 +1020,15 @@ def verify(state, scan, plugins, now, unit):
                         since[k] = 1
         used_since = [n for n, kind in items if used(since, n, kind, typed=False)]
         days = max(0.0, (now - applied) / DAY)
+        measured_days = (now - max(applied, scan.start)) / DAY   # requests are read for the window only
         per_request = sum(number(x.get("per_request")) or 0.0 for x in state_list(c, "items"))
         row = {"id": c.get("id"), "scope": "project" if scope else "everywhere", "project": c.get("project"),
                "applied": time.strftime("%Y-%m-%d", time.localtime(applied)), "days": round(days, 1),
                "items": [n for n, _ in items], "predicted_per_30_days": number(c.get("predicted_per_30_days")) or 0.0,
                "in_effect": "yes" if live == len(ops) else ("partly" if live else "no"),
                "new_session_requests": len(new), "still_carrying": carrying}
-        if c.get("unit") == unit and days >= 1:
-            row["measured_per_30_days"] = per_request * (len(new) - carrying) * 30.0 / days
+        if c.get("unit") == unit and measured_days >= 1:
+            row["measured_per_30_days"] = per_request * (len(new) - carrying) * 30.0 / measured_days
         if not live:
             row["verdict"] = "not in effect: reverted by hand, or never written"
         elif carrying:
@@ -1191,7 +1192,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
             everywhere_names.add((name, kind))
             if settings:
                 merge(everywhere_settings, settings)
-                everywhere[-1]["applies"] = True
+                everywhere[-1].update(applies=True, setting=settings)
 
     projects = []
     for folder, p in sorted(scan.projects.items(), key=lambda kv: -spent_by.get(id(kv[1]), 0.0)):
@@ -1232,7 +1233,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                 row["switch"] = words
                 if s:
                     merge(settings, s)
-                    row["applies"] = True
+                    row.update(applies=True, setting=s)
                     saving += row["per_30_days"]
                     connectors_unused += kind == "connector"
             items.append(row)
@@ -1242,6 +1243,9 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
             if rest:
                 settings["deniedMcpServers"] = rest
             settings["disableClaudeAiConnectors"] = True
+            for x in items:
+                if x["kind"] == "connector" and x.get("applies"):
+                    x["setting"] = {"disableClaudeAiConnectors": True}
         entry.update(items=items, settings_not_applied=settings, saving_per_30_days=min(saving, entry["spend_per_30_days"]))
 
     rep = {"window_days": days, "generated": time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(now)), "unit": unit,
