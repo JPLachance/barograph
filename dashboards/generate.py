@@ -606,8 +606,8 @@ def fixes_table():
         (usd(f'category=~"{HISTORY}",size=~"100k_200k|over_200k"'),
          "Start fresh between tasks", "Re-reading conversations past 100k tokens. Run /clear when you switch tasks, /compact <focus> when one runs long."),
         (unused, "Remove tools and MCP servers you never call",
-         "Their definitions and list entries ride along in every request. Deny them in permissions.deny: mcp__<server> for a whole server, "
-         "or the tool's name (see the tools table below). All models: tool series carry none."),
+         "Their definitions, list entries and instructions ride along in every request. A whole server: deniedMcpServers "
+         "(a permissions.deny rule leaves its instructions); a single tool: permissions.deny (see the tools table below). All models: tool series carry none."),
         (usd('category="tool_results"'), "Keep big tool output out of the conversation",
          "Every result is re-read on each later request. Read with offset/limit, grep instead of cat, let a subagent explore."),
         (usd('kind="cache_rewrite"', metric=PRICED_KIND), "Avoid cache re-writes",
@@ -662,8 +662,8 @@ def tools_table():
                        "Always on: its definition (when loaded up front), its line in the list of tools found on demand, an MCP server's instructions; "
                        "sent with every request whether Claude calls it or not. Calls and results: what Claude sent and got back, re-read on every "
                        "later request of the conversation. Uses 0: called before the range, its calls are still in the conversations. "
-                       "Never: a tool with a cost Claude never called, one to deny: add its name (or mcp__<server> when no tool of the server "
-                       "was called) to permissions.deny in Claude Code's settings.json (~/.claude, or $CLAUDE_CONFIG_DIR). "
+                       "Never: a tool with a cost Claude never called, one to switch off in Claude Code's settings.json (~/.claude, or $CLAUDE_CONFIG_DIR): "
+                       "its name in permissions.deny, or, when no tool of the server was called, the server in deniedMcpServers. "
                        "Only once every request in the range was seen whole (\"Requests seen whole\" below): one seen in part may "
                        "have called a tool listed here as never called. Leave the Claude desktop app's own servers (ccd_...) alone: "
                        "the app needs them. The app names claude.ai connectors by an id, so a connector can appear twice: as claude_ai_<Name> and as an id.",
@@ -710,7 +710,7 @@ def claude():
     L.add(stat_now("MCP servers never called", f'count(sum by (server) (increase({TOOL_PRICED}{{server!~"builtin|{APP_SERVERS}"}}[{RANGE}])) unless on (server) {called("server")}) or vector(0)',
                    "short", decimals=0, thresholds=steps((None, "green"), (1, "orange")),
                    desc="MCP servers whose tools and instructions were sent with requests in the selected range, and none of whose tools Claude called. "
-                        "One rule removes each: mcp__<server> in permissions.deny, or turn it off in /mcp. The tools table names them. "
+                        "One deniedMcpServers entry removes each, instructions included (a permissions.deny rule leaves them), or turn it off in /mcp. The tools table names them. "
                         "The Claude desktop app's own servers (ccd_...) are left out: the app needs them. So are the claude.ai connectors it names by an id: "
                         "the same connectors appear as claude_ai_<Name>."), 4, 4)
     L.add(fixes_table(), 24, 9)

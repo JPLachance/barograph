@@ -188,6 +188,93 @@ for f in skills/barograph-health/scripts/query.py skills/barograph-health/script
   require "$f" 'from health_report import VM, locate' "the skill's scripts must use health_report's client (no proxy, 127.0.0.1 only)"
   forbid "$f" 'urllib|urlopen|http\.client|socket' "a skill script with its own HTTP client can send the password through a proxy or off the Mac"
 done
+# barograph claude tune reads Claude Code's session files and settings: it is
+# read-only and reaches VictoriaMetrics only through claude_report (and so through
+# health_report's client).
+CT=skills/barograph-health/scripts/claude_tune.py
+require $CT 'import claude_report  # noqa' "tune must reach VictoriaMetrics through claude_report and health_report's client"
+forbid $CT 'urllib|urlopen|http\.client|socket' "a skill script with its own HTTP client can send the password through a proxy or off the Mac"
+require $CT 'flags = os.O_RDONLY | os.O_NONBLOCK' "tune must open every file read-only"
+require $CT '(0 if follow else os.O_NOFOLLOW)' "a link in Claude Code's projects folder makes tune read any file"
+forbid $CT 'O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC|write_text|write_bytes|\.write\(|json\.dump\(|mkdir|makedirs|os\.(replace|rename|remove|unlink|truncate|symlink|link|chmod|chown|utime|rmdir|mkfifo|mknod)|rmtree|shutil|tempfile' "tune must never write, create or delete a file: it is read-only"
+# Every open( in tune is one of its two read-only calls (os.open with the flags above, then fdopen "rb").
+hits="$(grep -nE 'open\(' $CT | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(path, flags)' | grep -vF 'return os.fdopen(fd, "rb"), st.st_size, st.st_mtime')"
+[[ -z "$hits" ]] || bad "$CT: opens a file other than read-only through open_owned (tune must never write a file)"
+# barograph claude tune apply, revert and pin: the only part of tune that writes. It
+# writes three files, through claude_settings' checked loader and atomic write, under
+# a lock, never under a running session, never where git would commit the file, and
+# revert never overwrites a value someone changed since.
+AP=scripts/claude_tune_apply.py
+forbid $AP 'urllib|urlopen|http\.client|socket' "tune apply has no reason to reach the network"
+require $AP 'TARGETS = ("settings.local.json", "settings.json", "changes.json")' "tune apply can write files other than Claude Code's settings and its record"
+require $AP 'if os.path.basename(path) not in TARGETS:' "tune apply writes any file it is given"
+require $AP 'cs.write_json(path, data, expect)' "tune apply must write through claude_settings' atomic write, which refuses a file changed since it was read"
+require $AP 'data = cs.load_object(path)' "tune apply writes through a link or into a file it cannot parse"
+require $AP 'fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)' "two tune runs interleave their writes and lose a change from the record"
+require $AP 'if busy:' "tune apply changes a project's tools under a running session"
+require $AP 'if not ignored_by_git(cwd):' "tune apply writes a settings file that git would commit"
+require $AP '"-c", "core.fsmonitor=false"' "a repository's own git config runs a program during tune apply"
+require $AP 'if not real.startswith(home_real + os.sep):' "tune apply changes settings outside your home folder"
+require $AP 'if ct.folder_name(cwd) != folder:' "a session file naming another folder makes tune apply write there"
+require $AP 'rec.save()   # the record first' "a crash leaves a settings change that revert cannot find"
+require $AP 'if not ct.in_effect(data, op):' "revert overwrites a value someone changed since"
+require $AP 'if busy:  # revert waits for sessions too' "revert changes a project's tools under a running session"
+require $AP '            self.reconcile()' "a change recorded but never written claims what a later change writes, so revert undoes the wrong one"
+require $AP 'live = [op for op in ops if ct.in_effect(data, op)]' "a change keeps ops that are no longer in its file"
+require $AP 'if st.st_mode & 0o022:' "another account swaps a folder tune apply checked for a link to somewhere else"
+require $AP '    while parent != home_real:' "a folder between your home and the project that another account can change is trusted"
+require $AP 'path = recorded_file(c, claude_dir, home)' "a record naming any settings file makes revert write it"
+
+# tune experiment: a SessionEnd hook switches one key between two values for the next session.
+require $AP 'if not ct.has_hook(data, e.get("command")):' "the experiment flip goes on after its hook was removed by hand"
+require $AP 'if not ct.experiment_value(key, a):' "an experiment writes a value from a session file that it would refuse from you"
+require $AP 'if not ct.experiment_value(k, e.get(keep)):' "stop --keep writes a value from the record that start would refuse"
+require skills/barograph-health/scripts/claude_tune.py 'EXPERIMENT_KEYS = {"effortLevel": ("low", "medium", "high", "xhigh"), "model": None}' "an experiment switches a setting a running session reads live"
+require $AP 'or cur not in (e["a"], e["b"]):' "the experiment flip overwrites a value set by hand"
+require $AP 'path = recorded_file(c, claude_dir, os.path.expanduser("~"))   # one apply would write' "the experiment flip writes a file other than a project's settings.local.json"
+require $AP '"command": "%s -I %s flip" % (shlex.quote(PYTHON), shlex.quote(os.path.abspath(__file__)))' "the experiment hook runs whatever the characters of a path spell"
+require $AP 'sys.stdin.read(MAX_HOOK_INPUT + 1)' "the flip reads its hook input without bound"
+require $AP 'or c.get("experiment") is not None:' "reconcile closes an experiment, so stop never unsets its key"
+# Every other write in apply is one of its two: the lock file and a folder it makes.
+hits="$(grep -nE 'open\(|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil|write_text|write_bytes|json\.dump\(' $AP | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(os.path.join(tune, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)' | grep -vF '        os.mkdir(path, mode)')"
+[[ -z "$hits" ]] || bad "$AP: writes a file other than through write() (claude_settings.write_json)"
+
+# barograph claude tune trim: the only part of tune that runs claude -p (it spends
+# tokens). Prompts reach it on standard input from memory, never argv or disk; it
+# leaves no session file, writes only inside its own temporary folder, removes it,
+# and runs only for a skill whose saving is WORTH times the check's cost.
+TR=scripts/claude_tune_trim.py
+forbid $TR 'urllib|urlopen|http\.client|socket' "tune trim has no reason to reach the network itself"
+require $TR 'def claude_argv(name):' "a replayed prompt can reach claude's command line, where any process can read it"
+require $TR 'proc.stdin.write(prompt)' "a replayed prompt is not given on standard input"
+require $TR 'return ["claude", "-p", "--no-session-persistence", "--strict-mcp-config", "--tools", "Skill",' "tune trim's replays leave session files, which tune then reads as your own"
+require $TR 'blocks = first_reply(["claude", "-p", "--no-session-persistence", "--strict-mcp-config", "--tools", "",' "tune trim's proposal leaves a session file, which tune then reads as your own"
+require $TR 'shutil.rmtree(trial, ignore_errors=True)' "tune trim leaves a copy of your skill in a temporary folder"
+require $TR 'and b["input"].get("skill") == copy' "the original skill firing counts as the trimmed copy passing"
+require $TR '"worth_it": len(d) > TARGET and saving >= WORTH * check})' "tune trim spends more tokens checking than trimming saves"
+require $TR '    if not yes:' "tune trim spends tokens without --yes"
+require $TR '    name = row["skill"]   # from now on the folder name as listed, never the one given' "a --skill value reaches a path in the trial folder"
+require $TR '    if not NAME.fullmatch(name):' "a skill name with a path in it reaches the trial folder"
+require $TR 'QUIET = {"disableAllHooks": True, "env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}}' "replayed prompts reach your own hooks, or are recorded as your usage"
+require $TR '"--settings", json.dumps(dict(QUIET, skillOverrides={name: "off"}))]' "replays run your hooks, or the original skill stays on"
+require $TR '"--verbose", "--settings", json.dumps(QUIET)], ask, cwd, popen)' "the proposal request runs your own hooks"
+require $TR 'env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"' "replays are recorded as your own usage"
+require $TR 'timer = threading.Timer(TRIAL_TIMEOUT, proc.kill)' "a claude -p that hangs holds tune trim and its processes forever"
+hits="$(grep -nE '(^|[^a-z_])open\(|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil\.(copy|move)|write_text|write_bytes|json\.dump\(' $TR | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'os.makedirs(os.path.join(trial, ".claude", "skills", copy), mode=0o700)' | grep -vF 'with open(os.path.join(trial, ".claude", "skills", copy, "SKILL.md"), "w") as f:' | grep -vF 'f.write("---' | grep -vF 'proc.stdin.write(prompt)')"
+[[ -z "$hits" ]] || bad "$TR: writes outside its trial folder: $hits"
+
+# The status line: Claude Code runs it after each reply with JSON on stdin. It
+# reads no file (the JSON names a transcript), writes nothing, reaches no network,
+# loads none of barograph's modules, and never fails.
+SL=scripts/claude_statusline.py
+forbid $SL 'urllib|urlopen|http\.client|socket|subprocess|netrc' "the status line has no reason to reach the network or run commands"
+forbid $SL 'sys\.path|^import claude_|^from claude_' "the status line loads barograph's modules (and their network code) on every update"
+forbid $SL '(^|[^a-z_])open\(|listdir|scandir|walk\(|glob|pathlib|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil|json\.dump\(' "the status line reads files a crafted transcript_path names, or writes"
+require $SL '    except Exception:   # a status line never fails: Claude Code would show nothing' "a malformed input breaks Claude Code's status row"
+require $SL 'return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None' "true is taken as a number"
+route="$(grep -A3 -E '^ *statusline\)' scripts/claude.sh)"
+[[ -n "$route" ]] || bad "scripts/claude.sh: no statusline route"
+! grep -qE 'settings\.json|claude_settings' <<<"$route" || bad "barograph claude statusline writes Claude Code's settings"
 
 # --- Exporter ------------------------------------------------------------------
 P=exporter/Package.swift

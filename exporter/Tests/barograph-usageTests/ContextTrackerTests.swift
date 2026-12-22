@@ -284,3 +284,26 @@ func shopConversation() -> Conversation {
         #expect(total(second, "claude_tokens_total", [("type", "cacheRead")]) == 2000)   // the earlier requests are not counted again
     }
 }
+
+/// The fixture barograph tune's test reads too (scripts/tests/fixtures/tune-context.jsonl):
+/// both must price one MCP server's list entries and instructions, and another's
+/// loaded definition, the same way. If this changes, change claude-tune-test.py too.
+@Suite struct SharedWithTune {
+    @Test func tuneAndTheTrackerPriceTheFixtureAlike() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("../scripts/tests/fixtures/tune-context.jsonl")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        let usage = ClaudeUsage()
+        let tracker = ContextTracker(usage: usage)
+        for line in text.split(separator: "\n") {
+            let obj = try #require(try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+            tracker.line(obj, file: "p/s1-aaaaaaaa.jsonl", subagent: false, session: "s1-aaaaaaaa", project: "shop",
+                         emit: true, now: 1_800_000_000)
+        }
+        func priced(_ server: String, _ parts: [String]) -> Double {
+            parts.reduce(0) { $0 + total(usage, "claude_tool_priced_tokens_total", [("server", server), ("part", $1)]) }
+        }
+        #expect(abs(priced("docs", ["listing", "instructions"]) - 1551.2619) < 0.01)
+        #expect(abs(priced("shop", ["definition"]) - 654.1925) < 0.01)
+    }
+}

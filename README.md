@@ -212,7 +212,56 @@ barograph claude enable      # then restart open Claude Code sessions
 barograph claude status      # which source is on, and when data last arrived
 barograph claude import      # write past sessions at the times they happened (enable does it once)
 barograph claude disable     # stop, and undo the settings change
+barograph claude tune        # read-only: what to switch off per project, in dollars
+barograph claude tune apply  # show the settings it would write; --yes writes them
+barograph claude tune revert c1 --yes   # undo one change (or --all)
+barograph claude tune experiment start --project shop effortLevel=low --yes
+barograph claude tune experiment stop c2 --keep b --yes
+barograph claude tune trim   # which skill descriptions are worth trimming; --skill NAME --yes checks one
+barograph claude statusline  # the statusLine setting for context, cache time left and a cold turn's re-write
 ```
+
+`tune` reads the session files to find MCP servers, claude.ai connectors and skills
+that ride along in every request of a project without being used there, and the
+setting measured to remove each one. `tune apply` writes those settings into each
+project's `.claude/settings.local.json` (and, with `--everywhere`, into your user
+settings), records what each key held before, and refuses while a Claude Code
+session runs in that project. A week later `tune` checks that newer sessions no
+longer carry what was switched off, and proposes a revert where one still does.
+`tune pin <item>` keeps an item whatever its use.
+
+`tune experiment start` tries a lower effort level or another model in one project:
+at the end of each session a `SessionEnd` hook switches `effortLevel` (or `model`)
+in that project's `.claude/settings.local.json` between its usual value and the one
+you give, so sessions alternate. `tune` then compares the two arms (what each
+session's file says it ran with) on cost per session and on quality signals: tool
+errors, rejected permissions, interruptions, compactions and requests per session.
+It makes no claim before each arm has 10 sessions and the 95% interval of the cost
+difference excludes zero, and suggests the cheaper value only if no signal got
+worse. `tune experiment stop <id>` removes the hook and unsets the setting
+(`--keep a` or `--keep b` keeps one value).
+
+`tune trim` lists the personal skills Claude invokes whose descriptions are long,
+with what trimming each to 250 characters would save and what checking it would
+cost. `tune trim --skill NAME --yes` asks `claude -p` for a shorter description, then
+replays up to five prompts that invoked the skill before, and prompts of sessions
+that never did, against a temporary copy of the skill with that description (the
+original switched off). It prints the proposal only if every earlier prompt still
+invokes it and no other prompt does; you paste it into the skill yourself. It runs
+only when the saving over 30 days is at least ten times the check's cost; prompts
+reach `claude -p` on its standard input and no session file is kept.
+
+`barograph claude statusline` prints a `statusLine` setting to add to
+`~/.claude/settings.json` yourself (barograph never writes it). Claude Code then runs
+`scripts/claude_statusline.py` after each reply, and the status line shows the
+context size and the prompt cache's minutes left, for example
+`context 142k of 1.0M · cache 1h: 37 min left`. Once the cache has gone cold, it shows
+how many tokens the next turn writes to the cache again:
+`cache cold: next turn re-writes 340k tokens`. It costs no tokens, uses only what
+Claude Code passes it, and reads and writes no file. It shows no price: after a
+resume, Claude Code's session cost and the session's requests cover different
+turns, so no rate from them is reliable; `barograph claude tune` prices cache
+lifetimes instead.
 
 barograph gets the numbers from one of two places:
 

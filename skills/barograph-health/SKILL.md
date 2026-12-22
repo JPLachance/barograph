@@ -85,6 +85,46 @@ setting (file, key and value) and what it costs, such as a longer cache lifetime
 pricier writes. Then what is already fine, such as a high cache hit rate. Don't
 paste the raw report.
 
+### What to switch off, per project
+
+```bash
+python3 -I <this skill's folder>/scripts/claude_tune.py --days 30
+```
+
+(`barograph claude tune` runs the same thing.) Use it when someone asks which MCP
+servers, claude.ai connectors, plugins or skills they can turn off, or whether the
+other prompt-cache lifetime would cost less. It reads the session files directly,
+so it works without VictoriaMetrics (figures are then priced tokens, not dollars).
+Per project, it lists what rode along in every request, how often it was used, its
+cost per 30 days and the switch measured to remove it
+(`references/claude-tune.md`), with ready-to-paste settings marked "not applied".
+Relay a project's advice only when it has enough data (the report says when it
+doesn't), and never apply it yourself: `barograph claude tune apply` shows what it
+would write and writes only with `--yes`, which is the person's call. Its section
+"Changes barograph claude tune apply made" checks each applied change against the
+sessions started since: relay a "propose revert" verdict, and the
+`barograph claude tune revert <id>` that undoes it.
+
+Its "Auto-compact window" section is modeled, not exact: relay its figure with the
+assumptions printed beside it (the size after a compaction, and that what a summary drops isn't
+priced), and suggest trying the window for a week (`/autocompact <size>`) and
+reading the report again, rather than presenting the saving as certain.
+
+Its "Experiments" section compares two values of a setting that sessions alternate
+between (`barograph claude tune experiment start`). Report its verdict as it is:
+"measuring" and "no difference yet" mean no claim. A "keep" verdict comes with a
+95% interval; suggest `barograph claude tune experiment stop <id> --keep a|b`, and
+never run it yourself. Suggest an experiment (`effortLevel` one level lower, or a
+cheaper model) for a project with routine sessions and real spend.
+
+`barograph claude tune trim` lists personal skills whose long descriptions are worth
+trimming. Checking one (`--skill NAME --yes`) spends tokens on `claude -p`, so
+suggest it with its printed cost, and never run it with `--yes` yourself.
+
+For someone who keeps coming back to a cold cache (long pauses between turns),
+suggest `barograph claude statusline`: it shows the cache's minutes left and how
+much a cold turn re-writes. It prints a setting for them to add; never add it yourself.
+
 Never change Claude Code's settings yourself, and never touch the
 `CLAUDE_CODE_ENABLE_TELEMETRY` or `OTEL_*` keys, which `barograph claude` manages.
 

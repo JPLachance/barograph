@@ -8,6 +8,22 @@
 #   barograph claude import             write past sessions at the times they happened (enable does it once)
 #   barograph claude disable            stop, and take barograph's keys out of Claude Code's settings
 #   barograph claude status             which source is on, and when data last arrived
+#   barograph claude tune [--days N] [--json]
+#                                       read-only: what to switch off per project, and its worth
+#   barograph claude tune apply [--project LABEL]... [--everywhere] [--yes]
+#                                       write that advice (shows it first; --yes writes it)
+#   barograph claude tune revert (ID | --all) [--yes]
+#                                       undo a change apply made
+#   barograph claude tune pin|unpin ITEM
+#                                       always keep an item, or stop keeping it
+#   barograph claude tune experiment start --project LABEL (effortLevel|model)=VALUE [--yes]
+#                                       switch a setting at each session's end, and compare
+#   barograph claude tune experiment stop ID [--keep a|b] [--yes]
+#                                       end it; unset the setting, or keep one arm's value
+#   barograph claude tune trim [--skill NAME --yes]
+#                                       a shorter skill description, checked by replaying prompts
+#   barograph claude statusline         the statusLine setting that shows context, cache time left
+#                                       and a cold turn's re-write (prints it; you add it)
 #
 # One source per Mac. barograph never takes the export away from another setup:
 # Claude Code sends it to a single destination (see claude_settings.py).
@@ -190,6 +206,22 @@ status() {
   if [[ -n "$age" ]]; then echo "Data:     the agent last reported ${age}s ago"; else echo "Data:     nothing recorded yet"; fi
 }
 
+# Read-only: reads the session files and settings, prints a report, changes nothing.
+tune() {
+  [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+  case "${1:-}" in
+    apply|revert|pin|unpin|experiment)   # the only part of tune that writes (claude_tune_apply.py)
+      BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
+        python3 -I "$BAROGRAPH_HOME/scripts/claude_tune_apply.py" "$@" ;;
+    trim)   # the only part of tune that spends tokens (claude -p), with --yes only
+      shift
+      BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
+        python3 -I "$BAROGRAPH_HOME/scripts/claude_tune_trim.py" "$@" ;;
+    *) BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
+         python3 -I "$BAROGRAPH_HOME/skills/barograph-health/scripts/claude_tune.py" "$@" ;;
+  esac
+}
+
 cmd="${1:-status}"
 [[ $# -gt 0 ]] && shift
 case "$cmd" in
@@ -197,6 +229,10 @@ case "$cmd" in
   import)  import_cmd ;;
   disable) disable ;;
   status)  status ;;
-  -h|--help|help) sed -n '2,10s/^# \{0,1\}//p' "$0" ;;
+  tune)    tune "$@" ;;
+  statusline)   # prints the setting to add; Claude Code runs the script itself
+    [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+    python3 -I "$BAROGRAPH_HOME/scripts/claude_statusline.py" --print-setting ;;
+  -h|--help|help) sed -n '2,26s/^# \{0,1\}//p' "$0" ;;
   *) die "unknown command '$cmd' (try: barograph claude help)" ;;
 esac

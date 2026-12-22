@@ -8,6 +8,61 @@ change is listed under **Changed**.
 
 ## [Unreleased]
 
+### Added
+
+- `barograph claude tune [--days N] [--json]`, read-only: per project, which MCP
+  servers, claude.ai connectors, plugins and skills ride along in every request
+  without being used there, what each costs per 30 days, and the setting measured
+  to remove it (`deniedMcpServers`, `disableClaudeAiConnectors`, `skillOverrides`),
+  as settings to paste, never applied. It also replays each conversation's pauses
+  under a 5-minute and a 1-hour prompt cache. It reads Claude Code's session files
+  directly and prices with each model's rate from VictoriaMetrics, or in priced
+  tokens without it. The skill's new `claude_tune.py` runs it.
+- `barograph claude tune apply [--project LABEL]... [--everywhere] [--yes]` writes
+  that advice into each project's `.claude/settings.local.json` (and your user
+  settings for "off everywhere"), only with `--yes` and never while a Claude Code
+  session runs there or where git would commit the file. Each change and what it
+  replaced goes into `$BAROGRAPH_VAR/tune/changes.json`; `barograph claude tune
+  revert <id>|--all` undoes it, leaving anything changed since as it is. `tune`
+  then checks each change against the sessions started since, and proposes a
+  revert where what was switched off still rides along or was used.
+  `barograph claude tune pin <item>` keeps an item whatever its use.
+- `barograph claude tune` models the auto-compact window: it replays each
+  conversation as if Claude Code had compacted at 100K to 1M tokens, prices each
+  window against what was paid, and suggests the cheapest that keeps the median
+  conversation at one compaction or fewer (`autoCompactWindow`, never applied by
+  `tune apply`). The size a conversation has after a compaction comes from the
+  compactions it sees, or an assumed 40,000 tokens; every assumption is printed
+  beside the figures. It also
+  replays subagents' conversations under both cache lifetimes
+  (`subagentPromptCacheTtl`).
+- `barograph claude tune experiment start --project LABEL effortLevel=VALUE|model=VALUE`
+  alternates a setting by session in one project: a `SessionEnd` hook switches it
+  between the project's usual value and the given one for the next session. `tune`
+  compares the two arms (read from each session's own file) on cost and on quality
+  signals (tool errors, rejected permissions, interruptions, compactions, requests
+  per session), with 95% intervals, and makes no claim before 10 sessions per arm.
+  `tune experiment stop <id> [--keep a|b]` removes the hook and unsets the setting
+  or keeps one value.
+- `barograph claude tune trim [--skill NAME --yes]`: for a personal skill Claude
+  invokes, `claude -p` proposes a description of at most 250 characters, and the
+  proposal is shown only if a trigger check passes: the prompts that invoked the
+  skill before still invoke a copy with the new description, and prompts of
+  sessions that never did don't. It runs only when the saving over 30 days is ten
+  times the check's cost, and never writes your skill.
+- `barograph claude statusline`: prints a Claude Code `statusLine` setting (you add
+  it) for a status line that shows the context size, the prompt cache's minutes
+  left and, once the cache is cold, how many tokens the next turn re-writes. It
+  costs no tokens and reads and writes no file.
+
+### Changed
+
+- `claude_report.py`'s `unused_tools` entries give a `switch` (was `deny`): an MCP
+  server none of whose tools was called goes in `deniedMcpServers`, because a
+  `permissions.deny` rule `mcp__<server>` leaves the server's instructions in every
+  request (measured with Claude Code 2.1.353: `references/claude-tune.md`). The
+  dashboard's advice says the same.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added
