@@ -263,6 +263,19 @@ require $TR 'timer = threading.Timer(TRIAL_TIMEOUT, proc.kill)' "a claude -p tha
 hits="$(grep -nE '(^|[^a-z_])open\(|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil\.(copy|move)|write_text|write_bytes|json\.dump\(' $TR | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'os.makedirs(os.path.join(trial, ".claude", "skills", copy), mode=0o700)' | grep -vF 'with open(os.path.join(trial, ".claude", "skills", copy, "SKILL.md"), "w") as f:' | grep -vF 'f.write("---' | grep -vF 'proc.stdin.write(prompt)')"
 [[ -z "$hits" ]] || bad "$TR: writes outside its trial folder: $hits"
 
+# The status line: Claude Code runs it after each reply with JSON on stdin. It
+# reads no file (the JSON names a transcript), writes nothing, reaches no network,
+# loads none of barograph's modules, and never fails.
+SL=scripts/claude_statusline.py
+forbid $SL 'urllib|urlopen|http\.client|socket|subprocess|netrc' "the status line has no reason to reach the network or run commands"
+forbid $SL 'sys\.path|^import claude_|^from claude_' "the status line loads barograph's modules (and their network code) on every update"
+forbid $SL '(^|[^a-z_])open\(|listdir|scandir|walk\(|glob|pathlib|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil|json\.dump\(' "the status line reads files a crafted transcript_path names, or writes"
+require $SL '    except Exception:   # a status line never fails: Claude Code would show nothing' "a malformed input breaks Claude Code's status row"
+require $SL 'return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None' "true is taken as a number"
+route="$(grep -A3 -E '^ *statusline\)' scripts/claude.sh)"
+[[ -n "$route" ]] || bad "scripts/claude.sh: no statusline route"
+! grep -qE 'settings\.json|claude_settings' <<<"$route" || bad "barograph claude statusline writes Claude Code's settings"
+
 # --- Exporter ------------------------------------------------------------------
 P=exporter/Package.swift
 forbid $P '\.package\(' "third-party Swift dependencies are not allowed (supply chain)"

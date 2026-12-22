@@ -121,6 +121,10 @@ cheaper model) for a project with routine sessions and real spend.
 trimming. Checking one (`--skill NAME --yes`) spends tokens on `claude -p`, so
 suggest it with its printed cost, and never run it with `--yes` yourself.
 
+For someone who keeps coming back to a cold cache (long pauses between turns),
+suggest `barograph claude statusline`: it shows the cache's minutes left and how
+much a cold turn re-writes. It prints a setting for them to add; never add it yourself.
+
 Never change Claude Code's settings yourself, and never touch the
 `CLAUDE_CODE_ENABLE_TELEMETRY` or `OTEL_*` keys, which `barograph claude` manages.
 

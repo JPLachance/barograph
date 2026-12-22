@@ -22,6 +22,8 @@
 #                                       end it; unset the setting, or keep one arm's value
 #   barograph claude tune trim [--skill NAME --yes]
 #                                       a shorter skill description, checked by replaying prompts
+#   barograph claude statusline         the statusLine setting that shows context, cache time left
+#                                       and a cold turn's re-write (prints it; you add it)
 #
 # One source per Mac. barograph never takes the export away from another setup:
 # Claude Code sends it to a single destination (see claude_settings.py).
@@ -228,6 +230,9 @@ case "$cmd" in
   disable) disable ;;
   status)  status ;;
   tune)    tune "$@" ;;
-  -h|--help|help) sed -n '2,24s/^# \{0,1\}//p' "$0" ;;
+  statusline)   # prints the setting to add; Claude Code runs the script itself
+    [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+    python3 -I "$BAROGRAPH_HOME/scripts/claude_statusline.py" --print-setting ;;
+  -h|--help|help) sed -n '2,26s/^# \{0,1\}//p' "$0" ;;
   *) die "unknown command '$cmd' (try: barograph claude help)" ;;
 esac

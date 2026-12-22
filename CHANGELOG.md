@@ -50,6 +50,10 @@ change is listed under **Changed**.
   skill before still invoke a copy with the new description, and prompts of
   sessions that never did don't. It runs only when the saving over 30 days is ten
   times the check's cost, and never writes your skill.
+- `barograph claude statusline`: prints a Claude Code `statusLine` setting (you add
+  it) for a status line that shows the context size, the prompt cache's minutes
+  left and, once the cache is cold, how many tokens the next turn re-writes. It
+  costs no tokens and reads and writes no file.
 
 ### Changed
 

@@ -218,6 +218,7 @@ barograph claude tune revert c1 --yes   # undo one change (or --all)
 barograph claude tune experiment start --project shop effortLevel=low --yes
 barograph claude tune experiment stop c2 --keep b --yes
 barograph claude tune trim   # which skill descriptions are worth trimming; --skill NAME --yes checks one
+barograph claude statusline  # the statusLine setting for context, cache time left and a cold turn's re-write
 ```
 
 `tune` reads the session files to find MCP servers, claude.ai connectors and skills
@@ -249,6 +250,18 @@ original switched off). It prints the proposal only if every earlier prompt stil
 invokes it and no other prompt does; you paste it into the skill yourself. It runs
 only when the saving over 30 days is at least ten times the check's cost; prompts
 reach `claude -p` on its standard input and no session file is kept.
+
+`barograph claude statusline` prints a `statusLine` setting to add to
+`~/.claude/settings.json` yourself (barograph never writes it). Claude Code then runs
+`scripts/claude_statusline.py` after each reply, and the status line shows the
+context size and the prompt cache's minutes left, for example
+`context 142k of 1.0M · cache 1h: 37 min left`. Once the cache has gone cold, it shows
+how many tokens the next turn writes to the cache again:
+`cache cold: next turn re-writes 340k tokens`. It costs no tokens, uses only what
+Claude Code passes it, and reads and writes no file. It shows no price: after a
+resume, Claude Code's session cost and the session's requests cover different
+turns, so no rate from them is reliable; `barograph claude tune` prices cache
+lifetimes instead.
 
 barograph gets the numbers from one of two places:
 

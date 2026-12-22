@@ -56,6 +56,7 @@ step "Claude Code usage report tests" python3 -I scripts/tests/claude-report-tes
 step "barograph claude tune tests" python3 -I scripts/tests/claude-tune-test.py
 step "barograph claude tune apply tests" python3 -I scripts/tests/claude-tune-apply-test.py
 step "barograph claude tune trim tests" python3 -I scripts/tests/claude-tune-trim-test.py
+step "barograph claude status line tests" python3 -I scripts/tests/claude-statusline-test.py
 step "Python scripts under macOS's own python3 (3.9)" scripts/tests/python-compat.sh /usr/bin/python3
 step "Shellcheck" lint
 step "Dashboards are up to date" dashboards
