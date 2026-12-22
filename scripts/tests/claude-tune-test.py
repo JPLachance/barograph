@@ -579,7 +579,8 @@ class Tune(unittest.TestCase):
         argv = sys.argv
         sys.argv = ["claude_tune.py", "--days", "30", "--json"]
         real_build = ct.build
-        ct.build = lambda days: real_build(days, now=NOW, claude_dir=self.f.claude, home=HOME, rates=DOWN)
+        ct.build = lambda days, state=None: real_build(days, now=NOW, claude_dir=self.f.claude, home=HOME, rates=DOWN,
+                                                       state=state)
         try:
             with contextlib.redirect_stdout(out):
                 self.assertEqual(ct.main(), 0)

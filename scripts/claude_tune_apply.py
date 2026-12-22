@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""barograph claude tune apply, revert, pin and unpin: the only part of barograph
+tune that changes anything.
+
+  claude_tune_apply.py apply [--project LABEL]... [--everywhere] [--days N] [--yes]
+  claude_tune_apply.py revert (ID | --all) [--yes]
+  claude_tune_apply.py pin ITEM
+  claude_tune_apply.py unpin ITEM
+
+apply writes the settings barograph claude tune recommends (claude_tune.py, which
+stays read-only): a project's into its .claude/settings.local.json, "off
+everywhere" into settings.json in Claude Code's folder. Without --yes it only
+prints what it would change. Every change goes into one record,
+$BAROGRAPH_VAR/tune/changes.json, before the settings file is written, with what
+each key held before; revert undoes a change from it. Whether a change is in effect
+is read from the settings file each time, never stored, so a crash between the two
+writes leaves a record of a change that is simply not in effect.
+
+What it refuses (and says why):
+- a project with a Claude Code session running in it, and "off everywhere" while
+  any session runs: a session keeps the tools it started with, and changing them
+  under it rebuilds its whole cache;
+- a settings file or .claude folder that is a link, another account's, or not a
+  JSON object (claude_settings.load_object), and a file that changed while it was
+  being updated (claude_settings.write_json);
+- a project outside your home folder, or whose session files name another folder;
+- a project in a git work tree that does not ignore .claude/settings.local.json:
+  the file would be committed;
+- a record it cannot read: it never overwrites what it doesn't understand.
+
+revert removes the entries apply added and restores the values it replaced, but
+only where a value is still the one apply wrote: anything changed since is left as
+it is and listed. Pinned items are never switched off.
+
+Standard library only; run it with python3 -I. Exit status: 0 done (or nothing to
+do), 1 error, 2 usage, 3 refused for some target (the others were done).
+"""
+import argparse
+import fcntl
+import json
+import os
+import stat
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "skills", "barograph-health", "scripts"))
+import claude_settings as cs  # noqa: E402
+import claude_tune as ct  # noqa: E402
+
+# The only files apply and revert write.
+TARGETS = ("settings.local.json", "settings.json", "changes.json")
+RECENT = 300   # a session file written in the last 5 minutes: a session may be running
+VERSION = 1
+
+
+class Refused(cs.Refused):
+    pass
+
+
+# --- Files ------------------------------------------------------------------------------------
+
+def write(path, data, expect):
+    if os.path.basename(path) not in TARGETS:
+        raise Refused("%s is not a file barograph claude tune writes" % path)
+    cs.write_json(path, data, expect)
+
+
+def own_dir(path, create, mode):
+    """A folder this account owns that is not a link; made (mode) if create and missing."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        if not create:
+            raise Refused("%s does not exist" % path)
+        os.mkdir(path, mode)
+        st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        raise Refused("%s is a link or not a folder" % path)
+    if st.st_uid != os.geteuid():
+        raise Refused("%s belongs to another account" % path)
+    return path
+
+
+class Record(object):
+    """$BAROGRAPH_VAR/tune/changes.json. A run that writes holds an exclusive lock on
+    tune/lock for its whole length; a dry run reads it and creates nothing."""
+
+    def __init__(self, var, writing):
+        self.var, self.writing, self.fd = str(var), writing, None
+        self.path = ct.state_path(var)
+
+    def __enter__(self):
+        tune = os.path.join(self.var, "tune")
+        if self.writing:
+            own_dir(self.var, False, 0o700)
+            own_dir(tune, True, 0o700)
+            fd = os.open(os.path.join(tune, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                raise Refused("another barograph claude tune apply, revert or pin is running")
+            self.fd = fd
+        elif os.path.lexists(tune):
+            own_dir(tune, False, 0o700)
+        self.seen = cs.file_state(self.path)
+        data = cs.load_object(self.path)
+        if not data:
+            data = {"version": VERSION, "changes": [], "pins": []}
+        if data.get("version") != VERSION or not isinstance(data.get("changes"), list) \
+                or not isinstance(data.get("pins"), list):
+            raise Refused("%s is not a record this version understands: move it away to start a new one" % self.path)
+        self.data = data
+        return self
+
+    def save(self):
+        if not self.writing:
+            raise Refused("a dry run writes nothing")
+        write(self.path, self.data, self.seen)
+        self.seen = cs.file_state(self.path)
+
+    def __exit__(self, *exc):
+        if self.fd is not None:
+            os.close(self.fd)
+        return False
+
+
+# --- Where a change may land ----------------------------------------------------------------------
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True   # someone else's process: alive
+    return True
+
+
+def running_here(claude_dir, folder, cwd, now):
+    """Why a Claude Code session may be running in this project (or, with folder
+    None, anywhere), or None. Claude Code lists its sessions in sessions/<pid>.json;
+    a session file written in the last few minutes counts too, in case it doesn't."""
+    sessions = os.path.join(claude_dir, "sessions")
+    for n in ct.list_dir(sessions):
+        s = ct.read_json(os.path.join(sessions, n)) if n.endswith(".json") else None
+        pid = s.get("pid") if s else None
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 or not alive(pid):
+            continue
+        if folder is None or (isinstance(s.get("cwd"), str) and os.path.realpath(s["cwd"]) == os.path.realpath(cwd)):
+            return "a Claude Code session (process %d) is running%s" % (pid, " here" if folder else "")
+    root = os.path.join(claude_dir, "projects")
+    for f in ct.list_dir(root) if folder is None else [folder]:
+        for path in [os.path.join(root, f, n) for n in ct.list_dir(os.path.join(root, f)) if n.endswith(".jsonl")]:
+            try:
+                if os.lstat(path).st_mtime > now - RECENT:
+                    return "a session wrote its file in the last %d minutes" % (RECENT // 60)
+            except OSError:
+                continue
+    return None
+
+
+def ignored_by_git(cwd):
+    """True unless cwd is in a git work tree that would commit .claude/settings.local.json.
+    core.fsmonitor is off: a repository's own config must not run a program here."""
+    git = ["git", "-c", "core.fsmonitor=false", "-C", cwd]
+    try:
+        inside = subprocess.run(git + ["rev-parse", "--is-inside-work-tree"], capture_output=True, text=True,
+                                timeout=10, check=False)
+        if inside.returncode != 0 or inside.stdout.strip() != "true":
+            return True
+        r = subprocess.run(git + ["check-ignore", "-q", ".claude/settings.local.json"], capture_output=True,
+                           timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return True   # no git: nothing commits the file
+    return r.returncode == 0
+
+
+def project_file(entry, home, create):
+    """<project>/.claude/settings.local.json for a report entry (paths=True); create
+    makes its .claude folder when missing (never on a dry run)."""
+    cwd, folder = entry.get("cwd"), entry.get("folder")
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or not isinstance(folder, str):
+        raise Refused("its session files name no project folder")
+    if ct.folder_name(cwd) != folder:
+        raise Refused("its session files name another folder (%s)" % cwd)
+    real, home_real = os.path.realpath(cwd), os.path.realpath(home)
+    if not real.startswith(home_real + os.sep):
+        raise Refused("%s is not inside your home folder" % cwd)
+    own_dir(cwd, False, 0o755)
+    if not ignored_by_git(cwd):
+        raise Refused("git does not ignore %s/.claude/settings.local.json, so it would be committed: "
+                      "add it to .gitignore first" % cwd)
+    claude = os.path.join(cwd, ".claude")
+    if create or os.path.lexists(claude):
+        own_dir(claude, create, 0o755)
+    return os.path.join(claude, "settings.local.json")
+
+
+# --- Changes ------------------------------------------------------------------------------------
+
+def ops_for(data, settings):
+    """The changes that bring settings into data, as ops: entries added to a list, or
+    values set (with what they replaced). Nothing already in effect."""
+    ops = []
+    for key, value in sorted(settings.items()):
+        current = data.get(key)
+        if isinstance(value, list):
+            if key in data and not isinstance(current, list):
+                raise Refused("%s is not a list in this file" % key)
+            for x in value:
+                op = {"key": key, "add": x, "created": key not in data}
+                if not ct.in_effect(data, op) and not any(ct.same(o.get("add"), x) for o in ops if o["key"] == key):
+                    ops.append(op)
+        elif isinstance(value, dict):
+            if key in data and not isinstance(current, dict):
+                raise Refused("%s is not an object in this file" % key)
+            for name, v in sorted(value.items()):
+                op = {"key": key, "name": name, "after": v, "created": key not in data}
+                if isinstance(current, dict) and name in current:
+                    op.update(had=True, before=current[name])
+                else:
+                    op.update(had=False)
+                if not ct.in_effect(data, op):
+                    ops.append(op)
+        else:
+            op = {"key": key, "after": value, "had": key in data, "before": current}
+            if not ct.in_effect(data, op):
+                ops.append(op)
+    return ops
+
+
+def with_ops(data, ops):
+    data = json.loads(json.dumps(data))
+    for op in ops:
+        if "add" in op:
+            data.setdefault(op["key"], []).append(op["add"])
+        elif "name" in op:
+            data.setdefault(op["key"], {})[op["name"]] = op["after"]
+        else:
+            data[op["key"]] = op["after"]
+    return data
+
+
+def undo(data, ops):
+    """data without ops, and the ops left because their value changed since."""
+    data, left = json.loads(json.dumps(data)), []
+    for op in ops:
+        key, current = op["key"], data.get(op["key"])
+        if "add" in op:
+            if isinstance(current, list):
+                data[key] = [x for x in current if not ct.same(x, op["add"])]
+                if not data[key] and op.get("created"):
+                    del data[key]
+            continue
+        if not ct.in_effect(data, op):
+            if (op["name"] in current if "name" in op and isinstance(current, dict) else "name" not in op and key in data):
+                left.append(op)   # someone set another value since: theirs now
+            continue   # or it is gone already: nothing to undo
+        if "name" in op:
+            if op.get("had"):
+                current[op["name"]] = op.get("before")
+            else:
+                del current[op["name"]]
+                if not current and op.get("created"):
+                    del data[key]
+        elif op.get("had"):
+            data[key] = op.get("before")
+        else:
+            del data[key]
+    return data, left
+
+
+def describe(op):
+    if "add" in op:
+        return "%s += %s" % (op["key"], json.dumps(op["add"], sort_keys=True))
+    if "name" in op:
+        return "%s.%s = %s" % (op["key"], op["name"], json.dumps(op["after"]))
+    return "%s = %s" % (op["key"], json.dumps(op["after"]))
+
+
+def plan(rep, projects, everywhere):
+    """[(scope, report entry, settings, items)] that apply would act on."""
+    out = []
+    labels = set(projects or ())
+    for p in rep["projects"]:
+        if (projects is None or p["project"] in labels) and p.get("settings_not_applied"):
+            items = [x for x in p["items"] if x.get("applies")]
+            out.append(("project", p, p["settings_not_applied"], items))
+        labels.discard(p["project"])
+    if everywhere and rep["everywhere"].get("settings_not_applied"):
+        items = [x for x in rep["everywhere"]["items"] if x.get("applies")]
+        out.append(("everywhere", None, rep["everywhere"]["settings_not_applied"], items))
+    return out, sorted(labels)
+
+
+def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rates=None, say=print):
+    now = time.time() if now is None else now
+    claude_dir = cs.claude_folder(claude_dir)
+    refused = 0
+    with Record(var, yes) as rec:
+        rep = ct.build(days, now=now, claude_dir=claude_dir, home=home, rates=rates, state=rec.data, paths=True)
+        todo, unknown = plan(rep, projects, everywhere)
+        for label in unknown:
+            say("%s: no project by that name in the report, or no advice for it" % label)
+            refused += 1
+        if not todo:
+            say("Nothing to apply.")
+        for scope, entry, settings, items in todo:
+            name = entry["project"] if entry else "everywhere (your user settings)"
+            try:
+                if entry:
+                    path = project_file(entry, home, yes)
+                    busy = running_here(claude_dir, entry["folder"], entry["cwd"], now)
+                else:
+                    path = os.path.join(claude_dir, "settings.json")
+                    busy = running_here(claude_dir, None, None, now)
+                if busy:
+                    raise Refused(busy + ": run apply again when it has ended")
+                seen = cs.file_state(path)
+                data = cs.load_object(path)
+                ops = ops_for(data, settings)
+            except cs.Refused as e:
+                say("%s: refused, %s" % (name, e))
+                refused += 1
+                continue
+            if not ops:
+                say("%s: already applied" % name)
+                continue
+            say("%s: %s %s" % (name, "changing" if yes else "would change", path))
+            for op in ops:
+                say("    " + describe(op))
+            if not yes:
+                continue
+            change = {"id": "c%d" % (1 + max([int(c["id"][1:]) for c in rec.data["changes"]
+                                                if isinstance(c.get("id"), str) and c["id"][1:].isdigit()] or [0])),
+                      "applied": now, "scope": scope, "project": entry["project"] if entry else None,
+                      "folder": entry["folder"] if entry else None, "file": path, "ops": ops, "unit": rep["unit"],
+                      "items": [{"item": x["item"], "kind": x["kind"], "per_request": x["per_request"]} for x in items],
+                      "predicted_per_30_days": entry["saving_per_30_days"] if entry else sum(x["per_30_days"] for x in items),
+                      "reverted": None}
+            rec.data["changes"].append(change)
+            rec.save()   # the record first: a crash after it leaves a change that is not in effect
+            try:
+                write(path, with_ops(data, ops), seen)
+            except (cs.Refused, OSError) as e:
+                rec.data["changes"].remove(change)
+                rec.save()
+                say("%s: refused, %s" % (name, e))
+                refused += 1
+                continue
+            say("    done: change %s. Undo it with barograph claude tune revert %s" % (change["id"], change["id"]))
+        if todo and not yes:
+            say("Nothing was changed. Run it again with --yes to apply.")
+    return 3 if refused else 0
+
+
+def revert(claude_dir, var, which, yes, say=print):
+    refused = 0
+    with Record(var, yes) as rec:
+        changes = [c for c in rec.data["changes"] if c.get("reverted") is None and (which is None or c.get("id") == which)]
+        if not changes:
+            say("Nothing to revert%s." % ("" if which is None else " by that id"))
+            return 0 if which is None else 3
+        for c in reversed(changes):
+            path = c.get("file")
+            try:
+                if not isinstance(path, str) or os.path.basename(path) not in TARGETS:
+                    raise Refused("the record names no settings file for it")
+                seen = cs.file_state(path)
+                data = cs.load_object(path)
+                new, left = undo(data, [op for op in c.get("ops") or [] if isinstance(op, dict)])
+            except cs.Refused as e:
+                say("%s: refused, %s" % (c.get("id"), e))
+                refused += 1
+                continue
+            say("%s: %s %s" % (c["id"], "reverting" if yes else "would revert", path))
+            for op in left:
+                say("    left as it is (changed since): " + describe(op))
+            if not yes:
+                continue
+            if new != data:
+                try:
+                    write(path, new, seen)
+                except (cs.Refused, OSError) as e:
+                    say("%s: refused, %s" % (c["id"], e))
+                    refused += 1
+                    continue
+            c["reverted"] = time.time()   # after the settings: a crash before this is redone harmlessly
+            if left:
+                c["left"] = [describe(op) for op in left]
+            rec.save()
+            say("    done")
+        if not yes:
+            say("Nothing was changed. Run it again with --yes to revert.")
+    return 3 if refused else 0
+
+
+def pin(var, item, on, say=print):
+    with Record(var, True) as rec:
+        pins = [p for p in rec.data["pins"] if not (isinstance(p, dict) and p.get("item") == item)]
+        if on:
+            pins.append({"item": item, "since": time.time()})
+        rec.data["pins"] = pins
+        rec.save()
+    say("%s %s: barograph claude tune %s." % ("Pinned" if on else "Unpinned", item,
+                                                "always keeps it" if on else "may advise switching it off again"))
+    return 0
+
+
+def main():
+    p = argparse.ArgumentParser(description="Apply or revert what barograph claude tune recommends.")
+    sub = p.add_subparsers(dest="cmd")
+    a = sub.add_parser("apply")
+    a.add_argument("--project", action="append", help="a project label from the report (repeatable); default: every project")
+    a.add_argument("--everywhere", action="store_true", help="also apply the off-everywhere settings to your user settings")
+    a.add_argument("--days", type=int, default=30)
+    a.add_argument("--yes", action="store_true", help="write; without it, only show what would change")
+    r = sub.add_parser("revert")
+    r.add_argument("id", nargs="?")
+    r.add_argument("--all", action="store_true")
+    r.add_argument("--yes", action="store_true")
+    for name in ("pin", "unpin"):
+        sub.add_parser(name).add_argument("item")
+    args = p.parse_args()
+    claude_dir = ct.claude_report.claude_dir()
+    try:
+        var = ct.claude_report.locate()["var"]
+        if args.cmd == "apply":
+            if not 1 <= args.days <= 400:
+                p.error("--days must be between 1 and 400")
+            return apply(claude_dir, os.path.expanduser("~"), var, args.days, args.project, args.everywhere, args.yes)
+        if args.cmd == "revert":
+            if bool(args.id) == args.all:
+                p.error("give a change id, or --all")
+            return revert(claude_dir, var, args.id, args.yes)
+        if args.cmd in ("pin", "unpin"):
+            if not args.item or len(args.item) > ct.MAX_LABEL:
+                p.error("give an item name from the report")
+            return pin(var, args.item, args.cmd == "pin")
+        p.print_help()
+        return 2
+    except cs.Refused as e:
+        print("barograph claude tune: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

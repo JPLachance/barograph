@@ -10,6 +10,12 @@
 #   barograph claude status             which source is on, and when data last arrived
 #   barograph claude tune [--days N] [--json]
 #                                       read-only: what to switch off per project, and its worth
+#   barograph claude tune apply [--project LABEL]... [--everywhere] [--yes]
+#                                       write that advice (shows it first; --yes writes it)
+#   barograph claude tune revert (ID | --all) [--yes]
+#                                       undo a change apply made
+#   barograph claude tune pin|unpin ITEM
+#                                       always keep an item, or stop keeping it
 #
 # One source per Mac. barograph never takes the export away from another setup:
 # Claude Code sends it to a single destination (see claude_settings.py).
@@ -195,7 +201,13 @@ status() {
 # Read-only: reads the session files and settings, prints a report, changes nothing.
 tune() {
   [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
-  BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" python3 -I "$BAROGRAPH_HOME/skills/barograph-health/scripts/claude_tune.py" "$@"
+  case "${1:-}" in
+    apply|revert|pin|unpin)   # the only part of tune that writes (claude_tune_apply.py)
+      BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
+        python3 -I "$BAROGRAPH_HOME/scripts/claude_tune_apply.py" "$@" ;;
+    *) BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
+         python3 -I "$BAROGRAPH_HOME/skills/barograph-health/scripts/claude_tune.py" "$@" ;;
+  esac
 }
 
 cmd="${1:-status}"
@@ -206,6 +218,6 @@ case "$cmd" in
   disable) disable ;;
   status)  status ;;
   tune)    tune "$@" ;;
-  -h|--help|help) sed -n '2,12s/^# \{0,1\}//p' "$0" ;;
+  -h|--help|help) sed -n '2,18s/^# \{0,1\}//p' "$0" ;;
   *) die "unknown command '$cmd' (try: barograph claude help)" ;;
 esac

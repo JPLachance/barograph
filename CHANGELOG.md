@@ -18,6 +18,15 @@ change is listed under **Changed**.
   under a 5-minute and a 1-hour prompt cache. It reads Claude Code's session files
   directly and prices with each model's rate from VictoriaMetrics, or in priced
   tokens without it. The skill's new `claude_tune.py` runs it.
+- `barograph claude tune apply [--project LABEL]... [--everywhere] [--yes]` writes
+  that advice into each project's `.claude/settings.local.json` (and your user
+  settings for "off everywhere"), only with `--yes` and never while a Claude Code
+  session runs there or where git would commit the file. Each change and what it
+  replaced goes into `$BAROGRAPH_VAR/tune/changes.json`; `barograph claude tune
+  revert <id>|--all` undoes it, leaving anything changed since as it is. `tune`
+  then checks each change against the sessions started since, and proposes a
+  revert where what was switched off still rides along or was used.
+  `barograph claude tune pin <item>` keeps an item whatever its use.
 
 ### Changed
 

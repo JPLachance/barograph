@@ -1,0 +1,419 @@
+#!/usr/bin/env python3
+"""Tests for barograph claude tune apply, revert and pin (scripts/claude_tune_apply.py):
+one per invariant of its design note, with a failure injected at each write.
+
+Run: python3 -I scripts/tests/claude-tune-apply-test.py
+"""
+import contextlib
+import fcntl
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "skills", "barograph-health", "scripts"))
+import claude_settings as cs  # noqa: E402
+import claude_tune as ct  # noqa: E402
+import claude_tune_apply as ap  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("tune_test", os.path.join(HERE, "claude-tune-test.py"))
+tt = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(tt)
+Session = tt.Session
+RATES = tt.RATES
+NOW = time.time()
+DAY = 86400.0
+
+
+class Env(object):
+    """A home folder with a Claude folder, barograph's var folder and one project."""
+
+    def __init__(self):
+        self.home = os.path.realpath(tempfile.mkdtemp())
+        self.claude = os.path.join(self.home, ".claude")
+        self.var = os.path.join(self.home, "var")
+        self.cwd = os.path.join(self.home, "shop")
+        for d in (self.claude, os.path.join(self.claude, "projects"), os.path.join(self.claude, "skills", "notes"),
+                  self.var, self.cwd):
+            os.makedirs(d)
+        os.chmod(self.var, 0o700)
+        self.folder = ct.folder_name(self.cwd)
+        self.n = 0
+
+    def sessions(self, count=10, days=20, cwd=None, start=None, content=None, servers=("docs", "claude.ai Gmail"),
+                 skills=("notes", "kit:lint", "simplify")):
+        cwd = cwd or self.cwd
+        start = NOW - days * DAY if start is None else start
+        for i in range(count):
+            self.n += 1
+            s = Session("s%03d" % self.n, start + i * (days * DAY - 7200) / max(1, count - 1), cwd=cwd)
+            s.setup(servers=servers, skills=skills)
+            s.request("r%03d" % self.n, content=content if i == 0 else None)
+            path = os.path.join(self.claude, "projects", ct.folder_name(cwd), s.sid + ".jsonl")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(s.text())
+            t = min(NOW - 3600, s.t)
+            os.utime(path, (t, t))
+
+    @property
+    def local(self):
+        return os.path.join(self.cwd, ".claude", "settings.local.json")
+
+    def read(self, path):
+        with open(path) as f:
+            return json.load(f)
+
+    def put(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(data, f)
+
+    def record(self):
+        p = os.path.join(self.var, "tune", "changes.json")
+        return self.read(p) if os.path.exists(p) else None
+
+    def apply(self, yes=True, projects=None, everywhere=False, now=NOW):
+        out = []
+        rc = ap.apply(self.claude, self.home, self.var, 30, projects, everywhere, yes, now=now, rates=RATES, say=out.append)
+        return rc, "\n".join(out)
+
+    def revert(self, which=None, yes=True):
+        out = []
+        rc = ap.revert(self.claude, self.var, which, yes, say=out.append)
+        return rc, "\n".join(out)
+
+    def report(self, now=NOW):
+        return ct.build(30, now=now, claude_dir=self.claude, home=self.home, rates=RATES,
+                        state=ct.read_json(ct.state_path(self.var)))
+
+
+def snapshot(root):
+    out = {}
+    for d, dirs, files in os.walk(root):
+        for n in dirs + files:
+            st = os.lstat(os.path.join(d, n))
+            out[os.path.join(d, n)] = (st.st_size, st.st_mtime_ns, st.st_mode)
+    return out
+
+
+class Apply(unittest.TestCase):
+    def setUp(self):
+        self.e = Env()
+        self.e.sessions()
+        self.home_env = os.environ.get("HOME")
+        os.environ["HOME"] = self.e.home   # claude_settings.claude_folder: inside your home folder
+
+    def tearDown(self):
+        os.environ["HOME"] = self.home_env
+        shutil.rmtree(self.e.home, ignore_errors=True)
+
+    def test_without_yes_nothing_is_written(self):
+        before = snapshot(self.e.home)
+        rc, out = self.e.apply(yes=False)
+        self.assertEqual(rc, 0)
+        self.assertIn("would change", out)
+        self.assertIn('deniedMcpServers += {"serverName": "docs"}', out)
+        self.assertIn("Nothing was changed", out)
+        self.assertEqual(snapshot(self.e.home), before)
+
+    def test_apply_writes_the_advice_records_it_and_is_idempotent(self):
+        self.e.put(self.e.local, {"permissions": {"allow": ["Bash(ls)"]}, "deniedMcpServers": [{"serverName": "old"}]})
+        rc, out = self.e.apply()
+        self.assertEqual(rc, 0, out)
+        data = self.e.read(self.e.local)
+        self.assertEqual(data["permissions"], {"allow": ["Bash(ls)"]})
+        self.assertEqual(data["deniedMcpServers"], [{"serverName": "old"}, {"serverName": "docs"}])
+        self.assertIs(data["disableClaudeAiConnectors"], True)
+        self.assertEqual(data["skillOverrides"], {"notes": "off"})
+        rec = self.e.record()
+        self.assertEqual([c["id"] for c in rec["changes"]], ["c1"])
+        self.assertEqual(rec["changes"][0]["project"], "shop")
+        self.assertEqual(oct(os.stat(self.e.local).st_mode & 0o777), "0o600")
+        self.assertEqual(oct(os.stat(os.path.join(self.e.var, "tune")).st_mode & 0o777), "0o700")
+        rc, out = self.e.apply()
+        self.assertIn("already applied", out)
+        self.assertEqual(len(self.e.record()["changes"]), 1)
+
+    def test_revert_restores_the_file_and_keeps_what_others_changed_since(self):
+        original = {"permissions": {"allow": ["Bash(ls)"]}, "skillOverrides": {"other": "off"}}
+        self.e.put(self.e.local, original)
+        self.e.apply()
+        rc, out = self.e.revert("c1")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.e.read(self.e.local), original)
+        self.assertIsNotNone(self.e.record()["changes"][0]["reverted"])
+        self.assertEqual(self.e.revert("c1")[0], 3)   # nothing left to revert by that id
+        # Changed since: notes set to name-only by hand, and another server denied.
+        self.e.apply()
+        data = self.e.read(self.e.local)
+        data["skillOverrides"]["notes"] = "name-only"
+        data["deniedMcpServers"].append({"serverName": "mine"})
+        self.e.put(self.e.local, data)
+        rc, out = self.e.revert("c2")
+        self.assertIn("left as it is (changed since): skillOverrides.notes", out)
+        data = self.e.read(self.e.local)
+        self.assertEqual(data["skillOverrides"], {"other": "off", "notes": "name-only"})
+        self.assertEqual(data["deniedMcpServers"], [{"serverName": "mine"}])
+        self.assertNotIn("disableClaudeAiConnectors", data)
+
+    def test_a_crash_between_the_record_and_the_settings_is_harmless(self):
+        real = cs.write_json
+        calls = []
+
+        def crash(path, data, expect):
+            calls.append(path)
+            if path.endswith("settings.local.json"):
+                raise KeyboardInterrupt   # killed between the two writes
+            real(path, data, expect)
+        cs.write_json = crash
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                self.e.apply()
+        finally:
+            cs.write_json = real
+        self.assertFalse(os.path.exists(self.e.local))
+        self.assertEqual(len(self.e.record()["changes"]), 1)   # recorded, never written
+        c = self.e.report()["changes"][0]
+        self.assertEqual((c["in_effect"], c["verdict"][:14]), ("no", "not in effect:"))
+        rc, out = self.e.revert("c1")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(os.path.exists(self.e.local))   # nothing to undo, nothing written
+        self.assertEqual(self.e.apply()[0], 0)   # and apply works again
+        self.assertTrue(self.e.read(self.e.local)["disableClaudeAiConnectors"])
+
+    def test_a_failed_settings_write_takes_the_change_out_of_the_record(self):
+        real = cs.load_object
+
+        def concurrent(path, must_exist=False):
+            data = real(path, must_exist)
+            if path.endswith("settings.local.json"):
+                self.e.put(path, {"model": "theirs"})   # Claude Code writes while apply checks
+            return data
+        self.e.put(self.e.local, {})
+        cs.load_object = concurrent
+        try:
+            rc, out = self.e.apply()
+        finally:
+            cs.load_object = real
+        self.assertEqual(rc, 3)
+        self.assertIn("changed while barograph was updating it", out)
+        self.assertEqual(self.e.read(self.e.local), {"model": "theirs"})
+        self.assertEqual(self.e.record()["changes"], [])
+
+    def test_a_crash_after_revert_wrote_the_settings_is_redone_harmlessly(self):
+        self.e.apply()
+        real = ap.Record.save
+        ap.Record.save = lambda rec: (_ for _ in ()).throw(KeyboardInterrupt())
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                self.e.revert("c1")
+        finally:
+            ap.Record.save = real
+        self.assertEqual(self.e.read(self.e.local), {})
+        self.assertIsNone(self.e.record()["changes"][0]["reverted"])
+        rc, out = self.e.revert("c1")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.e.read(self.e.local), {})
+        self.assertIsNotNone(self.e.record()["changes"][0]["reverted"])
+
+    def test_links_and_other_files_are_refused(self):
+        elsewhere = os.path.join(self.e.home, "dotfiles.json")
+        self.e.put(elsewhere, {})
+        os.makedirs(os.path.join(self.e.cwd, ".claude"))
+        os.symlink(elsewhere, self.e.local)
+        rc, out = self.e.apply()
+        self.assertEqual(rc, 3)
+        self.assertIn("is a link", out)
+        self.assertEqual(self.e.read(elsewhere), {})
+        os.remove(self.e.local)
+        os.rmdir(os.path.join(self.e.cwd, ".claude"))
+        os.symlink(self.e.home, os.path.join(self.e.cwd, ".claude"))
+        rc, out = self.e.apply()
+        self.assertIn("is a link or not a folder", out)
+        with self.assertRaises(ap.Refused):
+            ap.write(os.path.join(self.e.home, ".claude.json"), {}, None)
+
+    def test_a_project_git_would_commit_the_file_in_is_refused(self):
+        def git(*args):
+            subprocess.run(["git", "-C", self.e.cwd] + list(args), check=True, capture_output=True)
+        git("init", "-q")
+        ran = os.path.join(self.e.home, "fsmonitor-ran")
+        hook = os.path.join(self.e.home, "monitor.sh")
+        with open(hook, "w") as f:
+            f.write("#!/bin/sh\ntouch %s\n" % ran)
+        os.chmod(hook, 0o755)
+        git("config", "core.fsmonitor", hook)
+        rc, out = self.e.apply()
+        self.assertEqual(rc, 3)
+        self.assertIn("git does not ignore", out)
+        self.assertFalse(os.path.exists(self.e.local))
+        self.assertFalse(os.path.exists(ran))   # the repository's own config ran nothing
+        with open(os.path.join(self.e.cwd, ".gitignore"), "w") as f:
+            f.write(".claude/settings.local.json\n")
+        self.assertEqual(self.e.apply()[0], 0)
+        self.assertTrue(os.path.exists(self.e.local))
+
+    def test_a_running_session_blocks_its_project_and_everywhere(self):
+        reg = os.path.join(self.e.claude, "sessions")
+        os.makedirs(reg)
+        self.e.put(os.path.join(reg, "1.json"), {"pid": os.getpid(), "cwd": self.e.cwd})
+        rc, out = self.e.apply()
+        self.assertEqual(rc, 3)
+        self.assertIn("is running here", out)
+        self.assertFalse(os.path.exists(self.e.local))
+        self.e.put(os.path.join(reg, "1.json"), {"pid": 2 ** 22 + 12345, "cwd": self.e.cwd})   # ended
+        self.e.put(os.path.join(reg, "2.json"), {"pid": True, "cwd": self.e.cwd})   # true is not a pid
+        self.assertIsNone(ap.running_here(self.e.claude, self.e.folder, self.e.cwd, NOW))
+        # Another project's session: not here, but "off everywhere" waits for it.
+        self.e.put(os.path.join(reg, "3.json"), {"pid": os.getpid(), "cwd": self.e.home})
+        self.assertIsNone(ap.running_here(self.e.claude, self.e.folder, self.e.cwd, NOW))
+        self.assertIn("is running", ap.running_here(self.e.claude, None, None, NOW))
+        os.remove(os.path.join(reg, "3.json"))
+        # A session file written a minute ago counts, whatever the list says.
+        path = os.path.join(self.e.claude, "projects", self.e.folder, "s001.jsonl")
+        os.utime(path, (NOW - 60, NOW - 60))
+        self.assertIn("last 5 minutes", ap.running_here(self.e.claude, self.e.folder, self.e.cwd, NOW))
+
+    def test_a_project_outside_home_or_named_by_another_folder_is_refused(self):
+        rep = self.e.report()
+        entry = dict([p for p in ct.build(30, now=NOW, claude_dir=self.e.claude, home=self.e.home, rates=RATES,
+                                           paths=True)["projects"] if p["project"] == "shop"][0])
+        self.assertEqual(rep["projects"][0]["project"], "shop")
+        self.assertNotIn("cwd", rep["projects"][0])   # the report itself shows labels only
+        outside = os.path.realpath(tempfile.mkdtemp())
+        try:
+            with self.assertRaises(ap.Refused) as e:
+                ap.project_file(dict(entry, cwd=outside, folder=ct.folder_name(outside)), self.e.home, False)
+            self.assertIn("not inside your home folder", str(e.exception))
+        finally:
+            shutil.rmtree(outside)
+        with self.assertRaises(ap.Refused) as e:
+            ap.project_file(dict(entry, cwd=self.e.home + "/other"), self.e.home, False)
+        self.assertIn("another folder", str(e.exception))
+
+    def test_another_run_holding_the_lock_is_refused(self):
+        os.makedirs(os.path.join(self.e.var, "tune"), mode=0o700)
+        fd = os.open(os.path.join(self.e.var, "tune", "lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            with self.assertRaises(ap.Refused) as e:
+                self.e.apply()
+            self.assertIn("is running", str(e.exception))
+        finally:
+            os.close(fd)
+        self.assertFalse(os.path.exists(self.e.local))
+
+    def test_a_record_it_does_not_understand_is_never_overwritten(self):
+        os.makedirs(os.path.join(self.e.var, "tune"), mode=0o700)
+        path = os.path.join(self.e.var, "tune", "changes.json")
+        for text in ("{not json", '{"version": 2, "changes": [], "pins": []}', '[]'):
+            with open(path, "w") as f:
+                f.write(text)
+            with self.assertRaises(cs.Refused):
+                self.e.apply()
+            with open(path) as f:
+                self.assertEqual(f.read(), text)
+        self.assertFalse(os.path.exists(self.e.local))
+
+    def test_a_pinned_item_is_kept_and_never_applied(self):
+        out = []
+        ap.pin(self.e.var, "docs", True, say=out.append)
+        rows = [x for x in self.e.report()["projects"][0]["items"] if x["item"] == "docs"]
+        self.assertEqual(rows[0]["switch"], ct.PINNED)
+        self.e.apply()
+        self.assertNotIn("deniedMcpServers", self.e.read(self.e.local))
+        ap.pin(self.e.var, "docs", False, say=out.append)
+        self.assertEqual(self.e.record()["pins"], [])
+        self.e.apply()
+        self.assertEqual(self.e.read(self.e.local)["deniedMcpServers"], [{"serverName": "docs"}])
+
+    def test_true_and_one_are_not_the_same_setting(self):
+        self.e.put(self.e.local, {"disableClaudeAiConnectors": 1})
+        self.e.apply()
+        self.assertIs(self.e.read(self.e.local)["disableClaudeAiConnectors"], True)
+        self.e.revert("c1")
+        self.assertEqual(self.e.read(self.e.local)["disableClaudeAiConnectors"], 1)
+        self.assertFalse(ct.in_effect({"k": 1}, {"key": "k", "after": True}))
+        self.assertFalse(ct.in_effect({"k": [1]}, {"key": "k", "add": True}))
+
+    def test_everywhere_goes_to_user_settings_and_keeps_its_other_keys(self):
+        self.e.sessions(count=10, days=20, cwd=self.e.home + "/blog", start=NOW - 30 * DAY + 60)
+        os.makedirs(self.e.home + "/blog")
+        user = os.path.join(self.e.claude, "settings.json")
+        self.e.put(user, {"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1"}})
+        rc, out = self.e.apply(projects=[], everywhere=True)
+        self.assertEqual(rc, 0, out)
+        data = self.e.read(user)
+        self.assertEqual(data["env"], {"CLAUDE_CODE_ENABLE_TELEMETRY": "1"})
+        self.assertIn({"serverName": "docs"}, data["deniedMcpServers"])
+        self.assertFalse(os.path.exists(self.e.local))
+        self.assertEqual(self.e.record()["changes"][0]["scope"], "everywhere")
+        self.e.revert(None)
+        self.assertEqual(self.e.read(user), {"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1"}})
+
+    def test_an_unknown_project_label_is_reported(self):
+        rc, out = self.e.apply(projects=["nope"])
+        self.assertEqual(rc, 3)
+        self.assertIn("nope: no project by that name", out)
+
+    def earlier(self):
+        """The project's sessions 28 to 10 days ago, and its advice applied 9 days ago."""
+        shutil.rmtree(os.path.join(self.e.claude, "projects", self.e.folder))
+        self.e.sessions(count=12, days=18, start=NOW - 28 * DAY)
+        self.assertEqual(self.e.apply(now=NOW - 9 * DAY)[0], 0)
+
+    def test_the_report_checks_each_change_against_newer_sessions(self):
+        self.earlier()
+        c = self.e.report()["changes"][0]
+        self.assertEqual((c["in_effect"], c["new_session_requests"]), ("yes", 0))
+        # Sessions started since, without the items: removed as predicted.
+        self.e.sessions(count=3, days=5, start=NOW - 8 * DAY, servers=(), skills=("simplify",))
+        c = self.e.report()["changes"][0]
+        self.assertEqual((c["new_session_requests"], c["still_carrying"]), (3, 0))
+        self.assertEqual(c["verdict"], "keep: removed as predicted")
+        self.assertGreater(c["measured_per_30_days"], 0)
+        # A newer session still carrying docs: the switch did not take.
+        self.e.sessions(count=1, days=1, start=NOW - 2 * DAY, servers=("docs",), skills=("simplify",))
+        c = self.e.report()["changes"][0]
+        self.assertTrue(c["verdict"].startswith("propose revert: it still rode along in 1"))
+        md = ct.to_markdown(self.e.report())
+        self.assertIn("## Changes barograph claude tune apply made", md)
+        self.assertIn("barograph claude tune revert", md)
+        # Reverted by hand: not in effect.
+        self.e.put(self.e.local, {})
+        self.assertEqual(self.e.report()["changes"][0]["in_effect"], "no")
+        # Reverted with revert: gone from the report.
+        self.e.revert("c1")
+        self.assertEqual(self.e.report()["changes"], [])
+
+    def test_a_use_since_the_change_proposes_a_revert(self):
+        self.earlier()
+        self.e.sessions(count=2, days=3, start=NOW - 5 * DAY, servers=(), skills=("simplify",),
+                        content=[{"type": "tool_use", "id": "t", "name": "Skill", "input": {"skill": "notes"}}])
+        self.assertEqual(self.e.report()["changes"][0]["verdict"], "propose revert: used since (notes)")
+
+    def test_main_parses_and_refuses_bad_input(self):
+        argv = sys.argv
+        err = io.StringIO()
+        try:
+            for args in (["revert"], ["revert", "c1", "--all"], ["apply", "--days", "0"]):
+                sys.argv = ["claude_tune_apply.py"] + args
+                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as e:
+                    ap.main()
+                self.assertEqual(e.exception.code, 2)
+        finally:
+            sys.argv = argv
+
+
+if __name__ == "__main__":
+    unittest.main()

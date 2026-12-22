@@ -212,7 +212,19 @@ barograph claude enable      # then restart open Claude Code sessions
 barograph claude status      # which source is on, and when data last arrived
 barograph claude import      # write past sessions at the times they happened (enable does it once)
 barograph claude disable     # stop, and undo the settings change
+barograph claude tune        # read-only: what to switch off per project, in dollars
+barograph claude tune apply  # show the settings it would write; --yes writes them
+barograph claude tune revert c1 --yes   # undo one change (or --all)
 ```
+
+`tune` reads the session files to find MCP servers, claude.ai connectors and skills
+that ride along in every request of a project without being used there, and the
+setting measured to remove each one. `tune apply` writes those settings into each
+project's `.claude/settings.local.json` (and, with `--everywhere`, into your user
+settings), records what each key held before, and refuses while a Claude Code
+session runs in that project. A week later `tune` checks that newer sessions no
+longer carry what was switched off, and proposes a revert where one still does.
+`tune pin <item>` keeps an item whatever its use.
 
 barograph gets the numbers from one of two places:
 

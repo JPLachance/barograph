@@ -45,7 +45,9 @@ and never point `core.hooksPath` at `.githooks`.
   `python3 -I scripts/tests/claude-settings-test.py`, the usage report with
   `python3 -I scripts/tests/claude-report-test.py`, and `barograph claude tune`
   (read-only; it shares a fixture with `ContextTracker`'s tests, keep both in step)
-  with `python3 -I scripts/tests/claude-tune-test.py`.
+  with `python3 -I scripts/tests/claude-tune-test.py`. `barograph claude tune apply`
+  (`scripts/claude_tune_apply.py`) is the only part of tune that writes; test it with
+  `python3 -I scripts/tests/claude-tune-apply-test.py`, never against real settings.
 - The repository is public: Actions minutes are free, but macOS jobs are slow, so
   run `scripts/tests/local-ci.sh` before pushing. `main` and `v*` tags are
   protected by rulesets; changes land through pull requests.

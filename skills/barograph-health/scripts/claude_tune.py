@@ -57,6 +57,8 @@ OUTPUT_WEIGHT = 5.0
 N_CATEGORIES = 17
 LATE = 10 ** 9   # skill and agent entries sort after tool-keyed ones (ContextTracker leaves them unkeyed)
 KEEP = "keep: used here"
+PINNED = "keep: pinned"
+MEASURE_DAYS = 7   # a change is judged after a week
 
 
 def clean(s, default="none"):
@@ -638,7 +640,7 @@ class Scan(object):
                 self.stats["projects_over_cap"] += 1
                 return None
             p = self.projects[folder] = {"sessions": set(), "first": None, "requests": 0, "uses": {}, "cwd": None,
-                                         "folder": folder, "ambiguous": False}
+                                         "folder": folder, "ambiguous": False, "last_use": {}}
         return p
 
     def run(self):
@@ -729,9 +731,11 @@ class Scan(object):
         ts = timestamp(obj.get("timestamp"))
         return ts is not None and self.start <= ts <= self.now + 300
 
-    def use(self, proj, what):
+    def use(self, proj, what, ts=None):
         if what in proj["uses"] or len(proj["uses"]) < MAX_ITEMS:
             proj["uses"][what] = proj["uses"].get(what, 0) + 1
+            if ts is not None and ts > proj["last_use"].get(what, 0.0):
+                proj["last_use"][what] = ts
         else:
             self.stats["items_over_cap"] += 1
             self.unread(proj["folder"], 1)
@@ -753,17 +757,17 @@ class Scan(object):
             j = s.find("</command-name>", i) if i >= 0 else -1
             name = s[i + 15:j] if i >= 0 and 0 < j - i - 15 <= MAX_LABEL else ""
             if name and " " not in name:
-                self.use(proj, ("typed", clean(name)))
+                self.use(proj, ("typed", clean(name)), timestamp(obj.get("timestamp")))
 
-    def tool_use(self, proj, name, inp):
+    def tool_use(self, proj, name, inp, ts=None):
         if not isinstance(name, str):
             return
         if name.startswith("mcp__"):
-            self.use(proj, ("server", server_of(clean(name))))
+            self.use(proj, ("server", server_of(clean(name))), ts)
         elif name == "Skill" and isinstance(inp, dict) and isinstance(inp.get("skill"), str):
-            self.use(proj, ("skill", clean(inp["skill"])))
+            self.use(proj, ("skill", clean(inp["skill"])), ts)
         elif name in ("Agent", "Task") and isinstance(inp, dict) and isinstance(inp.get("subagent_type"), str):
-            self.use(proj, ("agent", clean(inp["subagent_type"])))
+            self.use(proj, ("agent", clean(inp["subagent_type"])), ts)
 
     def assistant(self, obj, led, uid, parent, proj, session, sub, conv):
         tr = self.tracker
@@ -773,7 +777,7 @@ class Scan(object):
             return
         parts, uses = tr.assistant_parts(msg, led)
         for name, inp in uses:   # before the window too, as for typed()
-            self.tool_use(proj, name, inp)
+            self.tool_use(proj, name, inp, timestamp(obj.get("timestamp")))
         in_window = self.in_window(obj)
         usage, model = msg.get("usage"), msg.get("model")
         key = obj.get("requestRef") if isinstance(obj.get("requestRef"), str) else msg.get("id")
@@ -817,7 +821,7 @@ class Scan(object):
         ts = timestamp(obj.get("timestamp"))
         model = clean(model)
         self.requests[key] = {
-            "project": proj, "model": model, "items": items, "coverage": coverage,
+            "project": proj, "model": model, "items": items, "coverage": coverage, "time": ts, "session": session,
             "input_priced": read * WEIGHTS["cache_read"] + w1h * WEIGHTS["cache_write_1h"]
             + (written - w1h) * WEIGHTS["cache_write_5m"] + inp * WEIGHTS["input"],
             "output": number(usage.get("output_tokens")) or 0.0}
@@ -908,10 +912,12 @@ def used(uses, name, kind, typed=True):
     return uses.get((kind, name), 0) + (uses.get(("typed", name), 0) if typed else 0)
 
 
-def decide(uses, name, kind, inv, names):
-    """(settings or None, words) for one item in one scope. Any use keeps it, except a
-    personal skill only ever typed: user-invocable-only removes its description and
-    keeps /name working (phase 0)."""
+def decide(uses, name, kind, inv, names, pins=()):
+    """(settings or None, words) for one item in one scope. A pinned item and any use
+    keep it, except a personal skill only ever typed: user-invocable-only removes its
+    description and keeps /name working (phase 0)."""
+    if name in pins:
+        return None, PINNED
     if used(uses, name, kind, typed=False):
         return None, KEEP
     if used(uses, name, kind) and not (kind == "skill" and name in inv["skills"]):
@@ -956,6 +962,84 @@ def merge(a, b):
         else:
             a[k] = v
     return a
+
+
+# --- Changes barograph claude tune apply made (read here, never written) -------------------
+
+def state_list(state, key):
+    v = state.get(key) if isinstance(state, dict) else None
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def same(a, b):
+    """Equal and of the same JSON type: true is not 1 (Swift's is Bool, Python's ==)."""
+    return type(a) is type(b) and a == b
+
+
+def in_effect(data, op):
+    """Whether one change apply made is in this settings object now."""
+    if not isinstance(data, dict) or not isinstance(op, dict) or not isinstance(op.get("key"), str):
+        return False
+    v = data.get(op["key"])
+    if "add" in op:
+        return isinstance(v, list) and any(same(x, op["add"]) for x in v)
+    if "name" in op:
+        return isinstance(v, dict) and op["name"] in v and same(v[op["name"]], op.get("after"))
+    return op["key"] in data and same(v, op.get("after"))
+
+
+def verify(state, scan, plugins, now, unit):
+    """Each change apply made and has not reverted: whether it is in its file, and
+    what the requests of sessions started since show. Sessions running when it
+    landed keep the tools they started with, so only newer sessions count."""
+    first = {}   # (folder, session) -> its first request
+    for r in scan.requests.values():
+        k = (r["project"]["folder"], r["session"])
+        if r["time"] is not None and (k not in first or r["time"] < first[k]):
+            first[k] = r["time"]
+    out = []
+    for c in state_list(state, "changes"):
+        applied, ops = number(c.get("applied")), [op for op in c.get("ops") or [] if isinstance(op, dict)]
+        items = [(x["item"], x["kind"]) for x in state_list(c, "items")
+                 if isinstance(x.get("item"), str) and isinstance(x.get("kind"), str)]
+        if c.get("reverted") is not None or applied is None or not ops or not isinstance(c.get("file"), str):
+            continue
+        data = read_json(c["file"]) or {}
+        live = sum(1 for op in ops if in_effect(data, op))
+        scope = c.get("folder") if c.get("scope") == "project" else None
+        wanted = set(items)
+        new = [r for r in scan.requests.values()
+               if (scope is None or r["project"]["folder"] == scope)
+               and first.get((r["project"]["folder"], r["session"]), -1.0) >= applied]
+        carrying = sum(1 for r in new if any(classify(i, plugins) in wanted for i in r["items"]))
+        since = {}
+        for p in scan.projects.values():
+            if scope is None or p["folder"] == scope:
+                for k, t in p["last_use"].items():
+                    if t >= applied:
+                        since[k] = 1
+        used_since = [n for n, kind in items if used(since, n, kind, typed=False)]
+        days = max(0.0, (now - applied) / DAY)
+        per_request = sum(number(x.get("per_request")) or 0.0 for x in state_list(c, "items"))
+        row = {"id": c.get("id"), "scope": "project" if scope else "everywhere", "project": c.get("project"),
+               "applied": time.strftime("%Y-%m-%d", time.localtime(applied)), "days": round(days, 1),
+               "items": [n for n, _ in items], "predicted_per_30_days": number(c.get("predicted_per_30_days")) or 0.0,
+               "in_effect": "yes" if live == len(ops) else ("partly" if live else "no"),
+               "new_session_requests": len(new), "still_carrying": carrying}
+        if c.get("unit") == unit and days >= 1:
+            row["measured_per_30_days"] = per_request * (len(new) - carrying) * 30.0 / days
+        if not live:
+            row["verdict"] = "not in effect: reverted by hand, or never written"
+        elif carrying:
+            row["verdict"] = "propose revert: it still rode along in %d requests of sessions started since" % carrying
+        elif used_since:
+            row["verdict"] = "propose revert: used since (%s)" % ", ".join(used_since)
+        elif days < MEASURE_DAYS:
+            row["verdict"] = "measuring: %.1f of %d days" % (days, MEASURE_DAYS)
+        else:
+            row["verdict"] = "keep: removed as predicted"
+        out.append(row)
+    return out
 
 
 def replay(conversations):
@@ -1020,7 +1104,7 @@ def prices(days):
     return rate, overall, None
 
 
-def build(days, now=None, claude_dir=None, home=None, rates=None):
+def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, paths=False):
     now = time.time() if now is None else now
     home = home or str(Path.home())
     # Only a yes or no leaves the configured path: files are read from the resolved
@@ -1086,6 +1170,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
     # any project has one or a whole project was dropped.
     unread = sum(scan.unread_by_folder.values())
     everywhere, everywhere_settings, everywhere_names = [], {}, set()
+    pins = set(x["item"] for x in state_list(state, "pins") if isinstance(x.get("item"), str))
     if scan.stats["projects_over_cap"]:
         no_everywhere = "more than %d projects, so a use may have been missed" % MAX_PROJECTS
     elif unread:
@@ -1097,14 +1182,16 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
     enough_everywhere = no_everywhere is None
     if enough_everywhere:
         for (name, kind), a in sorted(all_items.items(), key=lambda kv: -kv[1]["value"]):
-            settings, words = decide(all_uses, name, kind, inv, names)
-            if words == KEEP:
+            settings, words = decide(all_uses, name, kind, inv, names, pins)
+            if words in (KEEP, PINNED):
                 continue
             everywhere.append({"item": name, "kind": kind, "uses": used(all_uses, name, kind), "requests": a["requests"],
-                               "per_30_days": a["value"] * 30.0 / covered_days, "switch": words})
+                               "per_30_days": a["value"] * 30.0 / covered_days,
+                               "per_request": a["value"] / a["requests"], "switch": words})
             everywhere_names.add((name, kind))
             if settings:
                 merge(everywhere_settings, settings)
+                everywhere[-1]["applies"] = True
 
     projects = []
     for folder, p in sorted(scan.projects.items(), key=lambda kv: -spent_by.get(id(kv[1]), 0.0)):
@@ -1115,6 +1202,8 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
         per30 = 30.0 / max(pdays, 1.0)
         entry = {"project": project_label(folder, home), "sessions": len(p["sessions"]), "days": round(pdays, 1),
                  "requests": p["requests"], "spend": spend, "spend_per_30_days": spend * per30}
+        if paths:   # for barograph claude tune apply only: the report shows labels
+            entry.update(folder=folder, cwd=p["cwd"])
         projects.append(entry)
         if p["ambiguous"]:
             entry["not_enough_data"] = "two project folders share its session folder's name, so advice could land in the wrong one"
@@ -1132,16 +1221,18 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
         for (name, kind), d in sorted(rows.get(id(p), {}).items(), key=lambda kv: -kv[1]["value"]):
             u = used(p["uses"], name, kind)
             connectors_all += kind == "connector"
-            row = {"item": name, "kind": kind, "uses": u, "requests": d["requests"], "per_30_days": d["value"] * per30}
-            s, words = decide(p["uses"], name, kind, inv, names)
-            if words == KEEP:
-                row["switch"] = KEEP
+            row = {"item": name, "kind": kind, "uses": u, "requests": d["requests"], "per_30_days": d["value"] * per30,
+                   "per_request": d["value"] / d["requests"]}
+            s, words = decide(p["uses"], name, kind, inv, names, pins)
+            if words in (KEEP, PINNED):
+                row["switch"] = words
             elif (name, kind) in everywhere_names:
                 row["switch"] = "off everywhere (above)"
             else:
                 row["switch"] = words
                 if s:
                     merge(settings, s)
+                    row["applies"] = True
                     saving += row["per_30_days"]
                     connectors_unused += kind == "connector"
             items.append(row)
@@ -1161,7 +1252,8 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
                         "skipped": {k: v for k, v in sorted(scan.stats.items()) if v and k != "files"}},
            "everywhere": {"items": everywhere, "settings_not_applied": everywhere_settings} if enough_everywhere else
            {"not_enough_data": no_everywhere},
-           "projects": projects}
+           "projects": projects,
+           "changes": verify(state, scan, plugins, now, unit)}
     if not rate:
         rep["prices"] = "%s: figures are priced tokens (uncached-input equivalents), not dollars" % why
     cache = {}
@@ -1229,6 +1321,15 @@ def to_markdown(r):
                 "|---|---|---|---|---|---|"]
         out += ["| %s | %d | %.1f | %d | %s | %s |" % (p["project"], p["sessions"], p["days"], p["requests"],
                                                        amount(p["spend"], u), p["not_enough_data"]) for p in thin]
+    if r.get("changes"):
+        out += ["", "## Changes barograph claude tune apply made", "",
+                "| id | where | applied | items | predicted %s | in effect | requests of newer sessions | still carrying | measured | verdict |" % head,
+                "|---|---|---|---|---|---|---|---|---|---|"]
+        out += ["| %s | %s | %s | %s | %s | %s | %d | %d | %s | %s |" % (
+            c["id"], c["project"] or c["scope"], c["applied"], ", ".join(c["items"]), amount(c["predicted_per_30_days"], u),
+            c["in_effect"], c["new_session_requests"], c["still_carrying"],
+            amount(c["measured_per_30_days"], u) if "measured_per_30_days" in c else "-", c["verdict"]) for c in r["changes"]]
+        out += ["", "Undo one with `barograph claude tune revert <id>`."]
     k = r["cache_lifetime"]
     out += ["", "## Cache lifetime", ""]
     if k:
@@ -1245,6 +1346,18 @@ def to_markdown(r):
     return "\n".join(out)
 
 
+def state_path(var):
+    """The record of what barograph claude tune apply changed (claude_tune_apply.py)."""
+    return os.path.join(str(var), "tune", "changes.json")
+
+
+def load_state():
+    try:
+        return read_json(state_path(claude_report.locate()["var"]))
+    except (OSError, ValueError):
+        return None
+
+
 def main():
     p = argparse.ArgumentParser(description="What to switch off in Claude Code, per project (read-only).")
     p.add_argument("--days", type=int, default=30, help="window in days (default 30)")
@@ -1253,7 +1366,7 @@ def main():
     if not 1 <= a.days <= 400:
         p.error("--days must be between 1 and 400")
     try:
-        rep = build(a.days)
+        rep = build(a.days, state=load_state())
     except ValueError as e:
         print("barograph claude tune: %s" % e, file=sys.stderr)
         return 1

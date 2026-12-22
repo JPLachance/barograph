@@ -200,6 +200,27 @@ forbid $CT 'O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC|write_text|write_bytes|\.wr
 # Every open( in tune is one of its two read-only calls (os.open with the flags above, then fdopen "rb").
 hits="$(grep -nE 'open\(' $CT | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(path, flags)' | grep -vF 'return os.fdopen(fd, "rb"), st.st_size, st.st_mtime')"
 [[ -z "$hits" ]] || bad "$CT: opens a file other than read-only through open_owned (tune must never write a file)"
+# barograph claude tune apply, revert and pin: the only part of tune that writes. It
+# writes three files, through claude_settings' checked loader and atomic write, under
+# a lock, never under a running session, never where git would commit the file, and
+# revert never overwrites a value someone changed since.
+AP=scripts/claude_tune_apply.py
+forbid $AP 'urllib|urlopen|http\.client|socket' "tune apply has no reason to reach the network"
+require $AP 'TARGETS = ("settings.local.json", "settings.json", "changes.json")' "tune apply can write files other than Claude Code's settings and its record"
+require $AP 'if os.path.basename(path) not in TARGETS:' "tune apply writes any file it is given"
+require $AP 'cs.write_json(path, data, expect)' "tune apply must write through claude_settings' atomic write, which refuses a file changed since it was read"
+require $AP 'data = cs.load_object(path)' "tune apply writes through a link or into a file it cannot parse"
+require $AP 'fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)' "two tune runs interleave their writes and lose a change from the record"
+require $AP 'if busy:' "tune apply changes a project's tools under a running session"
+require $AP 'if not ignored_by_git(cwd):' "tune apply writes a settings file that git would commit"
+require $AP '"-c", "core.fsmonitor=false"' "a repository's own git config runs a program during tune apply"
+require $AP 'if not real.startswith(home_real + os.sep):' "tune apply changes settings outside your home folder"
+require $AP 'if ct.folder_name(cwd) != folder:' "a session file naming another folder makes tune apply write there"
+require $AP 'rec.save()   # the record first' "a crash leaves a settings change that revert cannot find"
+require $AP 'if not ct.in_effect(data, op):' "revert overwrites a value someone changed since"
+# Every other write in apply is one of its two: the lock file and a folder it makes.
+hits="$(grep -nE 'open\(|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil|write_text|write_bytes|json\.dump\(' $AP | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(os.path.join(tune, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)' | grep -vF '        os.mkdir(path, mode)')"
+[[ -z "$hits" ]] || bad "$AP: writes a file other than through write() (claude_settings.write_json)"
 
 # --- Exporter ------------------------------------------------------------------
 P=exporter/Package.swift

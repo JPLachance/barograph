@@ -99,7 +99,11 @@ Per project, it lists what rode along in every request, how often it was used, i
 cost per 30 days and the switch measured to remove it
 (`references/claude-tune.md`), with ready-to-paste settings marked "not applied".
 Relay a project's advice only when it has enough data (the report says when it
-doesn't), and never apply it yourself.
+doesn't), and never apply it yourself: `barograph claude tune apply` shows what it
+would write and writes only with `--yes`, which is the person's call. Its section
+"Changes barograph claude tune apply made" checks each applied change against the
+sessions started since: relay a "propose revert" verdict, and the
+`barograph claude tune revert <id>` that undoes it.
 
 Never change Claude Code's settings yourself, and never touch the
 `CLAUDE_CODE_ENABLE_TELEMETRY` or `OTEL_*` keys, which `barograph claude` manages.

@@ -192,7 +192,16 @@ def settings_path(claude_dir):
 
 def load_settings(claude_dir, must_exist=False):
     """settings.json as a dict ({} if missing), after the checks above."""
-    path = settings_path(claude_dir)
+    data = load_object(settings_path(claude_dir), must_exist)
+    if not isinstance(data.get("env", {}), dict):
+        raise Refused("the env entry of %s is not an object" % settings_path(claude_dir))
+    return data
+
+
+def load_object(path, must_exist=False):
+    """A settings file as a dict ({} if missing): refused if it is a link, not a
+    regular file, another account's, or not a JSON object. barograph claude tune
+    apply loads every file it changes through this."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -200,7 +209,7 @@ def load_settings(claude_dir, must_exist=False):
             raise Refused("%s does not exist" % path)
         return {}
     if stat.S_ISLNK(st.st_mode):
-        raise Refused("%s is a link (to a dotfiles folder?): barograph does not write its token through links" % path)
+        raise Refused("%s is a link (to a dotfiles folder?): barograph does not write through links" % path)
     if not stat.S_ISREG(st.st_mode):
         raise Refused("%s is not a regular file" % path)
     if st.st_uid != os.geteuid():
@@ -211,8 +220,6 @@ def load_settings(claude_dir, must_exist=False):
         raise Refused("%s is not valid JSON (%s): fix it in Claude Code first" % (path, e))
     if not isinstance(data, dict):
         raise Refused("%s does not hold a JSON object" % path)
-    if not isinstance(data.get("env", {}), dict):
-        raise Refused("the env entry of %s is not an object" % path)
     return data
 
 
@@ -273,12 +280,15 @@ def file_state(path):
 
 
 def write_settings(claude_dir, data, expect):
-    """Replaces settings.json with data, unless it changed since `expect`
+    write_json(settings_path(claude_dir), data, expect)
+
+
+def write_json(path, data, expect):
+    """Replaces the file at path with data, unless it changed since `expect`
     (file_state), so another writer's endpoint or keys are not overwritten. A write
     that lands between this last check and the rename (well under a millisecond)
     can still be lost: POSIX has no compare-and-swap rename, and Claude Code and
     other tools take no lock on the file (THREAT-MODEL.md, O9)."""
-    path = settings_path(claude_dir)
     tmp = "%s.barograph-%d.tmp" % (path, os.getpid())
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
