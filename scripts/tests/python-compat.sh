@@ -17,6 +17,7 @@ for path in sys.argv[1:]:
 "$py" -I scripts/tests/claude-report-test.py
 "$py" -I scripts/tests/claude-tune-test.py
 "$py" -I scripts/tests/claude-tune-apply-test.py
+"$py" -I scripts/tests/claude-tune-trim-test.py
 "$py" -I scripts/tests/sbom-audit-test.py
 "$py" dashboards/generate.py > /dev/null
 git diff --exit-code dashboards/

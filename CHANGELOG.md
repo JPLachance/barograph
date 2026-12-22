@@ -44,6 +44,12 @@ change is listed under **Changed**.
   per session), with 95% intervals, and makes no claim before 10 sessions per arm.
   `tune experiment stop <id> [--keep a|b]` removes the hook and unsets the setting
   or keeps one value.
+- `barograph claude tune trim [--skill NAME --yes]`: for a personal skill Claude
+  invokes, `claude -p` proposes a description of at most 250 characters, and the
+  proposal is shown only if a trigger check passes: the prompts that invoked the
+  skill before still invoke a copy with the new description, and prompts of
+  sessions that never did don't. It runs only when the saving over 30 days is ten
+  times the check's cost, and never writes your skill.
 
 ### Changed
 

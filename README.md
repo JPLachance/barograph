@@ -217,6 +217,7 @@ barograph claude tune apply  # show the settings it would write; --yes writes th
 barograph claude tune revert c1 --yes   # undo one change (or --all)
 barograph claude tune experiment start --project shop effortLevel=low --yes
 barograph claude tune experiment stop c2 --keep b --yes
+barograph claude tune trim   # which skill descriptions are worth trimming; --skill NAME --yes checks one
 ```
 
 `tune` reads the session files to find MCP servers, claude.ai connectors and skills
@@ -238,6 +239,16 @@ It makes no claim before each arm has 10 sessions and the 95% interval of the co
 difference excludes zero, and suggests the cheaper value only if no signal got
 worse. `tune experiment stop <id>` removes the hook and unsets the setting
 (`--keep a` or `--keep b` keeps one value).
+
+`tune trim` lists the personal skills Claude invokes whose descriptions are long,
+with what trimming each to 250 characters would save and what checking it would
+cost. `tune trim --skill NAME --yes` asks `claude -p` for a shorter description, then
+replays up to five prompts that invoked the skill before, and prompts of sessions
+that never did, against a temporary copy of the skill with that description (the
+original switched off). It prints the proposal only if every earlier prompt still
+invokes it and no other prompt does; you paste it into the skill yourself. It runs
+only when the saving over 30 days is at least ten times the check's cost; prompts
+reach `claude -p` on its standard input and no session file is kept.
 
 barograph gets the numbers from one of two places:
 

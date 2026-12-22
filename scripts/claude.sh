@@ -20,6 +20,8 @@
 #                                       switch a setting at each session's end, and compare
 #   barograph claude tune experiment stop ID [--keep a|b] [--yes]
 #                                       end it; unset the setting, or keep one arm's value
+#   barograph claude tune trim [--skill NAME --yes]
+#                                       a shorter skill description, checked by replaying prompts
 #
 # One source per Mac. barograph never takes the export away from another setup:
 # Claude Code sends it to a single destination (see claude_settings.py).
@@ -209,6 +211,10 @@ tune() {
     apply|revert|pin|unpin|experiment)   # the only part of tune that writes (claude_tune_apply.py)
       BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
         python3 -I "$BAROGRAPH_HOME/scripts/claude_tune_apply.py" "$@" ;;
+    trim)   # the only part of tune that spends tokens (claude -p), with --yes only
+      shift
+      BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
+        python3 -I "$BAROGRAPH_HOME/scripts/claude_tune_trim.py" "$@" ;;
     *) BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" BAROGRAPH_VAR="$BAROGRAPH_VAR" \
          python3 -I "$BAROGRAPH_HOME/skills/barograph-health/scripts/claude_tune.py" "$@" ;;
   esac
@@ -222,6 +228,6 @@ case "$cmd" in
   disable) disable ;;
   status)  status ;;
   tune)    tune "$@" ;;
-  -h|--help|help) sed -n '2,22s/^# \{0,1\}//p' "$0" ;;
+  -h|--help|help) sed -n '2,24s/^# \{0,1\}//p' "$0" ;;
   *) die "unknown command '$cmd' (try: barograph claude help)" ;;
 esac

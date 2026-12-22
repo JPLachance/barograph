@@ -239,6 +239,28 @@ require $AP 'or c.get("experiment") is not None:' "reconcile closes an experimen
 hits="$(grep -nE 'open\(|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil|write_text|write_bytes|json\.dump\(' $AP | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(os.path.join(tune, "lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)' | grep -vF '        os.mkdir(path, mode)')"
 [[ -z "$hits" ]] || bad "$AP: writes a file other than through write() (claude_settings.write_json)"
 
+# barograph claude tune trim: the only part of tune that runs claude -p (it spends
+# tokens). Prompts reach it on standard input from memory, never argv or disk; it
+# leaves no session file, writes only inside its own temporary folder, removes it,
+# and runs only for a skill whose saving is WORTH times the check's cost.
+TR=scripts/claude_tune_trim.py
+forbid $TR 'urllib|urlopen|http\.client|socket' "tune trim has no reason to reach the network itself"
+require $TR 'def claude_argv(name):' "a replayed prompt can reach claude's command line, where any process can read it"
+require $TR 'proc.stdin.write(prompt)' "a replayed prompt is not given on standard input"
+require $TR 'return ["claude", "-p", "--no-session-persistence", "--strict-mcp-config", "--tools", "Skill",' "tune trim's replays leave session files, which tune then reads as your own"
+require $TR 'blocks = first_reply(["claude", "-p", "--no-session-persistence", "--strict-mcp-config", "--tools", "",' "tune trim's proposal leaves a session file, which tune then reads as your own"
+require $TR 'shutil.rmtree(trial, ignore_errors=True)' "tune trim leaves a copy of your skill in a temporary folder"
+require $TR 'and b["input"].get("skill") == copy' "the original skill firing counts as the trimmed copy passing"
+require $TR '"worth_it": len(d) > TARGET and saving >= WORTH * check})' "tune trim spends more tokens checking than trimming saves"
+require $TR '    if not yes:' "tune trim spends tokens without --yes"
+require $TR 'QUIET = {"disableAllHooks": True, "env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}}' "replayed prompts reach your own hooks, or are recorded as your usage"
+require $TR '"--settings", json.dumps(dict(QUIET, skillOverrides={name: "off"}))]' "replays run your hooks, or the original skill stays on"
+require $TR '"--verbose", "--settings", json.dumps(QUIET)], ask, cwd, popen)' "the proposal request runs your own hooks"
+require $TR 'env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"' "replays are recorded as your own usage"
+require $TR 'timer = threading.Timer(TRIAL_TIMEOUT, proc.kill)' "a claude -p that hangs holds tune trim and its processes forever"
+hits="$(grep -nE '(^|[^a-z_])open\(|\.write\(|os\.(replace|rename|remove|unlink|mkdir|makedirs|chmod|chown|symlink|link|truncate|rmdir|utime)|shutil\.(copy|move)|write_text|write_bytes|json\.dump\(' $TR | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'os.makedirs(os.path.join(trial, ".claude", "skills", copy), mode=0o700)' | grep -vF 'with open(os.path.join(trial, ".claude", "skills", copy, "SKILL.md"), "w") as f:' | grep -vF 'f.write("---' | grep -vF 'proc.stdin.write(prompt)')"
+[[ -z "$hits" ]] || bad "$TR: writes outside its trial folder: $hits"
+
 # --- Exporter ------------------------------------------------------------------
 P=exporter/Package.swift
 forbid $P '\.package\(' "third-party Swift dependencies are not allowed (supply chain)"

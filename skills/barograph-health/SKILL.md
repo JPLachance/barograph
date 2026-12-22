@@ -117,6 +117,10 @@ between (`barograph claude tune experiment start`). Report its verdict as it is:
 never run it yourself. Suggest an experiment (`effortLevel` one level lower, or a
 cheaper model) for a project with routine sessions and real spend.
 
+`barograph claude tune trim` lists personal skills whose long descriptions are worth
+trimming. Checking one (`--skill NAME --yes`) spends tokens on `claude -p`, so
+suggest it with its printed cost, and never run it with `--yes` yourself.
+
 Never change Claude Code's settings yourself, and never touch the
 `CLAUDE_CODE_ENABLE_TELEMETRY` or `OTEL_*` keys, which `barograph claude` manages.
 
