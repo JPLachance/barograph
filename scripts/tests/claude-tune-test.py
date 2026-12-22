@@ -536,6 +536,76 @@ class Tune(unittest.TestCase):
         scan = ct.Scan(self.f.claude, NOW, 30).run()
         self.assertLess(scan.session_first[("-Users-x-shop", "long")], NOW - 39 * 86400)
 
+    # --- Auto-compact window (modeled) --------------------------------------------------------
+    def growing(self, step=20000.0, n=40, start=10000.0):
+        """One conversation growing by step a request, a minute apart: (time, read, w1h, w5m, input, model)."""
+        reqs, size = [], start
+        for i in range(n):
+            reqs.append((i * 60.0, size - step if i else 0.0, 0.0, step if i else size, 10.0, "m"))
+            size += step
+        return {("p", "s"): reqs}
+
+    def test_without_a_window_the_replay_is_what_was_paid(self):
+        conv = self.growing()
+        cost, counts = ct.replay_window(conv, {}, None, 1000)
+        self.assertAlmostEqual(cost["m"], ct.replay(conv)["m"]["paid"])
+        self.assertEqual(counts, [0])
+
+    def test_a_smaller_window_compacts_and_reads_less(self):
+        conv = self.growing()   # reaches 790K
+        paid = ct.replay_window(conv, {}, None, 1000)[0]["m"]
+        cost, counts = ct.replay_window(conv, {}, 200000, 1000)
+        self.assertGreater(counts[0], 1)
+        self.assertLess(cost["m"], paid)
+        # A window the conversation never reaches changes nothing.
+        self.assertAlmostEqual(ct.replay_window(conv, {}, 1000000, 1000)[0]["m"], paid)
+        # A huge summary makes compacting cost more than it saves.
+        self.assertGreater(ct.replay_window(conv, {}, 100000, 90000)[0]["m"], paid)
+
+    def test_compactions_that_really_happened_still_happen_and_size_the_summary(self):
+        conv = self.growing(n=10)
+        reqs = conv[("p", "s")]
+        # Compacted after the 5th request: the 6th starts again at 30K.
+        reqs[5] = (300.0, 0.0, 0.0, 30000.0, 10.0, "m")
+        reqs[6:] = [(360.0 + i * 60, 30000.0 + i * 20000, 0.0, 20000.0, 10.0, "m") for i in range(4)]
+        bounds = {("p", "s"): [290.0]}
+        self.assertEqual(ct.summary_size(conv, bounds), 30010.0 - 10010.0)
+        self.assertEqual(ct.replay_window(conv, bounds, None, 0)[1], [1])
+        self.assertIsNone(ct.summary_size(conv, {}))
+
+    def test_the_advice_keeps_the_median_conversation_at_one_compaction(self):
+        conv = self.growing()
+        unit = lambda model, v: v   # noqa: E731
+        a = ct.compaction_advice(conv, {}, unit, 1.0)
+        self.assertEqual(a["summary_from"], "assumed (no compaction in the window; the docs give no rule)")
+        self.assertEqual(a["summary_tokens"], ct.ASSUMED_SUMMARY)
+        best = [w for w in a["windows"] if w["window"] == a["best"]][0]
+        self.assertLessEqual(best["median_per_conversation"], 1)
+        self.assertTrue(all(w["median_per_conversation"] > 1 or w["per_30_days"] >= best["per_30_days"]
+                            for w in a["windows"]))
+        self.assertEqual(a["settings_not_applied"], {"autoCompactWindow": a["best"]})
+        self.assertAlmostEqual(a["saving_per_30_days"], a["paid_per_30_days"] - best["per_30_days"])
+        # A short conversation: nothing to gain, no setting.
+        a = ct.compaction_advice(self.growing(n=3), {}, unit, 1.0)
+        self.assertNotIn("best", a)
+
+    def test_each_subagent_is_its_own_conversation_and_compactions_are_found(self):
+        s = Session("s1", NOW - 3600).setup().request("r1")
+        s.link({"type": "system", "subtype": "compact_boundary"})
+        s.request("r2")
+        self.f.session(s)
+        for n in ("agent-a", "agent-b"):
+            self.f.session(Session("x" + n, NOW - 1800).setup().request("r" + n), sub=n)
+        scan = ct.Scan(self.f.claude, NOW, 30).run()
+        self.assertEqual(len(scan.subagents), 2)
+        self.assertEqual(list(scan.conversations), [("-Users-x-shop", "s1")])
+        self.assertEqual(len(scan.boundaries[("-Users-x-shop", "s1")]), 1)
+        rep = self.f.build()
+        self.assertGreater(rep["cache_lifetime_subagents"]["paid"], 0)
+        md = ct.to_markdown(rep)
+        self.assertIn("## Auto-compact window (modeled, not exact)", md)
+        self.assertIn("subagentPromptCacheTtl", md)
+
     def test_the_cache_lifetime_replay(self):
         s = Session("s1", NOW - 7200).setup()
         s.request("r1", read=100, write=1000, w1h=1000, inp=0)

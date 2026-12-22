@@ -27,6 +27,14 @@ change is listed under **Changed**.
   then checks each change against the sessions started since, and proposes a
   revert where what was switched off still rides along or was used.
   `barograph claude tune pin <item>` keeps an item whatever its use.
+- `barograph claude tune` models the auto-compact window: it replays each
+  conversation as if Claude Code had compacted at 100K to 1M tokens, prices each
+  window against what was paid, and suggests the cheapest that keeps the median
+  conversation at one compaction or fewer (`autoCompactWindow`, never applied by
+  `tune apply`). The summary size comes from the compactions it sees, or an
+  assumed 10,000 tokens; every assumption is printed beside the figures. It also
+  replays subagents' conversations under both cache lifetimes
+  (`subagentPromptCacheTtl`).
 
 ### Changed
 

@@ -629,6 +629,8 @@ class Scan(object):
         self.requests = {}        # response key -> request (each request counted once, in every file)
         self.projects = {}        # folder -> what its requests carried and used
         self.conversations = {}   # (folder, session) -> [(time, read, w1h, w5m, input, model)]
+        self.subagents = {}       # (folder, session, file) -> the same, for each subagent's conversation
+        self.boundaries = {}      # (folder, session) -> times of its compactions
         self.instruction_names = set()   # MCP servers as configured, from their instructions
         self.unread_by_folder = {}
         self.session_first = {}   # (folder, session) -> its earliest line: when it started, even before the window       # folder -> files and lines of it that could not be read
@@ -658,7 +660,7 @@ class Scan(object):
                 self.stats["files"] += 1
                 before = self.lines_skipped()
                 try:
-                    self.read_file(f, size, folder, session, sub)
+                    self.read_file(f, size, folder, session, rel if sub else False)   # rel: in memory only
                 except (OSError, MemoryError):
                     self.stats["files_unreadable"] += 1
                     self.unread(folder, 1)
@@ -679,7 +681,8 @@ class Scan(object):
         proj = self.project(folder)
         if proj is None:
             return
-        conv = None if sub else self.conversations.setdefault((folder, session), [])
+        conv = self.subagents.setdefault((folder, session, sub), []) if sub else \
+            self.conversations.setdefault((folder, session), [])
         for obj in lines(f, size, self.stats):
             t = obj.get("type")
             cwd = obj.get("cwd")
@@ -724,6 +727,11 @@ class Scan(object):
                             self.instruction_names.add(clean(n))
             elif t == "system" and obj.get("subtype") == "compact_boundary":
                 led.add(uid, Node(None))   # a compaction starts a new context, whatever its parent
+                ts = timestamp(obj.get("timestamp"))
+                if not sub and ts is not None and self.in_window(obj):
+                    b = self.boundaries.setdefault((folder, session), [])
+                    if len(b) < MAX_MEMOS_PER_FILE:
+                        b.append(ts)
             else:
                 led.add(uid, Node(parent))
 
@@ -829,7 +837,7 @@ class Scan(object):
         if not sub:
             proj["sessions"].add(session)
         proj["first"] = ts if proj["first"] is None else min(proj["first"], ts)
-        if conv is not None and obj.get("isSidechain") is not True:
+        if conv is not None and (sub or obj.get("isSidechain") is not True):
             conv.append((ts, read, w1h, written - w1h, inp, model))
 
 
@@ -1073,6 +1081,102 @@ def replay(conversations):
     return out
 
 
+# --- Auto-compact window (modeled) ------------------------------------------------------------
+
+# Claude Code compacts at about 367K of a 400K window (model-config docs): the same share of any.
+TRIGGER = 367.0 / 400.0
+WINDOWS = (100000, 150000, 200000, 300000, 400000, 600000, 800000, 1000000)
+ASSUMED_SUMMARY = 10000   # tokens a summary adds when no compaction was seen: the docs give no rule
+
+
+def summary_size(conversations, boundaries):
+    """Median tokens a real compaction left on top of the conversation's first
+    request, from the first request after each boundary; None when none was seen."""
+    sizes = []
+    for k, ts in boundaries.items():
+        reqs = sorted((r for r in conversations.get(k, []) if r[0] is not None), key=lambda r: r[0])
+        if not reqs:
+            continue
+        base = sum(reqs[0][1:5])
+        for b in ts:
+            after = [r for r in reqs if r[0] > b]
+            if after:
+                sizes.append(max(0.0, sum(after[0][1:5]) - base))
+    sizes.sort()
+    return sizes[len(sizes) // 2] if sizes else None
+
+
+def replay_window(conversations, boundaries, window, summary):
+    """Priced input tokens per model, and compactions per conversation, had Claude Code
+    compacted at window. When the replayed context passes TRIGGER of it, one summary
+    request reads it (a cache read) and writes summary tokens (output), and the
+    conversation goes on from its first request's size plus the summary, growing as
+    it really did. Compactions that really happened still happen. window None: as paid."""
+    cost, counts = {}, []
+    for k, reqs in conversations.items():
+        reqs = sorted((r for r in reqs if r[0] is not None), key=lambda r: r[0])
+        if not reqs:
+            continue
+        real = sorted(boundaries.get(k, []))
+        base, floor, n = sum(reqs[0][1:5]), reqs[0][1], 0
+        sim = prev_s = prev_t = None
+        just = False
+        for ts, read, w1h, w5m, inp, model in reqs:
+            s = read + w1h + w5m + inp
+            weight = (w1h * WEIGHTS["cache_write_1h"] + w5m * WEIGHTS["cache_write_5m"]) / (w1h + w5m) \
+                if w1h + w5m > 0 else WEIGHTS["cache_write_5m"]
+            if sim is None or any(prev_t < b <= ts for b in real):
+                n += sim is not None   # a compaction that really happened (or the start)
+                sim, just = s, False
+            else:
+                sim = max(floor, sim + s - prev_s)
+            if just:
+                r = min(floor, sim)   # after a compaction only the shared system prompt is cached
+                w = max(0.0, sim - r - inp)
+            else:
+                w = min(w1h + w5m, sim)
+                r = max(0.0, sim - w - inp)
+            c = cost.setdefault(model, 0.0)
+            cost[model] = c + r * WEIGHTS["cache_read"] + w * weight + inp
+            just = False
+            if window is not None and sim > window * TRIGGER:
+                cost[model] += sim * WEIGHTS["cache_read"] + summary * OUTPUT_WEIGHT
+                sim, just, n = base + summary, True, n + 1
+            prev_s, prev_t = s, ts
+        counts.append(n)
+    return cost, counts
+
+
+def compaction_advice(conversations, boundaries, value, per30):
+    """Each window's replayed cost against what was paid, and the cheapest one that
+    keeps the median conversation at one compaction or fewer (the design's cap)."""
+    seen = summary_size(conversations, boundaries)
+    summary = seen if seen is not None else ASSUMED_SUMMARY
+
+    def total(window):
+        cost, counts = replay_window(conversations, boundaries, window, summary)
+        counts.sort()
+        return sum(value(m, v) for m, v in cost.items()) * per30, counts[len(counts) // 2] if counts else 0, sum(counts)
+    paid, _, real = total(None)
+    rows, best = [], None
+    for w in WINDOWS:
+        cost, median, n = total(w)
+        rows.append({"window": w, "per_30_days": cost, "compactions": n - real, "median_per_conversation": median})
+        if median <= 1 and cost < paid and (best is None or cost < best["per_30_days"]):
+            best = rows[-1]
+    out = {"class": "modeled", "paid_per_30_days": paid, "windows": rows, "summary_tokens": summary,
+           "summary_from": ("the median of %d compactions seen" % sum(len(v) for v in boundaries.values())) if seen is not None
+           else "assumed (no compaction in the window; the docs give no rule)",
+           "assumptions": ["compaction at %d%% of the window, as Claude Code's 367K of 400K" % round(TRIGGER * 100),
+                           "a summary request reads the whole context from the cache and writes the summary as output",
+                           "the conversation then grows as it really did, from its first request plus the summary",
+                           "what the summary drops, and re-reading it later, is not modeled"]}
+    if best:
+        out.update(best=best["window"], saving_per_30_days=paid - best["per_30_days"],
+                   settings_not_applied={"autoCompactWindow": best["window"]})
+    return out
+
+
 def prices(days):
     """Each model's dollars per priced token, from claude_report: (rates, overall, None),
     or ({}, 0, why) when VictoriaMetrics can't give them."""
@@ -1263,6 +1367,15 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
         for k in ("gaps_over_5m", "gaps_over_1h"):
             cache[k] = cache.get(k, 0) + d[k]
     rep["cache_lifetime"] = cache
+    sub = {}
+    for model, d in replay(scan.subagents).items():
+        for k in ("paid", "5m", "1h"):
+            sub[k] = sub.get(k, 0.0) + value(model, d[k])
+        for k in ("gaps_over_5m", "gaps_over_1h"):
+            sub[k] = sub.get(k, 0) + d[k]
+    rep["cache_lifetime_subagents"] = sub
+    per30 = 30.0 / max(covered_days, 1.0)
+    rep["compaction"] = compaction_advice(scan.conversations, scan.boundaries, value, per30) if scan.conversations else {}
     return rep
 
 
@@ -1342,7 +1455,32 @@ def to_markdown(r):
                 % (k["gaps_over_5m"], k["gaps_over_1h"])]
     else:
         out.append("No main-conversation requests in the window.")
-    out += ["", "Not covered yet: the compaction window, effort and tool output (later phases of barograph tune)."]
+    s = r.get("cache_lifetime_subagents")
+    if s:
+        out += ["", "| input, subagents | %s |" % ("$" if u == "usd" else "priced tokens"), "|---|---|",
+                "| paid | %s |" % amount(s["paid"], u), "| with a 5-minute cache | %s |" % amount(s["5m"], u),
+                "| with a 1-hour cache | %s |" % amount(s["1h"], u), "",
+                "Subagents have their own setting, `subagentPromptCacheTtl` (`promptCacheTtl` is the main conversation's)."]
+    m = r.get("compaction")
+    if m:
+        out += ["", "## Auto-compact window (modeled, not exact)", "",
+                "What input would have cost had Claude Code compacted each conversation at a smaller window. "
+                "Assumptions: %s. Summary: %s tokens, %s." % ("; ".join(m["assumptions"]), "{:,.0f}".format(m["summary_tokens"]),
+                                                             m["summary_from"]), "",
+                "| window | input %s | compactions added | per conversation (median) |" % head, "|---|---|---|---|",
+                "| as paid | %s | 0 | |" % amount(m["paid_per_30_days"], u)]
+        out += ["| %dK | %s | %d | %d |" % (w["window"] // 1000, amount(w["per_30_days"], u), w["compactions"],
+                                           w["median_per_conversation"]) for w in m["windows"]]
+        if m.get("best"):
+            out += ["", "Cheapest with at most one compaction in the median conversation: %dK, about %s per 30 days less. "
+                    "Not applied (`tune apply` writes only exact advice). To try it, merge into your user settings:"
+                    % (m["best"] // 1000, amount(m["saving_per_30_days"], u)), "", "```json",
+                    json.dumps(m["settings_not_applied"], indent=2), "```", "",
+                    "Or `/autocompact %dk` in a session, which saves it for that model. A summary drops detail that "
+                    "Claude may need to read again: watch whether sessions get longer." % (m["best"] // 1000)]
+        else:
+            out += ["", "No smaller window would have cost less within one compaction per conversation: keep the default."]
+    out += ["", "Not covered yet: effort and tool output (later phases of barograph tune)."]
     return "\n".join(out)
 
 
