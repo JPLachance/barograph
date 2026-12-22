@@ -8,9 +8,9 @@
 # change this file, and it would run before anything is checked.
 #
 # Usage:
-#   git show refs/heads/main:scripts/install-hooks.sh | bash -s                from main (the reviewed branch)
-#   git show refs/heads/main:scripts/install-hooks.sh | bash -s -- <rev>       from another commit you reviewed
-#   git show refs/heads/main:scripts/install-hooks.sh | bash -s -- --staged    from the index, after you read the
+#   git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s                from main (the reviewed branch)
+#   git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s -- <rev>       from another commit you reviewed
+#   git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s -- --staged    from the index, after you read the
 #                                                    staged changes to the hook or its tests
 # Run it again whenever the hook or its tests change on main.
 set -euo pipefail

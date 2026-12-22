@@ -36,6 +36,7 @@ for d in "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"; do
 done
 # First, before anything is written in them: files inherit their folder's ACL.
 mkdir -p "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"
+chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"   # before dropping ACLs, which may deny what the modes of older installs allow
 drop_acls "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"
 mkdir -p "$BAROGRAPH_VAR"/{bin,victoriametrics,grafana,usage} "$BAROGRAPH_LOGS" "$AGENTS_DIR"
 # Remember where the folders are for every later command (status, doctor,
@@ -43,8 +44,6 @@ mkdir -p "$BAROGRAPH_VAR"/{bin,victoriametrics,grafana,usage} "$BAROGRAPH_LOGS" 
 mkdir -p "$(dirname "$BAROGRAPH_PATHS_FILE")"
 rm -f "$BAROGRAPH_PATHS_FILE"
 printf 'BAROGRAPH_VAR=%s\nBAROGRAPH_LOGS=%s\n' "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS" > "$BAROGRAPH_PATHS_FILE"
-# Also tighten folders created by older versions (they used the default umask).
-chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"
 install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-exporter" "$BAROGRAPH_VAR/bin/barograph-exporter"
 install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-usage" "$BAROGRAPH_VAR/bin/barograph-usage"
 # The root exporter keeps its own copy of the password (see ensure_secrets).

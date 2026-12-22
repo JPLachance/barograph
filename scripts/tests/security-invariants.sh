@@ -119,6 +119,7 @@ require $I 'chmod 600 "$path"' "plists holding the password are readable"
 require $I '--push-password-file "$VM_PASSWORD_FILE"' "the exporter cannot authenticate"
 require $I 'reset-admin-password --password-from-stdin' "existing installs keep admin:admin"
 require $I 'chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"' "folders from older installs stay world-readable"
+require $I 'chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"   # before' "dropping a deny ACL opens an older install's folders until chmod runs"
 require $I 'drop_acls "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"' "an ACL inherited from a parent folder opens the history, logs and secrets to another account"
 require $I '} > "$draft"' "the plists' password is written into a file that inherits the LaunchAgents folder's ACL"
 require $I 'drop_acls "$drafts"' "the plists' password is written into a file that inherits the LaunchAgents folder's ACL"
@@ -166,7 +167,7 @@ require scripts/install-hooks.sh 'src=refs/remotes/origin/main' "a fetched tag n
 require scripts/install-hooks.sh '! "$src" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$' "a fetched tag named like a short SHA or main~1's base replaces the hook"
 forbid README.md 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree"
 for f in README.md AGENTS.md CONTRIBUTING.md .githooks/pre-commit; do
-  require "$f" 'git show refs/heads/main:scripts/install-hooks.sh | bash -s' "the documented setup runs the branch's installer, before anything is checked"
+  require "$f" 'git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s' "the documented setup runs the branch's installer, before anything is checked"
   forbid "$f" 'git show (origin/)?main:' "a fetched tag named main runs its own installer"
   forbid "$f" '(^|[` ])scripts/install-hooks\.sh( |`|"|$)' "the documented setup runs the branch's installer, before anything is checked"
 done
