@@ -211,12 +211,16 @@ class Tune(unittest.TestCase):
         md = ct.to_markdown(rep)
         self.assertIn("## No advice yet", md)
         self.assertIn("could not be read", md)
-        # A scan-wide cap withholds advice everywhere.
+        # A last line still being written is read next time: it blocks nothing.
         os.remove(os.path.join(self.f.claude, "projects/-Users-x-shop/bad.jsonl"))
-        ct.MAX_ITEMS = 3
-        rep = self.f.build(days=40)
-        self.assertTrue(all("not_enough_data" in p for p in rep["projects"]))
-        self.assertIn("hit a limit", rep["everywhere"]["not_enough_data"])
+        self.f.write("projects/-Users-x-shop/s00-shop.jsonl", '{"type": "user", "uuid": "half', mode="a")
+        self.assertIn("settings_not_applied", project(self.f.build()))
+        # Uses past the cap drop only that project's advice.
+        self.f.busy_project(project="-Users-x-wiki", uses=[("mcp__a__x", {}), ("mcp__b__x", {}), ("mcp__c__x", {})])
+        ct.MAX_ITEMS = 2
+        rep = self.f.build()
+        self.assertIn("could not be read", project(rep, "wiki")["not_enough_data"])
+        self.assertIn("settings_not_applied", project(rep, "blog"))
 
     def test_claude_json_is_read_where_claude_code_keeps_it(self):
         self.assertEqual(ct.claude_json_path(HOME + "/.claude", HOME), HOME + "/.claude.json")
@@ -317,8 +321,8 @@ class Tune(unittest.TestCase):
         gone = self.f.session(Session("s2", NOW - 3600).setup().request("r2"))
         real = ct.session_files
 
-        def listing(root, stats, since=None):
-            files = real(root, stats, since)
+        def listing(root, stats, since=None, over=None):
+            files = real(root, stats, since, over)
             os.remove(gone)   # between listing and reading
             return files
         ct.session_files = listing
@@ -366,6 +370,11 @@ class Tune(unittest.TestCase):
         rep = self.f.build()
         self.assertEqual(rep["coverage"]["requests"], 2)
         self.assertNotIn("files_over_cap", rep["coverage"]["skipped"])
+        # One more file in the window: over the cap, so the project it belongs to gets no advice.
+        self.f.session(Session("new2", NOW - 3600).setup().request("rn2"), project="-Users-x-zzz")
+        unread = {}
+        ct.session_files(os.path.join(self.f.claude, "projects"), {"files_over_cap": 0}, NOW - 30 * 86400, unread)
+        self.assertEqual(unread, {"-Users-x-zzz": 1})
 
     def test_caps_hold_with_tiny_limits(self):
         ct.MAX_FILES, ct.MAX_PROJECTS, ct.MAX_ITEMS, ct.MAX_REQUEST_KEYS = 3, 1, 2, 1
@@ -468,6 +477,12 @@ class Tune(unittest.TestCase):
         # A minute later, but on another model: written again (bar the shared floor), as paid.
         self.assertAlmostEqual(n["5m"], 0.0 * ct.WEIGHTS["cache_read"] + 5000 * ct.WEIGHTS["cache_write_5m"])
         self.assertAlmostEqual(n["5m"], n["paid"])
+        # Back to the first model within its lifetime: its cache is still warm.
+        back = {"c": [(0.0, floor, 0, 0, 0, "m"), (60.0, 5000.0, 0, 0, 0, "m"),
+                      (90.0, 0.0, 0, 3000.0, 0, "n"), (120.0, 5000.0, 0, 0, 0, "m")]}
+        m = ct.replay(back)["m"]
+        self.assertAlmostEqual(m["5m"], m["paid"])
+        self.assertEqual(m["gaps_over_5m"], 0)
 
     def test_the_cache_lifetime_replay(self):
         s = Session("s1", NOW - 7200).setup()

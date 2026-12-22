@@ -156,12 +156,13 @@ def written_since(path, since):
         return True
 
 
-def session_files(root, stats, since=None):
+def session_files(root, stats, since=None, over=None):
     """(project folder, session, relative path, is subagent) for every session file
     written since the start of the window: <project>/<session>.jsonl and
     <project>/<session>/subagents/*.jsonl. The projects folder may be a link
     (dotfiles) but must be owned; nothing under it is followed. Older files don't
-    count toward MAX_FILES, so they can't crowd out the window's."""
+    count toward MAX_FILES, so they can't crowd out the window's; over counts, per
+    project folder, the files past it."""
     out = []
     if not owned_dir(root, follow=True):
         return out
@@ -182,6 +183,8 @@ def session_files(root, stats, since=None):
                     continue
                 if len(out) >= MAX_FILES:
                     stats["files_over_cap"] += 1
+                    if over is not None:
+                        over[project] = over.get(project, 0) + 1
                 else:
                     out.append(x)
     return out
@@ -607,9 +610,10 @@ class Tracker(object):
 
 # --- Reading every session file once --------------------------------------------------------
 
-# Lines a file can lose (counted by lines()), and caps that drop data of any project.
-LINE_SKIPS = ("lines_malformed", "lines_over_cap", "lines_half_written", "lines_cut_short")
-SCAN_CAPS = ("files_over_cap", "projects_over_cap", "items_over_cap", "requests_over_cap")
+# Complete lines lines() could not read: a use in one would be missed. A last line
+# still being written (half written, or cut short by a rewrite) is the newest and
+# is read on the next run, so it doesn't count.
+LINE_SKIPS = ("lines_malformed", "lines_over_cap")
 
 
 class Scan(object):
@@ -632,11 +636,12 @@ class Scan(object):
             if len(self.projects) >= MAX_PROJECTS:
                 self.stats["projects_over_cap"] += 1
                 return None
-            p = self.projects[folder] = {"sessions": set(), "first": None, "requests": 0, "uses": {}, "cwd": None}
+            p = self.projects[folder] = {"sessions": set(), "first": None, "requests": 0, "uses": {}, "cwd": None,
+                                         "folder": folder}
         return p
 
     def run(self):
-        for folder, session, rel, sub in session_files(self.root, self.stats, self.start):
+        for folder, session, rel, sub in session_files(self.root, self.stats, self.start, self.unread_by_folder):
             path = os.path.join(self.root, rel)
             opened = open_owned(path)
             if opened is None:
@@ -713,6 +718,7 @@ class Scan(object):
             proj["uses"][what] = proj["uses"].get(what, 0) + 1
         else:
             self.stats["items_over_cap"] += 1
+            self.unread(proj["folder"], 1)
 
     def typed(self, obj, proj):
         """A /name the person typed: Claude Code writes <command-name>/name</command-name>.
@@ -931,18 +937,20 @@ def replay(conversations):
     for reqs in conversations.values():
         reqs = sorted((r for r in reqs if r[0] is not None), key=lambda r: r[0])
         floor = reqs[0][1] if reqs else 0.0   # what even a new session reads (the shared system prompt)
-        prev_t = prev_cached = prev_model = None
+        last = {}   # model -> (time, cached) of its previous request: each model has its own cache
         for ts, read, w1h, w5m, inp, model in reqs:
             d = out.setdefault(model, {"paid": 0.0, "5m": 0.0, "1h": 0.0, "gaps_over_5m": 0, "gaps_over_1h": 0})
             cached = read + w1h + w5m
             d["paid"] += read * WEIGHTS["cache_read"] + w1h * WEIGHTS["cache_write_1h"] \
                 + w5m * WEIGHTS["cache_write_5m"] + inp
+            first = not last
+            prev_t, prev_cached = last.get(model, (None, 0.0))
             gap = None if prev_t is None else ts - prev_t
             for label, life, weight in (("5m", 300.0, WEIGHTS["cache_write_5m"]), ("1h", 3600.0, WEIGHTS["cache_write_1h"])):
-                if gap is None:
+                if first:
                     r = read
-                elif model != prev_model:
-                    r = min(read, floor)   # another model has its own cache: this one starts over
+                elif gap is None:
+                    r = min(read, floor)   # this model's first request here: its cache starts over
                 elif gap <= life:
                     r = max(read, min(prev_cached, cached))
                 else:
@@ -951,7 +959,7 @@ def replay(conversations):
             if gap is not None:
                 d["gaps_over_5m"] += gap > 300
                 d["gaps_over_1h"] += gap > 3600
-            prev_t, prev_cached, prev_model = ts, cached, model
+            last[model] = (ts, cached)
     return out
 
 
@@ -1041,13 +1049,13 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
             a = all_items.setdefault(k, {"value": 0.0, "requests": 0})
             a["value"] += d["value"]
             a["requests"] += d["requests"]
-    # Advice says "unused", so it needs every use seen: none where a line, file or cap
-    # dropped data (the costs are still shown).
-    capped = ", ".join("%s %d" % (k.replace("_", " "), scan.stats[k]) for k in SCAN_CAPS if scan.stats[k])
+    # Advice says "unused", so it needs every use seen: none for a project with a file,
+    # line or use tune dropped (its costs are still shown), and none everywhere when
+    # any project has one or a whole project was dropped.
     unread = sum(scan.unread_by_folder.values())
     everywhere, everywhere_settings, everywhere_names = [], {}, set()
-    if capped:
-        no_everywhere = "the scan hit a limit (%s), so a use may have been missed" % capped
+    if scan.stats["projects_over_cap"]:
+        no_everywhere = "more than %d projects, so a use may have been missed" % MAX_PROJECTS
     elif unread:
         no_everywhere = "%d session files or lines could not be read, so a use may have been missed" % unread
     elif covered_days < EVERYWHERE_DAYS - 0.01:
@@ -1079,9 +1087,6 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
         if len(p["sessions"]) < MIN_SESSIONS or pdays < MIN_DAYS:
             entry["not_enough_data"] = "%d sessions over %.1f days; advice needs %d sessions and %d days" % (
                 len(p["sessions"]), pdays, MIN_SESSIONS, MIN_DAYS)
-            continue
-        if capped:
-            entry["not_enough_data"] = "the scan hit a limit (%s), so a use may have been missed" % capped
             continue
         if scan.unread_by_folder.get(folder):
             entry["not_enough_data"] = "%d of its session files or lines could not be read, so a use may have been missed" \
