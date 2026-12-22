@@ -34,14 +34,16 @@ for d in "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"; do
     mkdir -p "$d" && : > "$d/$BAROGRAPH_MARKER"
   fi
 done
+# First, before anything is written in them: files inherit their folder's ACL.
+mkdir -p "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"
+chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"   # before dropping ACLs, which may deny what the modes of older installs allow
+drop_acls "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"
 mkdir -p "$BAROGRAPH_VAR"/{bin,victoriametrics,grafana,usage} "$BAROGRAPH_LOGS" "$AGENTS_DIR"
 # Remember where the folders are for every later command (status, doctor,
 # uninstall, the root installer); install.env lives inside BAROGRAPH_VAR.
 mkdir -p "$(dirname "$BAROGRAPH_PATHS_FILE")"
 rm -f "$BAROGRAPH_PATHS_FILE"
 printf 'BAROGRAPH_VAR=%s\nBAROGRAPH_LOGS=%s\n' "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS" > "$BAROGRAPH_PATHS_FILE"
-# Also tighten folders created by older versions (they used the default umask).
-chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"
 install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-exporter" "$BAROGRAPH_VAR/bin/barograph-exporter"
 install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-usage" "$BAROGRAPH_VAR/bin/barograph-usage"
 # The root exporter keeps its own copy of the password (see ensure_secrets).
@@ -74,6 +76,13 @@ EOF
 write_plist() {
   local service="$1" logname="$2"; shift 2
   local label="$LABEL_PREFIX.$service" path="$AGENTS_DIR/$LABEL_PREFIX.$service.plist"
+  # Written in a private folder without ACL, then renamed: a file made in
+  # LaunchAgents itself would inherit its ACL while the password goes into it. The
+  # folder is in LaunchAgents so that the rename never becomes a copy to another disk.
+  local drafts="$AGENTS_DIR/.$LABEL_PREFIX.new"
+  local draft="$drafts/$service.plist"
+  rm -rf "$drafts"; mkdir -m 700 "$drafts"
+  drop_acls "$drafts"
   {
     echo '<?xml version="1.0" encoding="UTF-8"?>'
     echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
@@ -110,8 +119,11 @@ write_plist() {
     echo "  <key>StandardOutPath</key><string>$(xml_escape "$BAROGRAPH_LOGS/$logname.log")</string>"
     echo "  <key>StandardErrorPath</key><string>$(xml_escape "$BAROGRAPH_LOGS/$logname.log")</string>"
     echo '</dict></plist>'
-  } > "$path"
+  } > "$draft"
+  mv -f "$draft" "$path"
+  rmdir "$drafts"
   chmod 600 "$path"
+  drop_acls "$path"
   plutil -lint -s "$path" || die "generated an invalid plist: $path"
   PLIST_ON_DEMAND="" PLIST_START_INTERVAL="" PLIST_VM_PASSWORD="" PLIST_GRAFANA_METRICS=""
 }

@@ -206,13 +206,15 @@ root_owned_chain() {   # <path>
 # VictoriaMetrics requires a password, so that web pages (CORS, DNS rebinding),
 # other local accounts and other programs cannot read, forge or delete the
 # recorded history. Admin endpoints (delete, snapshot, pprof, flags...) need a
-# second key that no client is ever given.
+# second key that no client is ever given. The import of past sessions resets the
+# query cache with a third key, which can do nothing else.
 # Secrets live in 0600 files and never appear on a command line, where `ps`
 # shows them to every account on the Mac.
 BAROGRAPH_SECRETS="$BAROGRAPH_VAR/secrets"
 VM_USER="barograph"
 VM_PASSWORD_FILE="$BAROGRAPH_SECRETS/vm-password"
 VM_ADMIN_KEY_FILE="$BAROGRAPH_SECRETS/vm-admin-key"
+VM_CACHE_KEY_FILE="$BAROGRAPH_SECRETS/vm-cache-key"
 VM_NETRC="$BAROGRAPH_SECRETS/vm.netrc"
 # Grafana's own /metrics endpoint (on-demand mode only, read by grafana-idle.sh).
 GRAFANA_METRICS_USER="barograph-idle"
@@ -233,20 +235,40 @@ ROOT_VM_PASSWORD_FILE="$ROOT_DATA_DIR/vm-password"
 secret_value_ok() { [[ "$1" =~ ^[0-9a-f]{48}$ ]]; }
 secret_file_ok() { [[ -f "$1" && ! -L "$1" ]] && secret_value_ok "$(<"$1")"; }
 
+# A macOS ACL inherited from a parent folder survives umask and chmod, and can let
+# another account read a file whose mode is 600. Elsewhere (CI on Linux) there is none.
+# A volume that keeps no ACLs may refuse the change: only one that remains is an error.
+drop_acls() {
+  local p
+  [[ "$(uname -s)" == Darwin ]] || return 0
+  /bin/chmod -N "$@" 2>/dev/null && return 0
+  for p in "$@"; do
+    [[ -z "$(acl_grants "$p")" ]] || { warn "could not remove the ACL that opens $p to another account; run: chmod -N '$p'"; return 1; }
+  done
+}
+# The ACL entries of <path> that allow an account other than yours anything.
+acl_grants() {   # <path>
+  # shellcheck disable=SC2012  # only ls -e shows ACLs
+  /bin/ls -lde -- "$1" 2>/dev/null | awk -v me="user:$(id -un)" 'NR > 1 && / allow / && $2 != me'
+}
+
 # Creates missing secrets. Never rotates a valid one: the root exporter holds a
 # copy that only `sudo install-root-exporter.sh` can refresh, and Claude Code's
 # settings hold the OTLP token.
 ensure_secrets() {
   (umask 077; mkdir -p "$BAROGRAPH_SECRETS")
   chmod 700 "$BAROGRAPH_SECRETS"
+  drop_acls "$BAROGRAPH_SECRETS"   # before a secret is written: new files inherit it
   local f
-  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$GRAFANA_METRICS_PASSWORD_FILE" "$OTLP_TOKEN_FILE"; do
+  for f in "$VM_PASSWORD_FILE" "$VM_ADMIN_KEY_FILE" "$VM_CACHE_KEY_FILE" "$GRAFANA_METRICS_PASSWORD_FILE" "$OTLP_TOKEN_FILE"; do
     if ! secret_file_ok "$f"; then
       rm -f "$f"
       (umask 077; openssl rand -hex 24 > "$f")
     fi
     chmod 600 "$f"
+    drop_acls "$f"
   done
+  rm -f "$VM_NETRC" "$GRAFANA_NETRC"   # new files: an old one could keep its ACL
   (umask 077; printf 'machine 127.0.0.1 login %s password %s\n' "$VM_USER" "$(<"$VM_PASSWORD_FILE")" > "$VM_NETRC")
   (umask 077; printf 'machine 127.0.0.1 login %s password %s\n' "$GRAFANA_METRICS_USER" "$(<"$GRAFANA_METRICS_PASSWORD_FILE")" > "$GRAFANA_NETRC")
 }
@@ -274,11 +296,13 @@ vm_args() {
     "-http.header.frameOptions=DENY"
     "-httpAuth.username=$VM_USER"
     "-httpAuth.password=file://$VM_PASSWORD_FILE"
+    # Its own key: the import sends it, and it must not open the admin endpoints.
+    "-search.resetCacheAuthKey=file://$VM_CACHE_KEY_FILE"
     # Bound the damage of a flood of fake process names (each becomes series).
     "-storage.maxHourlySeries=100000"
     "-storage.maxDailySeries=500000"
   )
-  for k in delete snapshot forceMerge pprof flags metrics search.resetCache reload config; do
+  for k in delete snapshot forceMerge pprof flags metrics reload config; do
     VM_ARGS+=("-${k}AuthKey=$key")
   done
 }

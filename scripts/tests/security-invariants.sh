@@ -33,6 +33,15 @@ expect_ini() {   # <file> <section> <key> <value> <why>
   [[ "$got" == "$4" ]] || bad "$1: [$2] $3 must be '$4', is '${got:-unset}' ($5)"
 }
 
+# --- Links -------------------------------------------------------------------
+# Before anything is read: a link in place of a file (to /dev/zero, a FIFO, a
+# terminal) hangs the checks, or makes them read something that is not committed.
+# Only what the checks read: other worktrees and ignored folders may hold links.
+special="$(find .githooks .github .gitignore ./*.md config dashboards docs exporter scripts skills -name .build -prune -o ! -type f ! -type d -print 2>/dev/null)"
+if [[ -n "$special" ]]; then bad "links or special files in the repository: $special"; exit 1; fi
+skill=.claude/skills/barograph-health
+[[ ! -L $skill || "$(readlink $skill)" == ../../skills/barograph-health ]] || bad "$skill: links outside the repository's skill"
+
 # --- Grafana -----------------------------------------------------------------
 G=config/grafana/grafana.ini
 expect_ini $G server http_addr 127.0.0.1 "reachable from the network"
@@ -75,9 +84,15 @@ require $C '"-httpListenAddr=127.0.0.1:' "reachable from the network"
 require $C '"-http.disableCORS"' "any web page can read the API (Access-Control-Allow-Origin: *)"
 require $C '"-httpAuth.username=$VM_USER"' "no password: web pages and other accounts read, forge and delete history"
 require $C '"-httpAuth.password=file://$VM_PASSWORD_FILE"' "the password must be read from a file, never argv"
-for k in delete snapshot forceMerge pprof flags metrics search.resetCache reload config; do
+for k in delete snapshot forceMerge pprof flags metrics reload config; do
   grep -qE "for k in .*\b${k//./\\.}\b" $C || bad "$C: -${k}AuthKey is no longer set (admin endpoint open to password holders)"
 done
+require $C '"-search.resetCacheAuthKey=file://$VM_CACHE_KEY_FILE"' "the import needs the admin key, which can delete the history, to reset the query cache"
+require $C '"$VM_ADMIN_KEY_FILE" "$VM_CACHE_KEY_FILE"' "the cache reset's own key is never created"
+require $C '  drop_acls "$BAROGRAPH_SECRETS"' "secrets inherit an ACL from a parent folder that lets another account read them"
+require $C '    drop_acls "$f"' "a secret from an older install keeps an ACL that lets another account read it"
+require $C 'rm -f "$VM_NETRC" "$GRAFANA_NETRC"' "a netrc from an older install keeps an ACL that lets another account read the password"
+require $C '/bin/chmod -N "$@"' "drop_acls removes nothing"
 require $C '"-storage.maxHourlySeries=' "a flood of process names can fill the disk"
 require $C 'openssl rand -hex 24' "secrets must be random"
 require $C 'shopt -u patsub_replacement' "bash 5.2+ silently breaks xml_escape: root plist injection"
@@ -104,6 +119,12 @@ require $I 'chmod 600 "$path"' "plists holding the password are readable"
 require $I '--push-password-file "$VM_PASSWORD_FILE"' "the exporter cannot authenticate"
 require $I 'reset-admin-password --password-from-stdin' "existing installs keep admin:admin"
 require $I 'chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"' "folders from older installs stay world-readable"
+require $I 'chmod 700 "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"   # before' "dropping a deny ACL opens an older install's folders until chmod runs"
+require $I 'drop_acls "$BAROGRAPH_VAR" "$BAROGRAPH_LOGS"' "an ACL inherited from a parent folder opens the history, logs and secrets to another account"
+require $I '} > "$draft"' "the plists' password is written into a file that inherits the LaunchAgents folder's ACL"
+require $I 'drop_acls "$drafts"' "the plists' password is written into a file that inherits the LaunchAgents folder's ACL"
+require $I 'drop_acls "$path"' "an ACL on a plist lets another account read the password"
+require scripts/doctor.sh 'acl="$(acl_grants "$p")"' "doctor calls a file private that an ACL opens to another account"
 require $I 'secret_file_ok "$VM_PASSWORD_FILE" || new_vm_password=1' "a new data folder silently leaves the root exporter with a stale password"
 require $I 'elif [[ -n "$new_vm_password" ]]; then' "a new data folder silently leaves the root exporter with a stale password"
 require scripts/doctor.sh 'max(timestamp(barograph_exporter_running_as_root) and barograph_exporter_running_as_root == 1)' "doctor reports a root exporter with a stale password as authenticated"
@@ -138,11 +159,16 @@ forbid .githooks/pre-commit '^[^#]*(swift test|common-test\.sh)' "the hook runs 
 H=.githooks/pre-commit
 require $H '"$trusted/security-invariants.sh" "$snapshot"' "a staged branch replaces the tests the hook runs (code execution on commit)"
 require $H 'cmp -s "$trusted/$t" "$snapshot/scripts/tests/$t"' "staged changes to the hook's tests are trusted without review"
+require $H '[[ -z "$links" ]] ||' "a staged link to /dev/zero or a terminal hangs the hook"
 forbid $H '^[[:space:]]*run [^#]*"\$snapshot/scripts/tests/' "the hook runs test programs from the staged files"
 require scripts/install-hooks.sh 'git show "$spec$f"' "the hook is installed from the working tree, which any branch can change"
+require scripts/install-hooks.sh 'git show-ref --verify --quiet "refs/heads/$branch"; then src="refs/heads/$branch"' "a fetched tag named main replaces the hook (code execution on commit)"
+require scripts/install-hooks.sh 'src=refs/remotes/origin/main' "a fetched tag named origin/main replaces the hook (code execution on commit)"
+require scripts/install-hooks.sh '! "$src" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$' "a fetched tag named like a short SHA or main~1's base replaces the hook"
 forbid README.md 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree"
-for f in README.md AGENTS.md .githooks/pre-commit; do
-  require "$f" 'git show main:scripts/install-hooks.sh | bash -s' "the documented setup runs the branch's installer, before anything is checked"
+for f in README.md AGENTS.md CONTRIBUTING.md .githooks/pre-commit; do
+  require "$f" 'git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s' "the documented setup runs the branch's installer, before anything is checked"
+  forbid "$f" 'git show (origin/)?main:' "a fetched tag named main runs its own installer"
   forbid "$f" '(^|[` ])scripts/install-hooks\.sh( |`|"|$)' "the documented setup runs the branch's installer, before anything is checked"
 done
 
@@ -223,6 +249,8 @@ require $AP '            self.reconcile()' "a change recorded but never written 
 require $AP 'live = [op for op in ops if ct.in_effect(data, op)]' "a change keeps ops that are no longer in its file"
 require $AP 'if st.st_mode & 0o022:' "another account swaps a folder tune apply checked for a link to somewhere else"
 require $AP '    while parent != home_real:' "a folder between your home and the project that another account can change is trusted"
+require $AP '    own_chain(os.path.realpath(project), os.path.realpath(home))   # as apply' "revert and the flip trust a folder another account can change"
+require $AP '    own_claude(project, False)   # as apply' "revert and the flip write through a linked .claude folder"
 require $AP 'path = recorded_file(c, claude_dir, home)' "a record naming any settings file makes revert write it"
 
 # tune experiment: a SessionEnd hook switches one key between two values for the next session.
@@ -340,9 +368,10 @@ require $US/UsageStore.swift 'static let maxHistoryPoints = 6_000_000' "a long h
 require $US/Importer.swift 'static let maxRequests = 2_000_000' "a long history grows the import's memory without bound"
 require $US/Importer.swift 'nothing imported, so nothing counts twice")' "the import counts again what barograph already recorded when it cannot ask VictoriaMetrics"
 require $US/Importer.swift 'open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)' "the import marker is written through a link planted in its place"
-require $US/main.swift 'adminKey: secret(options.adminKeyFile)' "VictoriaMetrics' admin key is read without the secret-file checks"
-require scripts/claude.sh '--push-password-file "$VM_PASSWORD_FILE" --admin-key-file "$VM_ADMIN_KEY_FILE"' "VictoriaMetrics' password or admin key on the command line"
-forbid scripts/claude.sh 'authKey=' "VictoriaMetrics' admin key in a URL on the command line"
+require $US/main.swift 'cacheKey: secret(options.cacheKeyFile)' "VictoriaMetrics' cache-reset key is read without the secret-file checks"
+require scripts/claude.sh '--push-password-file "$VM_PASSWORD_FILE" --cache-key-file "$VM_CACHE_KEY_FILE"' "VictoriaMetrics' password or cache-reset key on the command line"
+forbid scripts/claude.sh 'VM_ADMIN_KEY_FILE' "a client holds the key that deletes the history: a program squatting VictoriaMetrics' port receives it"
+forbid scripts/claude.sh 'authKey=' "a VictoriaMetrics key in a URL on the command line"
 require $US/UsageStore.swift 'historyLimit = min(limit, Self.maxHistoryPoints)' "a long history grows the import's memory without bound"
 require $US/Importer.swift 'static let maxCheckpoints = 200_000' "a long history grows the import's memory without bound"
 require $US/Importer.swift 'log.until = pending.until' "an import tried again counts different samples than the first try, so VictoriaMetrics holds both"

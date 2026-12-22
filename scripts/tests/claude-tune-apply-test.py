@@ -595,6 +595,22 @@ class Experiment(unittest.TestCase):
         self.flip()
         self.assertEqual(self.e.read(self.e.local)["effortLevel"], "medium")
 
+    def test_an_experiment_in_a_deleted_project_can_be_stopped(self):
+        self.start()
+        shutil.rmtree(self.e.cwd)
+        rc, out = self.stop()
+        self.assertEqual(rc, 0, out)
+        self.assertIsNotNone(self.e.record()["changes"][0]["reverted"])
+        self.assertFalse(os.path.exists(self.e.cwd))
+
+    def test_the_flip_never_writes_through_a_linked_claude_folder(self):
+        self.start()
+        claude, moved = os.path.dirname(self.e.local), os.path.join(self.e.home, "moved")
+        os.rename(claude, moved)
+        os.symlink(moved, claude)
+        self.flip()
+        self.assertEqual(self.e.read(self.e.local)["effortLevel"], "low")
+
     def test_a_write_of_claude_codes_own_meanwhile_skips_the_flip(self):
         self.start()
         real = cs.load_object
@@ -843,6 +859,35 @@ class Review(unittest.TestCase):
             self.assertEqual(rc, 3, out)
             self.assertIn("the record names", out)
         self.assertEqual(self.e.read(other), kept)
+
+    def test_revert_refuses_a_linked_claude_folder(self):
+        self.e.apply()
+        claude, moved = os.path.dirname(self.e.local), os.path.join(self.e.home, "moved")
+        os.rename(claude, moved)
+        os.symlink(moved, claude)
+        before = self.e.read(self.e.local)
+        rc, out = self.e.revert("c1")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("is a link or not a folder", out)
+        self.assertEqual(self.e.read(self.e.local), before)
+        self.assertIsNone(self.e.record()["changes"][0]["reverted"])
+        os.remove(claude)
+        os.rename(moved, claude)
+        self.assertEqual(self.e.revert("c1")[0], 0)
+
+    def test_revert_refuses_a_folder_other_accounts_can_write(self):
+        self.e.apply()
+        real_lstat = os.lstat
+
+        def lstat(path):
+            st = real_lstat(path)
+            if os.path.abspath(path) == self.e.cwd:
+                return os.stat_result((st.st_mode | 0o020,) + tuple(st)[1:])
+            return st
+        with mock.patch.object(ap.os, "lstat", lstat):
+            rc, out = self.e.revert("c1")
+        self.assertEqual(rc, 3, out)
+        self.assertIn("can be written by other accounts", out)
 
     def test_a_session_started_before_the_window_is_not_newer_than_a_change(self):
         shutil.rmtree(os.path.join(self.e.claude, "projects", self.e.folder))

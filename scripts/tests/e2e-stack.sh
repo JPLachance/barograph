@@ -61,6 +61,19 @@ done
 [[ "$seen" == *barograph_exporter_info* ]] || { cat "$tmp/exporter.log"; echo "exporter data never arrived"; exit 1; }
 echo "exporter: authenticated push works"
 
+# The import's key resets the query cache and opens no admin endpoint; the admin key
+# is not needed for it. The keys reach curl on standard input, never argv.
+keyed() {   # <key file> <path>: the status of a POST with that key
+  printf 'url = "http://127.0.0.1:%s%sauthKey=%s"\n' "$BAROGRAPH_VM_PORT" "$2" "$(<"$1")" |
+    vm_curl -s -o /dev/null -w '%{http_code}' -X POST -K -
+}
+reset="/internal/resetRollupResultCache?" delete="/api/v1/admin/tsdb/delete_series?match[]=barograph_e2e_none&"
+[[ "$(keyed "$VM_CACHE_KEY_FILE" "$reset")" == 200 ]] || { echo "the cache-reset key does not reset the cache"; exit 1; }
+[[ "$(keyed "$VM_ADMIN_KEY_FILE" "$reset")" == 401 ]] || { echo "the cache reset takes another key than its own"; exit 1; }
+[[ "$(keyed "$VM_CACHE_KEY_FILE" "$delete")" == 401 ]] || { echo "the cache-reset key can delete the history"; exit 1; }
+[[ "$(keyed "$VM_ADMIN_KEY_FILE" "$delete")" == 204 ]] || { echo "the admin key no longer opens the delete endpoint"; exit 1; }
+echo "victoriametrics: the cache-reset key resets the cache and nothing else"
+
 # Telegraf must write with the password from its environment (the shipped telegraf.conf).
 BAROGRAPH_VM_PORT="$BAROGRAPH_VM_PORT" BAROGRAPH_VM_PASSWORD="$(<"$VM_PASSWORD_FILE")" \
   "$BREW/opt/telegraf/bin/telegraf" --strict-env-handling --config "$repo/config/telegraf.conf" >"$tmp/telegraf.log" 2>&1 &

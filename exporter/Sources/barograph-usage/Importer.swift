@@ -187,7 +187,7 @@ enum Importer {
     }
 
     /// Returns the exit status.
-    static func run(stateDir: String, claudeDir: String, pusher: Pusher, adminKey: String?, version: String,
+    static func run(stateDir: String, claudeDir: String, pusher: Pusher, cacheKey: String?, version: String,
                     now: Double = Date().timeIntervalSince1970) -> Int32 {
         let markerPath = stateDir + "/import.json"
         let pendingPath = stateDir + "/import-pending.json"
@@ -255,7 +255,7 @@ enum Importer {
             if !pending.adopted { unlink(pendingPath) }
             return 1
         }
-        if let adminKey, let e = pusher.resetCache(authKey: adminKey) {
+        if let cacheKey, let e = pusher.resetCache(authKey: cacheKey) {
             log("import: could not reset VictoriaMetrics' query cache (\(e)); dashboards may show the import after a few minutes")
         }
         guard writeMarker(markerPath, outcome: outcome, now: now) else {

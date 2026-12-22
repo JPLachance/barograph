@@ -161,8 +161,33 @@ mutations=(
   ".githooks/pre-commit|s|\"\$trusted/security-invariants.sh\" \"\$snapshot\"|\"\$snapshot/scripts/tests/security-invariants.sh\" \"\$snapshot\"|"
   ".githooks/pre-commit|s|cmp -s \"\$trusted/\$t\"|true \"\$trusted/\$t\"|"
   "scripts/install-hooks.sh|s|git show \"\$spec\$f\"|cat \"\$f\"|"
-  "README.md|s|^git show main:scripts/install-hooks.sh \| bash -s |git config core.hooksPath .githooks|"
-  ".githooks/pre-commit|s|Install it with: git show main:scripts/install-hooks.sh \| bash -s|Install it with: scripts/install-hooks.sh|"
+  "README.md|s|^git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh \| bash -s |git config core.hooksPath .githooks|"
+  ".githooks/pre-commit|s|Install it with: git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh \| bash -s|Install it with: scripts/install-hooks.sh|"
+  # A fetched tag named main must not replace the installer or what it installs.
+  "CONTRIBUTING.md|s|git show refs/heads/main:|git show main:|"
+  "README.md|s|git show-ref --verify -q refs/heads/main && ||"
+  "AGENTS.md|s|git show refs/heads/main:|git show main:|"
+  "scripts/install-hooks.sh|s|then src=\"refs/heads/\$branch\"|then src=\"\$branch\"|"
+  "scripts/install-hooks.sh|s|src=refs/remotes/origin/main|src=origin/main|"
+  ".githooks/pre-commit|/-z \"\$links\"/d"
+  # ACLs inherited from a parent folder, which chmod does not remove.
+  "scripts/install.sh|/^drop_acls \"\$BAROGRAPH_VAR\"/d"
+  "scripts/install.sh|/^chmod 700 \"\$BAROGRAPH_VAR\"/d"
+  "scripts/install.sh|/^  drop_acls \"\$path\"/d"
+  "scripts/install.sh|s/} > \"\$draft\"/} > \"\$path\"/"
+  "scripts/common.sh|/^  drop_acls \"\$BAROGRAPH_SECRETS\"/d"
+  "scripts/common.sh|/^    drop_acls \"\$f\"/d"
+  "scripts/common.sh|s|/bin/chmod -N \"\$@\"|true|"
+  "scripts/doctor.sh|s/acl=\"\$(acl_grants \"\$p\")\"/acl=\"\"/"
+  # The import's key resets the query cache and nothing else.
+  "scripts/common.sh|s|resetCacheAuthKey=file://\$VM_CACHE_KEY_FILE|resetCacheAuthKey=file://\$VM_ADMIN_KEY_FILE|"
+  "scripts/common.sh|s/ \"\$VM_CACHE_KEY_FILE\" \"\$GRAFANA/ \"\$GRAFANA/"
+  "scripts/claude.sh|s/--cache-key-file \"\$VM_CACHE_KEY_FILE\"/--cache-key-file \"\$VM_ADMIN_KEY_FILE\"/"
+  "scripts/claude_tune_apply.py|/^    own_claude(project, False)   # as apply/d"
+  "scripts/common.sh|/^  rm -f \"\$VM_NETRC\" \"\$GRAFANA_NETRC\"/d"
+  "scripts/install.sh|/^  drop_acls \"\$drafts\"/d"
+  "scripts/install-hooks.sh|s/ \&\& ! \"\$src\" =~ [^ ]* \]\]/ \&\& false ]]/"
+  "scripts/claude_tune_apply.py|/^ *own_chain(os.path.realpath(project), /d"
   # Workflows: no write token on pull requests; releases only from main.
   ".github/workflows/ci.yml|s/contents: read/security-events: write/"
   ".github/workflows/release.yml|s/git merge-base --is-ancestor/true/"
@@ -208,8 +233,8 @@ mutations=(
   "exporter/Sources/barograph-usage/Importer.swift|/case .failure(let e):/,/return 1/{/log(\"import: cannot ask/d;s/return 1/cuts.append(.infinity)/;}"
   "exporter/Sources/barograph-usage/Importer.swift|s/open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)/open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0o644)/"
   "exporter/Sources/barograph-usage/Importer.swift|s/(\"source\", \"sessions\")/(\"source\", \"sessions\"), (\"cwd\", \"x\")/"
-  "exporter/Sources/barograph-usage/main.swift|s/adminKey: secret(options.adminKeyFile)/adminKey: options.adminKeyFile/"
-  "scripts/claude.sh|s/--admin-key-file \"\$VM_ADMIN_KEY_FILE\"/--admin-key \"\$(cat \"\$VM_ADMIN_KEY_FILE\")\"/"
+  "exporter/Sources/barograph-usage/main.swift|s/cacheKey: secret(options.cacheKeyFile)/cacheKey: options.cacheKeyFile/"
+  "scripts/claude.sh|s/--cache-key-file \"\$VM_CACHE_KEY_FILE\"/--cache-key \"\$(cat \"\$VM_CACHE_KEY_FILE\")\"/"
   "exporter/Sources/barograph-usage/UsageStore.swift|s/historyLimit = min(limit, Self.maxHistoryPoints)/historyLimit = limit/"
   "exporter/Sources/barograph-usage/Importer.swift|s/static let maxCheckpoints = 200_000/static let maxCheckpoints = Int.max/"
   "exporter/Sources/barograph-usage/Importer.swift|s/log.until = pending.until/log.until = .infinity/"
@@ -279,6 +304,23 @@ for m in "${mutations[@]}"; do
     echo "  ✘ NOT CAUGHT: $file: $expr"; survivors=$((survivors + 1))
   fi
 done
+
+# A link in place of a file fails before anything reads it. The content is unchanged,
+# so only the link check can catch these.
+for f in config/grafana/grafana.ini scripts config; do
+  copy_repo
+  mv "$work/repo/$f" "$work/moved"; ln -s "$work/moved" "$work/repo/$f"
+  if out="$("$work/repo/scripts/tests/security-invariants.sh" "$work/repo" 2>&1)" || [[ "$out" != *"links or special files"* ]]; then
+    echo "  ✘ NOT CAUGHT: $f replaced by a link"; survivors=$((survivors + 1))
+  fi
+  rm -rf "$work/moved"
+done
+
+copy_repo
+rm "$work/repo/.claude/skills/barograph-health"; ln -s /etc "$work/repo/.claude/skills/barograph-health"
+if "$work/repo/scripts/tests/security-invariants.sh" "$work/repo" >/dev/null 2>&1; then
+  echo "  ✘ NOT CAUGHT: the skill link points elsewhere"; survivors=$((survivors + 1))
+fi
 
 if (( survivors )); then echo "$survivors of ${#mutations[@]} mutations were not caught."; exit 1; fi
 echo "mutation test: all ${#mutations[@]} removals of a security measure are caught"

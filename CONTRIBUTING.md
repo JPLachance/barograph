@@ -26,7 +26,7 @@ git clone https://github.com/JPLachance/barograph.git
 cd barograph
 brew install shellcheck gitleaks zizmor actionlint semgrep          # checks
 brew install victoriametrics grafana telegraf                        # end-to-end test
-git show main:scripts/install-hooks.sh | bash -s                     # pre-commit hook
+git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s                     # pre-commit hook
 ```
 
 The pre-commit hook runs from `.git/barograph-hooks`, a copy of `main`'s hook. Never

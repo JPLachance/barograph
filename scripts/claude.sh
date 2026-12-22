@@ -53,16 +53,19 @@ write_source() {   # otlp | sessions
 # keep, as VictoriaMetrics keeps what it wrote: a second import would count it twice.
 # An import that stopped half-way notes how far it got in import-pending.json (also
 # kept), and the next try sends only the rest.
-# The VictoriaMetrics password and admin key travel as files only.
+# The VictoriaMetrics password and cache-reset key travel as files only.
 import_history() {
   local out rc=0
   out="$("$BAROGRAPH_VAR/bin/barograph-usage" --import --state-dir "$USAGE_DIR" --claude-dir "$BAROGRAPH_CLAUDE_DIR" \
            --push-url "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus" \
-           --push-password-file "$VM_PASSWORD_FILE" --admin-key-file "$VM_ADMIN_KEY_FILE" \
+           --push-password-file "$VM_PASSWORD_FILE" --cache-key-file "$VM_CACHE_KEY_FILE" \
            2>>"$BAROGRAPH_LOGS/usage.log")" || rc=$?
   [[ -n "$out" ]] && echo "    $out"
   return "$rc"
 }
+
+# An install from before the cache-reset key has neither the key nor a barograph-usage that takes it.
+import_ready() { secret_file_ok "$VM_CACHE_KEY_FILE" || die "barograph was updated since it was installed: run barograph install first"; }
 
 # Exit status 75: another import is running with the agent stopped, and starts it when it ends.
 import_busy() { (( $1 != 75 )) || die "another import of past sessions is running; it starts the agent again when it ends"; }
@@ -73,6 +76,7 @@ import_cmd() {
   # The import hands its state to the live reader: with none running, a later enable
   # would count everything since then at once. enable imports by itself.
   [[ -f "$USAGE_SOURCE_FILE" && ! -L "$USAGE_SOURCE_FILE" ]] || die "Claude Code usage is off: barograph claude enable turns it on and imports past sessions"
+  import_ready
   (umask 077; mkdir -p "$USAGE_DIR")
   # The live reader must not start from scratch while the import writes its state.
   stop_agent || die "the Claude Code agent did not stop, so nothing was imported; try again in a moment"
@@ -117,6 +121,7 @@ enable() {
   [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
   [[ -x "$BAROGRAPH_VAR/bin/barograph-usage" && -f "$AGENT_PLIST" ]] ||
     die "this needs the Claude Code agent: run barograph install first"
+  import_ready
   [[ -d "$BAROGRAPH_CLAUDE_DIR" ]] ||
     die "Claude Code's folder $BAROGRAPH_CLAUDE_DIR does not exist: run Claude Code once, or set BAROGRAPH_CLAUDE_DIR and run barograph install"
 

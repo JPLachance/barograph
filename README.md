@@ -637,7 +637,7 @@ scripts/tests/e2e-stack.sh                                                     #
 python3 -I skills/barograph-health/scripts/health_report.py --hours 24            # health report from live data
 python3 -I skills/barograph-health/scripts/claude_report.py --hours 168           # Claude Code usage report from live data
 scripts/tests/local-ci.sh                                                      # every CI check, on this Mac
-git show main:scripts/install-hooks.sh | bash -s                                # install the pre-commit hook (main's installer)
+git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s                                # install the pre-commit hook (main's installer)
 ```
 
 **Security measures are guarded by tests.** If you remove or weaken one (a
@@ -650,8 +650,9 @@ line in `scripts/tests/mutation-test.sh` to prove the invariant works.
 The pre-commit hook runs from `.git/barograph-hooks`, a copy of `main`'s hook and
 invariants, never from the files you are committing. Install it, and update it
 when the hook or its tests change on `main`, with `main`'s own installer:
-`git show main:scripts/install-hooks.sh | bash -s`. Running the installer from the working tree
-would run whatever version the checked-out branch has. A branch from someone
+`git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s`. Running the installer from the working tree
+would run whatever version the checked-out branch has, and a bare `main` could
+name a tag fetched from someone else's remote. A branch from someone
 else therefore cannot change the code that runs on your commit.
 
 **Finding new problems.** The invariants only stop known fixes from being
