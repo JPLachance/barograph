@@ -1,0 +1,1175 @@
+#!/usr/bin/env python3
+"""barograph claude tune: which MCP servers, claude.ai connectors, plugins and
+skills ride along in every request of each project without being used there,
+which setting removes each one, and what that is worth per month. Also: would
+the other prompt-cache lifetime (5 minutes or 1 hour) have cost less.
+
+Read-only: it reads Claude Code's session files and configuration and prints a
+report; it writes nothing, changes no setting and applies no recommendation.
+It keeps names and sizes only (tool, server, skill, plugin and agent names,
+project folder labels): no message text, commands, file paths or session ids.
+
+Dollars are Claude Code's own estimates at each model's rate in the window,
+read from barograph's VictoriaMetrics through claude_report (127.0.0.1, no
+proxy, password from the netrc file). Without it, figures are priced tokens
+(uncached-input equivalents). The switches are the ones measured to remove
+each item: see references/claude-tune.md. Standard library only; Python 3.9+.
+
+Usage: python3 -I claude_tune.py [--days 30] [--json]
+"""
+import argparse
+import json
+import math
+import os
+import stat
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+sys.dont_write_bytecode = True   # leave no __pycache__ in the skill folder
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import claude_report  # noqa: E402  (and through it health_report's VictoriaMetrics client)
+
+# --- Limits (tests set them tiny) ------------------------------------------------------
+MAX_FILES = 5000              # session files read
+MAX_LINE_BYTES = 16 << 20     # longer lines are skipped and counted, as the reader does
+MAX_NODES_PER_FILE = 100000   # lines kept to rebuild a request's context, as ContextTracker
+MAX_MEMOS_PER_FILE = 256
+MAX_SHAPES = 64
+MAX_TOOLS_PER_SHAPE = 4096
+MAX_PROJECTS = 200
+MAX_ITEMS = 2000              # items (and uses) kept per project
+MAX_REQUEST_KEYS = 2000000
+MAX_CONFIG_BYTES = 4 << 20
+MAX_LABEL = 128
+
+# --- Rules ----------------------------------------------------------------------------
+MIN_SESSIONS, MIN_DAYS, EVERYWHERE_DAYS = 10, 14, 30
+DAY = 86400.0
+
+# --- ContextTracker's constants and order of parts --------------------------------------
+FIXED_TPC, HISTORY_TPC, SIGNATURE_TPC, IMAGE_TOKENS = 0.43, 0.39, 0.37, 1500.0
+WEIGHTS = {"input": 1.0, "cache_read": 0.1, "cache_write_5m": 1.25, "cache_write_1h": 2.0}
+OUTPUT_WEIGHT = 5.0
+(SYSTEM_PROMPT, TOOLS_BUILTIN, TOOLS_MCP, LISTINGS, MEMORY, REMINDERS, FILES, SKILLS, USER_TEXT, ASSISTANT_TEXT,
+ THINKING, TOOL_CALLS, TOOL_RESULTS, IMAGES, COMPACT_SUMMARY, OTHER, UNATTRIBUTED) = range(17)
+N_CATEGORIES = 17
+LATE = 10 ** 9   # skill and agent entries sort after tool-keyed ones (ContextTracker leaves them unkeyed)
+KEEP = "keep: used here"
+
+
+def clean(s, default="none"):
+    """UsageStore.clean: at most 128 characters, control characters replaced."""
+    if not isinstance(s, str) or not s:
+        return default
+    out = []
+    for c in s[:MAX_LABEL]:
+        o = ord(c)
+        out.append("_" if o < 0x20 or o == 0x7F or 0x80 <= o <= 0x9F or o in (0x2028, 0x2029) else c)
+    return "".join(out)
+
+
+def prefix_form(server):
+    """A server name as Claude Code writes it in mcp__<server>__<tool>."""
+    return "".join(c if c.isascii() and (c.isalnum() or c in "_-") else "_" for c in server)
+
+
+def folder_name(path):
+    """Claude Code's folder name for a path: every character but an ASCII letter or digit becomes '-'."""
+    return "".join(c if c.isascii() and c.isalnum() else "-" for c in path)
+
+
+def project_label(folder, home):
+    """Projects.label(forFolder:): the folder name without the home folder's prefix."""
+    prefix = folder_name(home)
+    if folder == prefix:
+        return "home"
+    if folder.startswith(prefix + "-"):
+        folder = folder[len(prefix) + 1:]
+    return clean(folder, "unknown")
+
+
+def server_of(name):
+    if not name.startswith("mcp__"):
+        return "builtin"
+    rest = name[5:]
+    i = rest.find("__")
+    return clean(rest if i < 0 else rest[:i])
+
+
+def text_length(s):
+    return float(len(s)) if isinstance(s, str) else 0.0
+
+
+def json_length(v):
+    """ContextTracker.jsonLength: JSON with ', ' and ': ' and non-ASCII escaped."""
+    try:
+        return float(len(json.dumps(v, ensure_ascii=True)))
+    except (TypeError, ValueError, RecursionError):
+        return 4.0
+
+
+def number(v):
+    """A usage count: an int or float that is not a bool, finite and >= 0; else None."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    v = float(v)
+    return v if math.isfinite(v) and v >= 0 else None
+
+
+def timestamp(s):
+    if not isinstance(s, str) or len(s) > 40:
+        return None
+    s = s.strip().replace("Z", "+00:00")
+    for fmt in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
+        try:
+            return datetime.strptime(s, fmt).timestamp()
+        except ValueError:
+            pass
+    return None
+
+
+# --- Reading files: owned, never through a link, line by line ----------------------------
+
+def owned_dir(path, follow):
+    try:
+        st = os.stat(path) if follow else os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
+
+
+def list_dir(path):
+    try:
+        return sorted(os.listdir(path))
+    except OSError:
+        return []
+
+
+def written_since(path, since):
+    """False only for a file last written before since (it holds no request of the
+    window); a file that can't be checked is listed, and counted when it fails to open."""
+    try:
+        return os.lstat(path).st_mtime >= since
+    except OSError:
+        return True
+
+
+def session_files(root, stats, since=None):
+    """(project folder, session, relative path, is subagent) for every session file
+    written since the start of the window: <project>/<session>.jsonl and
+    <project>/<session>/subagents/*.jsonl. The projects folder may be a link
+    (dotfiles) but must be owned; nothing under it is followed. Older files don't
+    count toward MAX_FILES, so they can't crowd out the window's."""
+    out = []
+    if not owned_dir(root, follow=True):
+        return out
+    for project in list_dir(root):
+        if not owned_dir(os.path.join(root, project), follow=False):
+            continue
+        for entry in list_dir(os.path.join(root, project)):
+            if entry.endswith(".jsonl") and ".orphaned-" not in entry:
+                found = [(project, entry[:-6], os.path.join(project, entry), False)]
+            elif owned_dir(os.path.join(root, project, entry), False) and \
+                    owned_dir(os.path.join(root, project, entry, "subagents"), False):
+                found = [(project, entry, os.path.join(project, entry, "subagents", f), True)
+                         for f in list_dir(os.path.join(root, project, entry, "subagents")) if f.endswith(".jsonl")]
+            else:
+                continue
+            for x in found:
+                if since is not None and not written_since(os.path.join(root, x[2]), since):
+                    continue
+                if len(out) >= MAX_FILES:
+                    stats["files_over_cap"] += 1
+                else:
+                    out.append(x)
+    return out
+
+
+def open_owned(path, follow=False):
+    """(read-only file object, size, mtime) for a regular file this user owns, or
+    None. Without follow, a link is refused (O_NOFOLLOW)."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0) | (0 if follow else os.O_NOFOLLOW)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
+            os.close(fd)
+            return None
+        return os.fdopen(fd, "rb"), st.st_size, st.st_mtime
+    except OSError:
+        os.close(fd)
+        return None
+
+
+def lines(f, size, stats):
+    """The file's complete JSON-object lines, up to the size it had when opened.
+    Lines over MAX_LINE_BYTES, malformed lines and a last line without its newline
+    (still being written, or the file was cut) are skipped and counted."""
+    left = size
+    while left > 0:
+        raw = f.readline(min(MAX_LINE_BYTES + 1, left))
+        if not raw:
+            stats["lines_cut_short"] += 1   # the file shrank while it was read
+            return
+        left -= len(raw)
+        if not raw.endswith(b"\n"):
+            if len(raw) > MAX_LINE_BYTES:
+                stats["lines_over_cap"] += 1
+                while left > 0:   # skip to the end of the long line
+                    rest = f.readline(min(1 << 20, left))
+                    if not rest:
+                        return
+                    left -= len(rest)
+                    if rest.endswith(b"\n"):
+                        break
+                continue
+            stats["lines_half_written"] += 1
+            return
+        try:
+            obj = json.loads(raw)
+        except (ValueError, RecursionError):
+            stats["lines_malformed"] += 1
+            continue
+        if isinstance(obj, dict):
+            yield obj
+        else:
+            stats["lines_malformed"] += 1
+
+
+def read_json(path):
+    """A small configuration file as a JSON object, or None when missing, not this
+    user's, too big or malformed."""
+    opened = open_owned(path, follow=True)
+    if not opened:
+        return None
+    f, size, _ = opened
+    with f:
+        if size > MAX_CONFIG_BYTES:
+            return None
+        try:
+            v = json.loads(f.read(MAX_CONFIG_BYTES + 1))
+        except (ValueError, RecursionError):
+            return None
+    return v if isinstance(v, dict) else None
+
+
+# --- What rode along: a port of ContextTracker's ledger ------------------------------------
+
+class Sums(object):
+    __slots__ = ("cats", "keyed", "complete")
+
+    def __init__(self):
+        self.cats = [0.0] * N_CATEGORIES
+        self.keyed = {}   # (category, key) -> history-equivalent characters
+        self.complete = True
+
+    def add_parts(self, parts):
+        for c, key, chars in parts:
+            self.cats[c] += chars
+            if key is not None:
+                self.keyed[(c, key)] = self.keyed.get((c, key), 0.0) + chars
+
+    def add(self, o):
+        for i in range(N_CATEGORIES):
+            self.cats[i] += o.cats[i]
+        for k, v in o.keyed.items():
+            self.keyed[k] = self.keyed.get(k, 0.0) + v
+        self.complete = self.complete and o.complete
+
+
+class Node(object):
+    __slots__ = ("parent", "is_request", "parts")
+
+    def __init__(self, parent, is_request=False, parts=()):
+        self.parent, self.is_request, self.parts = parent, is_request, parts
+
+
+class Ledger(object):
+    """One file's lines, as ContextTracker's FileLedger."""
+
+    def __init__(self):
+        self.nodes, self.memos, self.totals, self.memo_order = {}, {}, {}, []
+        self.request_shapes, self.tool_uses, self.responses = {}, {}, set()
+
+    def add(self, uid, node):
+        if uid not in self.nodes and len(self.nodes) >= MAX_NODES_PER_FILE:
+            self.nodes.clear()
+            self.memos.clear()
+            self.totals.clear()
+            del self.memo_order[:]
+        self.nodes[uid] = node
+
+    def walk(self, start):
+        """The context of a request whose parent line is start: (newer, older, the cached
+        input of the request before)."""
+        newer, older = Sums(), Sums()
+        first, previous_total, q, steps = True, None, start, 0
+        while q is not None:
+            steps += 1
+            node = self.nodes.get(q)
+            if node is None or steps > MAX_NODES_PER_FILE:
+                newer.complete = False
+                break
+            (newer if first else older).add_parts(node.parts)
+            if node.is_request:
+                if first:
+                    previous_total = self.totals.get(q)
+                first = False
+                memo = self.memos.get(q)
+                if memo is not None:
+                    older.add(memo)
+                    break
+            q = node.parent
+        return newer, older, previous_total
+
+    def remember(self, uid, context):
+        self.memos[uid] = context
+        self.memo_order.append(uid)
+        if len(self.memo_order) > MAX_MEMOS_PER_FILE:
+            old = self.memo_order.pop(0)
+            self.memos.pop(old, None)
+            self.totals.pop(old, None)
+
+
+def attachment_category(t):
+    if t in ("deferred_tools_delta", "deferred_tools_record", "skill_listing", "agent_listing_delta",
+             "mcp_instructions_delta", "advisor_tool"):
+        return LISTINGS
+    if t in ("instructions", "nested_memory"):
+        return MEMORY
+    if t in ("file", "edited_text_file", "compact_file_reference", "edited_image_file", "pdf_reference"):
+        return FILES
+    if t in ("invoked_skills", "skill_mention"):
+        return SKILLS
+    if t == "queued_command":
+        return USER_TEXT
+    return REMINDERS
+
+
+def skill_entries(content, names):
+    """Each skill's share of a skill_listing's text: an entry starts at a line
+    '- <name>: ', '- <name> (' or '- <name>' alone, and runs to the next entry."""
+    starts = []
+    for n in names:
+        if not isinstance(n, str) or not n:
+            continue
+        for pat in ("- " + n + ":", "- " + n + " (", "- " + n + "\n"):
+            if content.startswith(pat):
+                starts.append((0, n))
+                break
+            i = content.find("\n" + pat)
+            if i >= 0:
+                starts.append((i + 1, n))
+                break
+        else:
+            if content == "- " + n or content.endswith("\n- " + n):
+                starts.append((len(content) - len(n) - 2, n))
+    starts.sort()
+    return [(n, float((starts[k + 1][0] if k + 1 < len(starts) else len(content)) - i))
+            for k, (i, n) in enumerate(starts)]
+
+
+class Tracker(object):
+    """Mirrors ContextTracker: the same parts, sizes, order and split of kinds, for
+    the items tune prices (MCP servers, skills, plugin agents)."""
+
+    def __init__(self):
+        self.index = {}         # tool name (or "\x01" + server, for instructions) -> first-seen order
+        self.shapes = {}
+        self.definition_chars = {}
+        self.item_of = {}       # key -> ("server", name) | ("skill", name) | ("agent", name)
+        self.late = {}
+
+    def tool_key(self, raw):
+        name = clean(raw)
+        if name not in self.index:
+            self.index[name] = len(self.index) + 1
+            if name.startswith("mcp__"):
+                self.item_of[self.index[name]] = ("server", server_of(name))
+        return self.index[name]
+
+    def instructions_key(self, server):
+        form = clean(prefix_form(server))
+        k = "\x01" + form
+        if k not in self.index:
+            self.index[k] = len(self.index) + 1
+            self.item_of[self.index[k]] = ("server", form)
+        return self.index[k]
+
+    def late_key(self, kind, name):
+        k = (kind, clean(name))
+        if k not in self.late:
+            self.late[k] = LATE + len(self.late)
+            self.item_of[self.late[k]] = k
+        return self.late[k]
+
+    def shape(self, obj):
+        h, s = obj.get("shapeHash"), obj.get("shape")
+        if not isinstance(h, str) or not isinstance(s, dict) or h in self.shapes:
+            return
+        system = sum(text_length(b.get("text")) for b in s.get("system") if isinstance(b, dict)) \
+            if isinstance(s.get("system"), list) else 0.0
+        defs = []
+        for t in (s.get("tools") if isinstance(s.get("tools"), list) else [])[:MAX_TOOLS_PER_SHAPE]:
+            if not isinstance(t, dict) or not isinstance(t.get("name"), str):
+                continue
+            key = self.tool_key(t["name"])
+            chars = json_length(t)
+            defs.append((clean(t["name"]), key, chars, t.get("defer_loading") is True))
+            self.definition_chars[key] = chars
+        if len(self.shapes) >= MAX_SHAPES:
+            self.shapes.clear()
+        self.shapes[h] = (system, defs)
+
+    def user_parts(self, obj, led):
+        msg = obj.get("message")
+        if not isinstance(msg, dict):
+            return []
+        meta, summary = obj.get("isMeta") is True, obj.get("isCompactSummary") is True
+        parts = []
+
+        def text(s):
+            if summary:
+                c = COMPACT_SUMMARY
+            elif s.startswith("<system-reminder>") or s.startswith("\n<system-reminder>"):
+                c = REMINDERS
+            elif meta:
+                c = SKILLS if s.startswith("Base directory for this skill") else REMINDERS
+            else:
+                c = USER_TEXT
+            parts.append((c, None, text_length(s)))
+        content = msg.get("content")
+        if isinstance(content, str):
+            text(content)
+            return parts
+        for b in content if isinstance(content, list) else []:
+            if not isinstance(b, dict):
+                continue
+            t = b.get("type")
+            if t == "text":
+                text(b.get("text") if isinstance(b.get("text"), str) else "")
+            elif t == "tool_result":
+                if not (isinstance(b.get("tool_use_id"), str) and b["tool_use_id"] in led.tool_uses):
+                    self.tool_key("unknown")
+                chars = 0.0
+                c = b.get("content")
+                if isinstance(c, str):
+                    chars = text_length(c)
+                else:
+                    for z in c if isinstance(c, list) else []:
+                        zt = z.get("type") if isinstance(z, dict) else None
+                        if zt == "text":
+                            chars += text_length(z.get("text"))
+                        elif zt == "image":
+                            parts.append((IMAGES, None, IMAGE_TOKENS / HISTORY_TPC))
+                        elif zt == "tool_reference":
+                            found = self.tool_key(z["tool_name"]) if isinstance(z.get("tool_name"), str) else None
+                            chars += self.definition_chars.get(found, 300.0) * FIXED_TPC / HISTORY_TPC
+                        else:
+                            chars += json_length(z)
+                parts.append((TOOL_RESULTS, None, chars))
+            elif t == "image":
+                parts.append((IMAGES, None, IMAGE_TOKENS / HISTORY_TPC))
+            else:
+                parts.append((OTHER, None, json_length(b)))
+        return parts
+
+    def attachment_parts(self, obj):
+        a = obj.get("attachment") if isinstance(obj.get("attachment"), dict) else {}
+        t = a.get("type") if isinstance(a.get("type"), str) else ""
+        chars = 0.0
+        for r in obj.get("rendered") if isinstance(obj.get("rendered"), list) else []:
+            if isinstance(r, dict) and "content" in r:
+                c = r["content"]
+                chars += text_length(c) if isinstance(c, str) else json_length(c)
+        if chars <= 0:
+            return []
+        category = attachment_category(t)
+        entries = []
+        if t == "deferred_tools_delta":
+            for name, line in zip(a.get("addedNames") or [], a.get("addedLines") or []):
+                if isinstance(name, str):
+                    entries.append((LISTINGS, self.tool_key(name), text_length(line) + 1))
+            for d in a.get("surfacedDefinitions") or []:
+                if isinstance(d, dict) and isinstance(d.get("name"), str):
+                    key = self.tool_key(d["name"])
+                    mcp = d["name"].startswith("mcp__")
+                    entries.append((TOOLS_MCP if mcp else TOOLS_BUILTIN, key if mcp else None,
+                                    json_length(d.get("definition", "")) + text_length(d.get("listing"))))
+        elif t == "mcp_instructions_delta":
+            for name, block in zip(a.get("addedNames") or [], a.get("addedBlocks") or []):
+                if isinstance(name, str):
+                    entries.append((LISTINGS, self.instructions_key(name), text_length(block)))
+        elif t == "skill_listing" and isinstance(a.get("content"), str) and isinstance(a.get("names"), list):
+            # ContextTracker keeps the skill list whole: tune splits it per skill, in the same place.
+            for name, size in skill_entries(a["content"], a["names"]):
+                entries.append((LISTINGS, self.late_key("skill", name), size))
+        elif t == "agent_listing_delta":
+            for name, line in zip(a.get("addedTypes") or [], a.get("addedLines") or []):
+                if isinstance(name, str) and ":" in name:   # a plugin's agent
+                    entries.append((LISTINGS, self.late_key("agent", name), text_length(line)))
+        named = sum(e[2] for e in entries)
+        if named <= 0:
+            return [(category, None, chars)]
+        scale = min(1.0, chars / named)
+        parts = [(c, k, size * scale) for c, k, size in entries]
+        if chars > named:
+            parts.append((category, None, chars - named))
+        return parts
+
+    def assistant_parts(self, msg, led):
+        parts, uses = [], []
+        for b in msg.get("content") if isinstance(msg.get("content"), list) else []:
+            if not isinstance(b, dict):
+                continue
+            t = b.get("type")
+            if t == "text":
+                parts.append((ASSISTANT_TEXT, None, text_length(b.get("text"))))
+            elif t in ("thinking", "redacted_thinking"):
+                sig = b.get("signature", b.get("data"))
+                parts.append((THINKING, None, max(text_length(b.get("thinking")),
+                                                  text_length(sig) * SIGNATURE_TPC / HISTORY_TPC)))
+            elif t == "tool_use":
+                name = b.get("name") if isinstance(b.get("name"), str) else None
+                parts.append((TOOL_CALLS, None, text_length(name) + json_length(b.get("input", ""))))
+                key = self.tool_key(name or "unknown")
+                if isinstance(b.get("id"), str):
+                    led.tool_uses[b["id"]] = key
+                uses.append((name, b.get("input")))
+            else:
+                parts.append((OTHER, None, json_length(b)))
+        return parts, uses
+
+    def split(self, newer, older, shape, read, w1h, w5m, inp, previous_total):
+        """ContextTracker.record: {item: (tokens, priced tokens)} in this request, and its coverage."""
+        segments = []   # (category, key, estimate)
+        complete = newer.complete and older.complete
+        if shape is not None:
+            system, defs = shape
+            for name, key, chars, deferred in defs:
+                if deferred:
+                    continue
+                mcp = name.startswith("mcp__")
+                segments.append((TOOLS_MCP if mcp else TOOLS_BUILTIN, key if mcp else None, chars * FIXED_TPC))
+            segments.append((SYSTEM_PROMPT, None, system * FIXED_TPC))
+        gap_index = len(segments)
+        for sums in (older, newer):
+            for c in range(N_CATEGORIES):
+                if sums.cats[c] <= 0:
+                    continue
+                untracked = sums.cats[c]
+                for (_, key), chars in sorted((kv for kv in sums.keyed.items() if kv[0][0] == c),
+                                              key=lambda kv: kv[0][1]):
+                    segments.append((c, key, chars * HISTORY_TPC))
+                    untracked -= chars
+                if untracked > 0.5:
+                    segments.append((c, None, untracked * HISTORY_TPC))
+        total = read + w1h + w5m + inp
+        estimate = sum(s[2] for s in segments)
+        coverage = "no_shape" if shape is None else "full" if complete else "partial"
+        scale = 1.0
+        if coverage == "full" and estimate > 0:
+            scale = total / estimate
+        elif estimate > total:
+            scale = total / estimate
+        elif total - estimate > 0:
+            segments.insert(0 if shape is None else gap_index, (UNATTRIBUTED, None, total - estimate))
+        rewrite = max(0.0, min(w1h + w5m, (previous_total or 0.0) - read))
+        bounds = [(WEIGHTS["cache_read"], read)]
+        for weight, size, start in ((WEIGHTS["cache_write_1h"], w1h, 0.0), (WEIGHTS["cache_write_5m"], w5m, w1h)):
+            again = max(0.0, min(size, rewrite - start))
+            bounds += [(weight, again), (weight, size - again)]
+        bounds.append((WEIGHTS["input"], inp))
+        items, position = {}, 0.0
+        for c, key, est in segments:
+            start = position
+            end = position + est * (1.0 if c == UNATTRIBUTED else scale)
+            kind_start, priced, counted = 0.0, 0.0, 0.0
+            for weight, size in bounds:
+                overlap = max(0.0, min(end, kind_start + size) - max(start, kind_start))
+                if overlap > 0:
+                    priced += overlap * weight
+                    counted += overlap
+                    start += overlap
+                kind_start += size
+            position = end
+            item = self.item_of.get(key) if key is not None else None
+            if item is not None:
+                t, p = items.get(item, (0.0, 0.0))
+                items[item] = (t + counted, p + priced)
+        return items, coverage
+
+
+# --- Reading every session file once --------------------------------------------------------
+
+class Scan(object):
+    def __init__(self, claude_dir, now, days):
+        self.root = os.path.join(claude_dir, "projects")
+        self.now, self.start = now, now - days * DAY
+        self.stats = {k: 0 for k in ("files", "files_unreadable", "files_over_cap", "lines_malformed",
+                                     "lines_over_cap", "lines_half_written", "lines_cut_short",
+                                     "requests_over_cap", "projects_over_cap", "items_over_cap")}
+        self.tracker = Tracker()
+        self.requests = {}        # response key -> request (each request counted once, in every file)
+        self.projects = {}        # folder -> what its requests carried and used
+        self.conversations = {}   # (folder, session) -> [(time, read, w1h, w5m, input, model)]
+        self.instruction_names = set()   # MCP servers as configured, from their instructions
+
+    def project(self, folder):
+        p = self.projects.get(folder)
+        if p is None:
+            if len(self.projects) >= MAX_PROJECTS:
+                self.stats["projects_over_cap"] += 1
+                return None
+            p = self.projects[folder] = {"sessions": set(), "first": None, "requests": 0, "uses": {}, "cwd": None}
+        return p
+
+    def run(self):
+        for folder, session, rel, sub in session_files(self.root, self.stats, self.start):
+            path = os.path.join(self.root, rel)
+            opened = open_owned(path)
+            if opened is None:
+                self.stats["files_unreadable"] += 1   # gone since it was listed, a link, or not this user's
+                continue
+            f, size, mtime = opened
+            with f:
+                if mtime < self.start:
+                    continue   # last written before the window: no request of it is in the window
+                self.stats["files"] += 1
+                try:
+                    self.read_file(f, size, folder, session, sub)
+                except (OSError, MemoryError):
+                    self.stats["files_unreadable"] += 1
+        return self
+
+    def read_file(self, f, size, folder, session, sub):
+        led, tr = Ledger(), self.tracker
+        proj = self.project(folder)
+        if proj is None:
+            return
+        conv = None if sub else self.conversations.setdefault((folder, session), [])
+        for obj in lines(f, size, self.stats):
+            t = obj.get("type")
+            if proj["cwd"] is None and isinstance(obj.get("cwd"), str):
+                proj["cwd"] = obj["cwd"]
+            if t == "api-request-shape":
+                tr.shape(obj)
+                continue
+            if t == "api-request":
+                if isinstance(obj.get("id"), str) and isinstance(obj.get("shapeHash"), str):
+                    led.request_shapes[obj["id"]] = obj["shapeHash"]
+                continue
+            uid = obj.get("uuid")
+            if not isinstance(uid, str):
+                continue
+            parent = obj.get("parentUuid") if isinstance(obj.get("parentUuid"), str) else None
+            if t == "assistant":
+                self.assistant(obj, led, uid, parent, proj, session, sub, conv)
+            elif t == "user":
+                led.add(uid, Node(parent, parts=tr.user_parts(obj, led)))
+                self.typed(obj, proj)
+            elif t == "attachment":
+                led.add(uid, Node(parent, parts=tr.attachment_parts(obj)))
+                a = obj.get("attachment")
+                if isinstance(a, dict) and a.get("type") == "mcp_instructions_delta":
+                    for n in a.get("addedNames") or []:
+                        if isinstance(n, str) and len(self.instruction_names) < MAX_ITEMS:
+                            self.instruction_names.add(clean(n))
+            elif t == "system" and obj.get("subtype") == "compact_boundary":
+                led.add(uid, Node(None))   # a compaction starts a new context, whatever its parent
+            else:
+                led.add(uid, Node(parent))
+
+    def in_window(self, obj):
+        ts = timestamp(obj.get("timestamp"))
+        return ts is not None and self.start <= ts <= self.now + 300
+
+    def use(self, proj, what):
+        if what in proj["uses"] or len(proj["uses"]) < MAX_ITEMS:
+            proj["uses"][what] = proj["uses"].get(what, 0) + 1
+        else:
+            self.stats["items_over_cap"] += 1
+
+    def typed(self, obj, proj):
+        """A /name the person typed: Claude Code writes <command-name>/name</command-name>."""
+        if not self.in_window(obj):
+            return
+        msg = obj.get("message")
+        content = msg.get("content") if isinstance(msg, dict) else None
+        if isinstance(content, str):
+            texts = [content]
+        elif isinstance(content, list):
+            texts = [b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str)]
+        else:
+            texts = []
+        for s in texts:
+            i = s.find("<command-name>/")
+            j = s.find("</command-name>", i) if i >= 0 else -1
+            name = s[i + 15:j] if i >= 0 and 0 < j - i - 15 <= MAX_LABEL else ""
+            if name and " " not in name:
+                self.use(proj, ("typed", clean(name)))
+
+    def tool_use(self, proj, name, inp):
+        if not isinstance(name, str):
+            return
+        if name.startswith("mcp__"):
+            self.use(proj, ("server", server_of(clean(name))))
+        elif name == "Skill" and isinstance(inp, dict) and isinstance(inp.get("skill"), str):
+            self.use(proj, ("skill", clean(inp["skill"])))
+        elif name in ("Agent", "Task") and isinstance(inp, dict) and isinstance(inp.get("subagent_type"), str):
+            self.use(proj, ("agent", clean(inp["subagent_type"])))
+
+    def assistant(self, obj, led, uid, parent, proj, session, sub, conv):
+        tr = self.tracker
+        msg = obj.get("message")
+        if not isinstance(msg, dict):
+            led.add(uid, Node(parent))
+            return
+        parts, uses = tr.assistant_parts(msg, led)
+        in_window = self.in_window(obj)
+        if in_window:
+            for name, inp in uses:
+                self.tool_use(proj, name, inp)
+        usage, model = msg.get("usage"), msg.get("model")
+        key = obj.get("requestRef") if isinstance(obj.get("requestRef"), str) else msg.get("id")
+        if not isinstance(usage, dict) or model == "<synthetic>" or obj.get("isApiErrorMessage") is True \
+                or not isinstance(key, str):
+            led.add(uid, Node(parent, parts=parts))
+            return
+        if key in led.responses or key in self.requests:
+            # Another line of a response already seen (or a copy of it in a resumed
+            # session): only its output grows.
+            led.add(uid, Node(parent, parts=parts))
+            r = self.requests.get(key)
+            out = number(usage.get("output_tokens"))
+            if r is not None and out is not None and out > r["output"]:
+                r["output"] = out
+            return
+        led.responses.add(key)
+        newer, older, previous_total = led.walk(parent)
+        led.add(uid, Node(parent, True, parts))
+        context = Sums()
+        context.add(older)
+        context.add(newer)
+        led.remember(uid, context)
+
+        def n(k):
+            return number(usage.get(k)) or 0.0
+        read, written, inp = n("cache_read_input_tokens"), n("cache_creation_input_tokens"), n("input_tokens")
+        split = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+        w1h = min(written, number(split.get("ephemeral_1h_input_tokens")) or 0.0)
+        led.totals[uid] = read + written   # what the cache held after it
+        if not in_window or read + written + inp <= 0:
+            return
+        if len(self.requests) >= MAX_REQUEST_KEYS:
+            self.stats["requests_over_cap"] += 1
+            return
+        shape_hash = led.request_shapes.get(key)
+        items, coverage = tr.split(newer, older, tr.shapes.get(shape_hash) if shape_hash else None,
+                                   read, w1h, written - w1h, inp, previous_total)
+        ts = timestamp(obj.get("timestamp"))
+        model = clean(model)
+        self.requests[key] = {
+            "project": proj, "model": model, "items": items, "coverage": coverage,
+            "input_priced": read * WEIGHTS["cache_read"] + w1h * WEIGHTS["cache_write_1h"]
+            + (written - w1h) * WEIGHTS["cache_write_5m"] + inp * WEIGHTS["input"],
+            "output": number(usage.get("output_tokens")) or 0.0}
+        proj["requests"] += 1
+        if not sub:
+            proj["sessions"].add(session)
+        proj["first"] = ts if proj["first"] is None else min(proj["first"], ts)
+        if conv is not None and obj.get("isSidechain") is not True:
+            conv.append((ts, read, w1h, written - w1h, inp, model))
+
+
+# --- What is configured ------------------------------------------------------------------
+
+def inventory(claude_dir, home, cwds):
+    """Names only: personal skills, enabled plugins, MCP servers as configured."""
+    skills = set(n for n in list_dir(os.path.join(claude_dir, "skills")) if not n.startswith("."))
+    settings = read_json(os.path.join(claude_dir, "settings.json")) or {}
+    enabled = settings.get("enabledPlugins") if isinstance(settings.get("enabledPlugins"), dict) else {}
+    plugins = {}
+    for k in enabled:
+        if isinstance(k, str) and "@" in k:
+            plugins.setdefault(k.split("@", 1)[0], k)
+    servers = set()
+    cfg = os.environ.get("CLAUDE_CONFIG_DIR")
+    claude_json = read_json(os.path.join(cfg, ".claude.json") if cfg else os.path.join(home, ".claude.json")) or {}
+    scopes = [claude_json]
+    if isinstance(claude_json.get("projects"), dict):
+        scopes += [p for p in claude_json["projects"].values() if isinstance(p, dict)]
+    for cwd in cwds:
+        scopes.append(read_json(os.path.join(cwd, ".mcp.json")) or {})
+    for scope in scopes:
+        if isinstance(scope.get("mcpServers"), dict):
+            servers.update(n for n in scope["mcpServers"] if isinstance(n, str))
+    return {"skills": skills, "plugins": plugins, "servers": servers}
+
+
+# --- Items, rules and money ------------------------------------------------------------------
+
+def plugins_of(inv, names):
+    """Plugin names: enabled ones, and those whose MCP servers gave instructions
+    (configured as plugin:<plugin>:<server>)."""
+    found = set(inv["plugins"])
+    found.update(n.split(":")[1] for n in names if n.startswith("plugin:") and n.count(":") >= 2)
+    return found
+
+
+def classify(item, plugins):
+    """(name, kind) for a piece that rode along: a plugin's pieces count as the plugin."""
+    kind, name = item
+    if kind == "server":
+        for p in sorted(plugins, key=len, reverse=True):
+            if name.startswith("plugin_" + prefix_form(p) + "_"):
+                return p, "plugin"
+        if name.startswith("plugin_"):
+            return name, "plugin server"   # its plugin is not named anywhere tune can read
+        return name, "connector" if name.startswith("claude_ai_") else "MCP server"
+    if ":" in name and name.split(":", 1)[0] in plugins:
+        return name.split(":", 1)[0], "plugin"
+    return name, kind
+
+
+def used(uses, name, kind, typed=True):
+    """How often an item was used: called by Claude, or (with typed) started by a /name."""
+    if kind in ("connector", "MCP server", "plugin server"):
+        return uses.get(("server", name), 0)
+    if kind == "plugin":
+        return sum(v for (k, n), v in uses.items()
+                   if (k == "server" and n.startswith("plugin_" + prefix_form(name) + "_"))
+                   or (k in ("skill", "agent", "typed") and ":" in n and n.split(":", 1)[0] == name))
+    return uses.get((kind, name), 0) + (uses.get(("typed", name), 0) if typed else 0)
+
+
+def decide(uses, name, kind, inv, names):
+    """(settings or None, words) for one item in one scope. Any use keeps it, except a
+    personal skill only ever typed: user-invocable-only removes its description and
+    keeps /name working (phase 0)."""
+    if used(uses, name, kind, typed=False):
+        return None, KEEP
+    if used(uses, name, kind) and not (kind == "skill" and name in inv["skills"]):
+        return None, KEEP
+    return switch_for(name, kind, inv, names, uses)
+
+
+def configured_name(form, names):
+    """The server's name as configured (deniedMcpServers wants it); None when unknown or ambiguous."""
+    found = set(n for n in names if clean(prefix_form(n)) == form)
+    return found.pop() if len(found) == 1 else None
+
+
+def switch_for(name, kind, inv, names, uses):
+    """(settings, words): the switch phase 0 measured to remove an unused item, or
+    (None, words) when no tested switch removes it."""
+    if kind in ("connector", "MCP server"):
+        server = configured_name(name, names)
+        if server is None and kind == "connector":
+            server = "claude.ai " + name[len("claude_ai_"):].replace("_", " ")
+        if server is None:
+            return None, "turn it off in /mcp (its configured name is not known)"
+        return {"deniedMcpServers": [{"serverName": server}]}, 'deniedMcpServers "%s"' % server
+    if kind in ("plugin", "plugin server"):
+        return None, "remove it through /plugin (no tested setting removes all of it)"
+    if kind == "skill" and name in inv["skills"]:
+        if uses.get(("typed", name)) and not uses.get(("skill", name)):
+            return {"skillOverrides": {name: "user-invocable-only"}}, 'skillOverrides "user-invocable-only" (only ever typed)'
+        return {"skillOverrides": {name: "off"}}, 'skillOverrides "off"'
+    if kind == "skill":
+        return None, "no tested setting removes it (not a personal skill)"
+    return None, "no tested setting removes it"
+
+
+def merge(a, b):
+    for k, v in b.items():
+        if isinstance(v, list):
+            have = a.setdefault(k, [])
+            have.extend(x for x in v if x not in have)
+        elif isinstance(v, dict):
+            a.setdefault(k, {}).update(v)
+        else:
+            a[k] = v
+    return a
+
+
+def replay(conversations):
+    """Priced input tokens per model: paid, and replayed with a 5-minute and a 1-hour
+    cache. A gap longer than the lifetime makes the next request write its whole
+    context again; within it, the request reads what the one before cached."""
+    out = {}
+    for reqs in conversations.values():
+        reqs = sorted((r for r in reqs if r[0] is not None), key=lambda r: r[0])
+        floor = reqs[0][1] if reqs else 0.0   # what even a new session reads (the shared system prompt)
+        prev_t = prev_cached = None
+        for ts, read, w1h, w5m, inp, model in reqs:
+            d = out.setdefault(model, {"paid": 0.0, "5m": 0.0, "1h": 0.0, "gaps_over_5m": 0, "gaps_over_1h": 0})
+            cached = read + w1h + w5m
+            d["paid"] += read * WEIGHTS["cache_read"] + w1h * WEIGHTS["cache_write_1h"] \
+                + w5m * WEIGHTS["cache_write_5m"] + inp
+            gap = None if prev_t is None else ts - prev_t
+            for label, life, weight in (("5m", 300.0, WEIGHTS["cache_write_5m"]), ("1h", 3600.0, WEIGHTS["cache_write_1h"])):
+                if gap is None:
+                    r = read
+                elif gap <= life:
+                    r = max(read, min(prev_cached, cached))
+                else:
+                    r = min(read, floor)
+                d[label] += r * WEIGHTS["cache_read"] + (cached - r) * weight + inp
+            if gap is not None:
+                d["gaps_over_5m"] += gap > 300
+                d["gaps_over_1h"] += gap > 3600
+            prev_t, prev_cached = ts, cached
+    return out
+
+
+def prices(days):
+    """Each model's dollars per priced token, from claude_report: (rates, overall, None),
+    or ({}, 0, why) when VictoriaMetrics can't give them."""
+    try:
+        loc = claude_report.locate()
+        vm = claude_report.VM(loc["port"], loc["var"] / "secrets/vm.netrc")
+    except (ValueError, OSError) as e:
+        return {}, 0.0, "VictoriaMetrics is not set up (%s)" % e
+    failures = []
+    real = vm._get
+
+    def counted(path, params):
+        try:
+            return real(path, params)
+        except Exception as e:
+            failures.append(type(e).__name__)
+            raise
+    vm._get = counted
+    rate, overall, _ = claude_report.model_rates(claude_report.Q(vm, int(days * 24)))
+    if failures:
+        # health_report answers a failed query with no data: a missing cost would read as $0.
+        return {}, 0.0, "%d VictoriaMetrics queries failed (%s)" % (len(failures), failures[0])
+    rate = dict((m, r) for m, r in rate.items() if r > 0)   # no cost recorded is unknown, not free
+    if not rate or overall <= 0:
+        return {}, 0.0, "VictoriaMetrics has no Claude Code cost for this window"
+    return rate, overall, None
+
+
+def build(days, now=None, claude_dir=None, home=None, rates=None):
+    now = time.time() if now is None else now
+    home = home or str(Path.home())
+    claude_dir = claude_dir or claude_report.claude_dir()
+    scan = Scan(claude_dir, now, days).run()
+    rate, overall, why = prices(days) if rates is None else rates
+    unit = "usd" if rate else "priced_tokens"
+
+    def value(model, priced):
+        return priced * (rate.get(model, overall) if rate else 1.0)
+
+    inv = inventory(claude_dir, home, sorted(set(p["cwd"] for p in scan.projects.values() if p["cwd"])))
+    names = scan.instruction_names | inv["servers"]
+    plugins = plugins_of(inv, names)
+
+    # Each request's value, and each item's share of it.
+    spent_by = {}
+    rows = {}   # id(project) -> {(name, kind): {...}}
+    covered = 0.0
+    whole_seen = 0
+    for r in scan.requests.values():
+        p = r["project"]
+        whole = value(r["model"], r["input_priced"] + r["output"] * OUTPUT_WEIGHT)
+        spent_by[id(p)] = spent_by.get(id(p), 0.0) + whole
+        covered += whole
+        whole_seen += r["coverage"] == "full"
+        table = rows.setdefault(id(p), {})
+        merged = {}
+        for item, (tok, priced) in r["items"].items():
+            k = classify(item, plugins)
+            t0, p0 = merged.get(k, (0.0, 0.0))
+            merged[k] = (t0 + tok, p0 + priced)
+        left = whole
+        for k, (tok, priced) in sorted(merged.items(), key=lambda kv: -kv[1][1]):
+            v = min(value(r["model"], priced), left)   # never more than the request cost
+            if v <= 0:
+                continue
+            left -= v
+            if k not in table and len(table) >= MAX_ITEMS:
+                scan.stats["items_over_cap"] += 1
+                continue
+            d = table.setdefault(k, {"value": 0.0, "requests": 0})
+            d["value"] += v
+            d["requests"] += 1
+    firsts = [p["first"] for p in scan.projects.values() if p["first"] is not None]
+    covered_days = min(days, (now - min(firsts)) / DAY) if firsts else 0.0
+
+    # Off everywhere: unused in every project, with 30 days of data.
+    all_uses = {}
+    for p in scan.projects.values():
+        for k, v in p["uses"].items():
+            all_uses[k] = all_uses.get(k, 0) + v
+    all_items = {}
+    for table in rows.values():
+        for k, d in table.items():
+            a = all_items.setdefault(k, {"value": 0.0, "requests": 0})
+            a["value"] += d["value"]
+            a["requests"] += d["requests"]
+    everywhere, everywhere_settings, everywhere_names = [], {}, set()
+    enough_everywhere = covered_days >= EVERYWHERE_DAYS - 0.01
+    if enough_everywhere:
+        for (name, kind), a in sorted(all_items.items(), key=lambda kv: -kv[1]["value"]):
+            settings, words = decide(all_uses, name, kind, inv, names)
+            if words == KEEP:
+                continue
+            everywhere.append({"item": name, "kind": kind, "uses": used(all_uses, name, kind), "requests": a["requests"],
+                               "per_30_days": a["value"] * 30.0 / covered_days, "switch": words})
+            everywhere_names.add((name, kind))
+            if settings:
+                merge(everywhere_settings, settings)
+
+    projects = []
+    for folder, p in sorted(scan.projects.items(), key=lambda kv: -spent_by.get(id(kv[1]), 0.0)):
+        if not p["requests"]:
+            continue
+        pdays = min(days, (now - p["first"]) / DAY) if p["first"] is not None else 0.0
+        spend = spent_by.get(id(p), 0.0)
+        per30 = 30.0 / max(pdays, 1.0)
+        entry = {"project": project_label(folder, home), "sessions": len(p["sessions"]), "days": round(pdays, 1),
+                 "requests": p["requests"], "spend": spend, "spend_per_30_days": spend * per30}
+        projects.append(entry)
+        if len(p["sessions"]) < MIN_SESSIONS or pdays < MIN_DAYS:
+            entry["not_enough_data"] = "%d sessions over %.1f days; advice needs %d sessions and %d days" % (
+                len(p["sessions"]), pdays, MIN_SESSIONS, MIN_DAYS)
+            continue
+        items, settings, saving = [], {}, 0.0
+        connectors_unused = connectors_all = 0
+        for (name, kind), d in sorted(rows.get(id(p), {}).items(), key=lambda kv: -kv[1]["value"]):
+            u = used(p["uses"], name, kind)
+            connectors_all += kind == "connector"
+            row = {"item": name, "kind": kind, "uses": u, "requests": d["requests"], "per_30_days": d["value"] * per30}
+            s, words = decide(p["uses"], name, kind, inv, names)
+            if words == KEEP:
+                row["switch"] = KEEP
+            elif (name, kind) in everywhere_names:
+                row["switch"] = "off everywhere (above)"
+            else:
+                row["switch"] = words
+                if s:
+                    merge(settings, s)
+                    saving += row["per_30_days"]
+                    connectors_unused += kind == "connector"
+            items.append(row)
+        if connectors_unused and connectors_unused == connectors_all:
+            # Every connector that rode along is unused here: one switch removes them all.
+            rest = [x for x in settings.pop("deniedMcpServers", []) if not x["serverName"].startswith("claude.ai ")]
+            if rest:
+                settings["deniedMcpServers"] = rest
+            settings["disableClaudeAiConnectors"] = True
+        entry.update(items=items, settings_not_applied=settings, saving_per_30_days=min(saving, entry["spend_per_30_days"]))
+
+    rep = {"window_days": days, "generated": time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(now)), "unit": unit,
+           "coverage": {"days_of_session_files": round(covered_days, 1), "projects": len(scan.projects),
+                        "sessions": sum(len(p["sessions"]) for p in scan.projects.values()),
+                        "files": scan.stats["files"], "requests": len(scan.requests), "requests_seen_whole": whole_seen,
+                        "spend_covered": covered,
+                        "skipped": {k: v for k, v in sorted(scan.stats.items()) if v and k != "files"}},
+           "everywhere": {"items": everywhere, "settings_not_applied": everywhere_settings} if enough_everywhere else
+           {"not_enough_data": "%.1f days of session files; off everywhere needs %d" % (covered_days, EVERYWHERE_DAYS)},
+           "projects": projects}
+    if not rate:
+        rep["prices"] = "%s: figures are priced tokens (uncached-input equivalents), not dollars" % why
+    cache = {}
+    for model, d in replay(scan.conversations).items():
+        for k in ("paid", "5m", "1h"):
+            cache[k] = cache.get(k, 0.0) + value(model, d[k])
+        for k in ("gaps_over_5m", "gaps_over_1h"):
+            cache[k] = cache.get(k, 0) + d[k]
+    rep["cache_lifetime"] = cache
+    return rep
+
+
+# --- Output ------------------------------------------------------------------------------------
+
+def amount(v, unit):
+    return ("$%.2f" % v) if unit == "usd" else "{:,.0f}".format(v)
+
+
+def to_markdown(r):
+    u, c = r["unit"], r["coverage"]
+    head = "$ per 30 days" if u == "usd" else "priced tokens per 30 days"
+    out = ["# barograph claude tune: last %g days (generated %s)" % (r["window_days"], r["generated"]), "",
+           "Read-only: nothing was changed. " + (
+               "Dollars are Claude Code's estimates at each model's rate in the window (list price unless an "
+               "organization set modelPricing); on a subscription they measure plan usage, not a bill."
+               if u == "usd" else "**%s.**" % r["prices"]), ""]
+    skipped = ", ".join("%s %d" % (k.replace("_", " "), v) for k, v in c["skipped"].items()) or "none"
+    out += ["**Coverage:** %.1f days of session files (Claude Code deletes them after cleanupPeriodDays, 30 by "
+            "default), %d sessions in %d projects, %d requests (%d seen whole), %s covered. Skipped: %s."
+            % (c["days_of_session_files"], c["sessions"], c["projects"], c["requests"], c["requests_seen_whole"],
+               amount(c["spend_covered"], u), skipped)]
+
+    def table(items):
+        return ["| item | kind | uses | requests it rode in | %s | switch |" % head, "|---|---|---|---|---|---|"] + [
+            "| %s | %s | %d | %d | %s | %s |" % (x["item"], x["kind"], x["uses"], x["requests"],
+                                                 amount(x["per_30_days"], u), x["switch"]) for x in items]
+
+    def settings(s, where):
+        if not s:
+            return []
+        return ["", "Not applied. To apply, merge into %s:" % where, "", "```json", json.dumps(s, indent=2, sort_keys=True), "```"]
+    e = r["everywhere"]
+    thin = [p for p in r["projects"] if "not_enough_data" in p]
+    out += ["", "## Off everywhere (unused in every project)", ""]
+    if "not_enough_data" in e:
+        out.append("Not enough data: %s." % e["not_enough_data"])
+    elif not e["items"]:
+        out.append("Nothing: every item that rode along was used somewhere.")
+    else:
+        out += table(e["items"]) + settings(e["settings_not_applied"], "your user settings (settings.json in Claude Code's folder)")
+    for p in r["projects"]:
+        if "not_enough_data" in p:
+            continue
+        out += ["", "## " + p["project"], "", "%d sessions over %.1f days, %d requests, %s per 30 days." % (
+            p["sessions"], p["days"], p["requests"], amount(p["spend_per_30_days"], u))]
+        if not p["items"]:
+            out += ["", "Nothing that tune prices rode along."]
+        else:
+            out += [""] + table(p["items"]) + settings(p["settings_not_applied"], "this project's .claude/settings.local.json")
+            if p["settings_not_applied"]:
+                out += ["", "Worth about %s per 30 days." % amount(p["saving_per_30_days"], u)]
+    if thin:
+        out += ["", "## Not enough data for advice (%d sessions and %d days needed)" % (MIN_SESSIONS, MIN_DAYS), "",
+                "| project | sessions | days | requests | %s in the window |" % ("$" if u == "usd" else "priced tokens"),
+                "|---|---|---|---|---|"]
+        out += ["| %s | %d | %.1f | %d | %s |" % (p["project"], p["sessions"], p["days"], p["requests"],
+                                                  amount(p["spend"], u)) for p in thin]
+    k = r["cache_lifetime"]
+    out += ["", "## Cache lifetime", ""]
+    if k:
+        unit = "$" if u == "usd" else "priced tokens"
+        out += ["| input, main conversations | %s |" % unit, "|---|---|", "| paid | %s |" % amount(k["paid"], u),
+                "| with a 5-minute cache | %s |" % amount(k["5m"], u), "| with a 1-hour cache | %s |" % amount(k["1h"], u), "",
+                "%d gaps between requests were over 5 minutes, %d over an hour. A gap longer than the cache lifetime "
+                "makes the next request write its whole context instead of reading it. On a subscription within plan "
+                "usage, Claude Code already uses the 1-hour cache, and these figures are plan usage, not a bill."
+                % (k["gaps_over_5m"], k["gaps_over_1h"])]
+    else:
+        out.append("No main-conversation requests in the window.")
+    out += ["", "Not covered yet: the compaction window, effort and tool output (later phases of barograph tune)."]
+    return "\n".join(out)
+
+
+def main():
+    p = argparse.ArgumentParser(description="What to switch off in Claude Code, per project (read-only).")
+    p.add_argument("--days", type=int, default=30, help="window in days (default 30)")
+    p.add_argument("--json", action="store_true", help="print JSON instead of Markdown")
+    a = p.parse_args()
+    if not 1 <= a.days <= 400:
+        p.error("--days must be between 1 and 400")
+    rep = build(a.days)
+    print(json.dumps(rep, indent=1, sort_keys=True) if a.json else to_markdown(rep))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

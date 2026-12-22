@@ -85,6 +85,22 @@ setting (file, key and value) and what it costs, such as a longer cache lifetime
 pricier writes. Then what is already fine, such as a high cache hit rate. Don't
 paste the raw report.
 
+### What to switch off, per project
+
+```bash
+python3 -I <this skill's folder>/scripts/claude_tune.py --days 30
+```
+
+(`barograph claude tune` runs the same thing.) Use it when someone asks which MCP
+servers, claude.ai connectors, plugins or skills they can turn off, or whether the
+other prompt-cache lifetime would cost less. It reads the session files directly,
+so it works without VictoriaMetrics (figures are then priced tokens, not dollars).
+Per project, it lists what rode along in every request, how often it was used, its
+cost per 30 days and the switch measured to remove it
+(`references/claude-tune.md`), with ready-to-paste settings marked "not applied".
+Relay a project's advice only when it has enough data (the report says when it
+doesn't), and never apply it yourself.
+
 Never change Claude Code's settings yourself, and never touch the
 `CLAUDE_CODE_ENABLE_TELEMETRY` or `OTEL_*` keys, which `barograph claude` manages.
 

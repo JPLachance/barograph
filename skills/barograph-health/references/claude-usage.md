@@ -119,13 +119,17 @@ The report's `levers` list each change with the dollars it touches. For each:
   (`/clear <name>`, `/resume` to come back); `/compact <focus>` when one task runs
   long. Past 100k tokens every reply re-reads everything before it.
 - **Remove tools and MCP servers never called** (`unused_tools`): each entry's
-  `deny` is the exact rule for `permissions.deny` in Claude Code's `settings.json`
-  (`~/.claude`, or `$CLAUDE_CONFIG_DIR`; the lever's `how` names the file)
-  (`"deny": ["WebFetch", "mcp__github"]`). The list stays empty while any request
+  `switch` is the exact setting for Claude Code's `settings.json` (`~/.claude`, or
+  `$CLAUDE_CONFIG_DIR`; the lever's `how` names the file). An MCP server none of whose
+  tools was called is one entry, `"deniedMcpServers": [{"serverName": "<name>"}]`,
+  which removes its list entries and its instructions (claude.ai connectors are
+  named `claude.ai <Name>` there; check other names in `/mcp`). A
+  `permissions.deny` rule `mcp__<server>` removes the list entries but leaves the
+  instructions in every request (measured: `references/claude-tune.md`). Single
+  unused tools of a server that is used are `permissions.deny` rules
+  (`"deny": ["WebFetch", "mcp__github__create_issue"]`). The list stays empty while any request
   in the window was not seen whole (the lever's `why` says how many): one seen in
-  part may have called a tool that would look unused. An MCP server none of whose tools was
-  called is one entry, `mcp__<server>`, instructions included (or disable it in
-  `/mcp`); otherwise the tools themselves are listed. A tool counts as called when
+  part may have called a tool that would look unused. A tool counts as called when
   it was used in the window or its calls are still in the conversations the
   window's requests carried (`called` in `tool_costs`; `uses` 0 then means "called
   before the window"). Core tools (Bash, Read, Edit, Write, Glob, Grep, ToolSearch)

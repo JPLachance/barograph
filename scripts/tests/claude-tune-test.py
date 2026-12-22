@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Tests for barograph claude tune: one per invariant of its design note
+(read-only, private, each request once, bounded, honest accounting, inputs that
+look alike, works without VictoriaMetrics), with tiny caps and a failure
+injected at each read.
+
+Run: python3 -I scripts/tests/claude-tune-test.py
+"""
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+
+sys.dont_write_bytecode = True   # leave no __pycache__ in the checkout
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "skills", "barograph-health", "scripts"))
+import claude_tune as ct  # noqa: E402
+import claude_report as cr  # noqa: E402
+
+FIXTURE = os.path.join(HERE, "fixtures", "tune-context.jsonl")
+NOW = 1797800000.0      # 2026-12-20T14:13:20Z, after every fixture line
+HOME = "/Users/x"
+RATES = ({"claude-opus-5-5": 1e-6}, 1e-6, None)   # a dollar per million priced tokens
+DOWN = ({}, 0.0, "VictoriaMetrics did not answer (URLError)")
+CAPS = dict((k, getattr(ct, k)) for k in ("MAX_FILES", "MAX_LINE_BYTES", "MAX_NODES_PER_FILE", "MAX_PROJECTS",
+                                          "MAX_ITEMS", "MAX_REQUEST_KEYS"))
+
+
+def iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+
+
+class Session(object):
+    """Session-file lines for one conversation, linked by uuid and parentUuid."""
+
+    def __init__(self, sid, start, cwd=HOME + "/shop"):
+        self.sid, self.t, self.cwd, self.lines, self.last, self.n = sid, start, cwd, [], None, 0
+
+    def link(self, line, dt=1.0):
+        self.n += 1
+        self.t += dt
+        uid = "%s-uuid-%d" % (self.sid, self.n)
+        line = dict(line, uuid=uid, parentUuid=self.last, sessionId=self.sid, cwd=self.cwd, timestamp=iso(self.t))
+        self.lines.append(line)
+        self.last = uid
+        return self
+
+    def raw(self, line):
+        self.lines.append(line)
+        return self
+
+    def setup(self, servers=("docs", "claude.ai Gmail"), skills=("notes", "kit:lint", "simplify"), mcp_loaded=False):
+        tools = [{"name": "Bash", "description": "b" * 800, "input_schema": {"type": "object"}}]
+        if mcp_loaded:
+            tools.append({"name": "mcp__shop__query", "description": "q" * 400, "input_schema": {"type": "object"},
+                          "defer_loading": mcp_loaded})
+        self.raw({"type": "api-request-shape", "shapeHash": "h-" + self.sid,
+                  "shape": {"system": [{"type": "text", "text": "s" * 2000}], "tools": tools}})
+        self.link({"type": "user", "message": {"role": "user", "content": "deploy the shop with AKIAEXAMPLESECRET"}})
+        names = ["mcp__%s__search" % ct.prefix_form(s) for s in servers]
+        lines = ["d" * 300 for _ in names]
+        self.link({"type": "attachment", "rendered": [{"content": "\n".join(lines)}],
+                   "attachment": {"type": "deferred_tools_delta", "addedNames": names, "addedLines": lines}})
+        blocks = ["i" * 900 for _ in servers]
+        self.link({"type": "attachment", "rendered": [{"content": "\n".join(blocks)}],
+                   "attachment": {"type": "mcp_instructions_delta", "addedNames": list(servers), "addedBlocks": blocks}})
+        content = "".join("- %s: %s\n" % (s, "x" * 200) for s in skills)
+        self.link({"type": "attachment", "rendered": [{"content": content}],
+                   "attachment": {"type": "skill_listing", "names": list(skills), "content": content,
+                                  "skillCount": len(skills), "isInitial": True}})
+        return self
+
+    def request(self, rid, read=0, write=2000, w1h=2000, inp=10, out=20, content=None, dt=1.0, **extra):
+        self.raw({"type": "api-request", "id": rid, "shapeHash": "h-" + self.sid})
+        usage = {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": read,
+                 "cache_creation_input_tokens": write,
+                 "cache_creation": {"ephemeral_1h_input_tokens": w1h, "ephemeral_5m_input_tokens": write - w1h}}
+        msg = {"id": "msg_" + rid, "model": "claude-opus-5-5", "role": "assistant",
+               "content": content or [{"type": "text", "text": "Done. The password is hunter2."}], "usage": usage}
+        msg.update(extra.pop("message", {}))
+        line = {"type": "assistant", "requestRef": rid, "message": msg}
+        line.update(extra)
+        return self.link(line, dt)
+
+    def typed(self, name):
+        return self.link({"type": "user", "message": {"role": "user", "content":
+                                                       "<command-name>/%s</command-name>\n<command-args></command-args>" % name}})
+
+    def text(self):
+        return "".join(json.dumps(l) + "\n" for l in self.lines)
+
+
+class Folder(object):
+    """A Claude folder in a temporary directory."""
+
+    def __init__(self):
+        self.dir = tempfile.mkdtemp()
+        self.claude = os.path.join(self.dir, "claude")
+        os.makedirs(os.path.join(self.claude, "projects"))
+
+    def write(self, rel, text, mode="w"):
+        path = os.path.join(self.claude, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, mode) as f:
+            f.write(text)
+        return path
+
+    def session(self, s, project="-Users-x-shop", sub=None):
+        rel = os.path.join("projects", project, s.sid + ".jsonl") if sub is None else \
+            os.path.join("projects", project, s.sid, "subagents", sub + ".jsonl")
+        return self.write(rel, s.text())
+
+    def build(self, days=30, rates=RATES, now=NOW):
+        return ct.build(days, now=now, claude_dir=self.claude, home=HOME, rates=rates)
+
+    def busy_project(self, sessions=10, days=20, project="-Users-x-shop", uses=(), typed=(), **setup):
+        """sessions spread over days, each with one request."""
+        for i in range(sessions):
+            s = Session("s%02d-%s" % (i, project[-4:]), NOW - days * 86400 + i * (days * 86400 - 3600) / max(1, sessions - 1))
+            s.setup(**setup)
+            content = [{"type": "tool_use", "id": "tu_%d" % i, "name": name, "input": inp} for name, inp in uses] if i == 0 else None
+            s.request("r%02d-%s" % (i, project[-4:]), content=content)
+            if i == 0:
+                for name in typed:
+                    s.typed(name)
+            self.session(s, project)
+
+
+def project(rep, label="shop"):
+    return [p for p in rep["projects"] if p["project"] == label][0]
+
+
+def item(p, name):
+    return [x for x in p["items"] if x["item"] == name][0]
+
+
+class Tune(unittest.TestCase):
+    def setUp(self):
+        self.f = Folder()
+        self.f.write("skills/notes/SKILL.md", "---\nname: notes\n---\n")
+        self.f.write("settings.json", json.dumps({"enabledPlugins": {"kit@market": True}}))
+
+    def tearDown(self):
+        shutil.rmtree(self.f.dir, ignore_errors=True)
+        for k, v in CAPS.items():
+            setattr(ct, k, v)
+
+    # --- Pinned to ContextTracker -------------------------------------------------------
+    def test_tune_and_context_tracker_price_the_shared_fixture_alike(self):
+        # The same numbers as SharedWithTune in exporter/Tests/barograph-usageTests/ContextTrackerTests.swift.
+        with open(FIXTURE) as src:
+            self.f.write("projects/-Users-x-shop/s1-aaaaaaaa.jsonl", src.read())
+        scan = ct.Scan(self.f.claude, NOW, 30).run()
+        priced = {}
+        for r in scan.requests.values():
+            for k, (tok, p) in r["items"].items():
+                priced[k] = priced.get(k, 0.0) + p
+        self.assertAlmostEqual(priced[("server", "docs")], 1551.2619, places=3)
+        self.assertAlmostEqual(priced[("server", "shop")], 654.1925, places=3)
+        self.assertEqual([r["coverage"] for r in scan.requests.values()], ["full"] * 3)
+
+    # --- Honest accounting ---------------------------------------------------------------
+    def test_a_project_under_the_data_threshold_gets_no_advice(self):
+        self.f.busy_project(sessions=9, days=20)
+        p = project(self.f.build())
+        self.assertIn("9 sessions", p["not_enough_data"])
+        self.assertNotIn("items", p)
+        self.f.busy_project(sessions=10, days=13, project="-Users-x-young")
+        self.assertIn("13.", project(self.f.build(), "young")["not_enough_data"])
+
+    def test_unused_items_get_the_switch_phase_0_measured(self):
+        self.f.busy_project()
+        p = project(self.f.build())
+        self.assertEqual(item(p, "docs")["switch"], 'deniedMcpServers "docs"')
+        self.assertEqual(item(p, "claude_ai_Gmail")["kind"], "connector")
+        self.assertEqual(item(p, "notes")["switch"], 'skillOverrides "off"')
+        self.assertEqual(item(p, "kit")["kind"], "plugin")
+        self.assertIn("/plugin", item(p, "kit")["switch"])
+        self.assertIn("not a personal skill", item(p, "simplify")["switch"])
+        # Every connector that rode along is unused: one switch for all of them.
+        self.assertEqual(p["settings_not_applied"], {"deniedMcpServers": [{"serverName": "docs"}],
+                                                      "disableClaudeAiConnectors": True,
+                                                      "skillOverrides": {"notes": "off"}})
+        self.assertIn("Not applied", ct.to_markdown(self.f.build()))
+
+    def test_an_item_used_once_is_kept(self):
+        self.f.busy_project(uses=[("mcp__docs__search", {"q": "x"}), ("Skill", {"skill": "kit:lint"})])
+        p = project(self.f.build())
+        self.assertEqual(item(p, "docs")["switch"], ct.KEEP)
+        self.assertEqual(item(p, "docs")["uses"], 1)
+        self.assertEqual(item(p, "kit")["switch"], ct.KEEP)
+        self.assertNotIn("deniedMcpServers", p["settings_not_applied"])
+
+    def test_a_personal_skill_only_ever_typed_becomes_user_invocable_only(self):
+        self.f.busy_project(typed=["notes", "simplify"])
+        p = project(self.f.build())
+        self.assertEqual(item(p, "notes")["uses"], 1)
+        self.assertIn("user-invocable-only", item(p, "notes")["switch"])
+        self.assertEqual(p["settings_not_applied"]["skillOverrides"], {"notes": "user-invocable-only"})
+        self.assertEqual(item(p, "simplify")["switch"], ct.KEEP)   # typed, and no tested switch keeps /simplify
+        # Started by Claude even once: kept.
+        self.f.busy_project(typed=["notes"], uses=[("Skill", {"skill": "notes"})], project="-Users-x-more")
+        self.assertEqual(item(project(self.f.build(), "more"), "notes")["switch"], ct.KEEP)
+        # Everywhere, with 30 days: the same rule in user settings.
+        self.f.busy_project(days=31, typed=["notes"], project="-Users-x-old")
+        e = self.f.build(days=40)["everywhere"]
+        self.assertNotIn("notes", [x["item"] for x in e["items"]])   # Claude started it in one project
+        shutil.rmtree(os.path.join(self.f.claude, "projects", "-Users-x-more"))
+        e = self.f.build(days=40)["everywhere"]
+        self.assertEqual(e["settings_not_applied"]["skillOverrides"], {"notes": "user-invocable-only"})
+
+    def test_off_everywhere_needs_thirty_days_and_no_use_anywhere(self):
+        self.f.busy_project(days=20)
+        self.assertIn("off everywhere needs 30", self.f.build()["everywhere"]["not_enough_data"])
+        self.f.busy_project(days=31, project="-Users-x-old", uses=[("mcp__docs__search", {})])
+        e = self.f.build(days=40)["everywhere"]
+        names = [x["item"] for x in e["items"]]
+        self.assertIn("claude_ai_Gmail", names)
+        self.assertNotIn("docs", names)   # used in one project: kept everywhere
+        self.assertEqual(e["settings_not_applied"]["deniedMcpServers"], [{"serverName": "claude.ai Gmail"}])
+
+    def test_a_saving_never_exceeds_the_spend_of_the_requests_it_acts_on(self):
+        self.f.busy_project()
+        real = ct.Tracker.split
+
+        def inflated(self_, *a):
+            items, coverage = real(self_, *a)
+            return {k: (t * 1000, p * 1000) for k, (t, p) in items.items()}, coverage
+        ct.Tracker.split = inflated
+        try:
+            p = project(self.f.build())
+        finally:
+            ct.Tracker.split = real
+        self.assertLessEqual(sum(x["per_30_days"] for x in p["items"]), p["spend_per_30_days"] + 1e-9)
+        self.assertLessEqual(p["saving_per_30_days"], p["spend_per_30_days"] + 1e-9)
+
+    def test_coverage_is_printed(self):
+        self.f.busy_project()
+        rep = self.f.build()
+        c = rep["coverage"]
+        self.assertEqual((c["sessions"], c["requests"], c["projects"]), (10, 10, 1))
+        self.assertAlmostEqual(c["days_of_session_files"], 20, places=0)
+        self.assertIn("**Coverage:** 20.0 days of session files", ct.to_markdown(rep))
+
+    # --- Each request counted once --------------------------------------------------------
+    def test_each_request_is_counted_once(self):
+        s = Session("s1", NOW - 3600).setup().request("r1").request("r2", read=2000, write=10, w1h=10)
+        # The same response written as two lines (its output grows), and a resumed session
+        # that starts with a copy of the first.
+        s.request("r2", read=2000, write=10, w1h=10, out=99)
+        self.f.session(s)
+        copy = Session("s2", NOW - 1800)
+        copy.lines = list(s.lines)
+        copy.last = s.last
+        copy.request("r3", read=2010, write=5, w1h=5)
+        self.f.session(copy)
+        scan = ct.Scan(self.f.claude, NOW, 30).run()
+        self.assertEqual(sorted(scan.requests), ["r1", "r2", "r3"])
+        self.assertEqual(scan.requests["r2"]["output"], 99)
+
+    # --- Bounded, and a failure injected at each read -----------------------------------------
+    def test_malformed_oversized_and_half_written_lines_are_skipped_and_counted(self):
+        ct.MAX_LINE_BYTES = 8192
+        s = Session("s1", NOW - 3600).setup().request("r1")
+        text = s.text() + "{not json\n" + "[1, 2]\n" + json.dumps({"type": "user", "pad": "z" * 20000}) + "\n"
+        s2 = Session("s1", s.t)
+        s2.last = s.last
+        s2.request("r2", read=2000, write=10, w1h=10)
+        text += s2.text() + '{"type": "assistant", "half'
+        self.f.write("projects/-Users-x-shop/s1.jsonl", text)
+        rep = self.f.build()
+        self.assertEqual(rep["coverage"]["requests"], 2)
+        self.assertEqual(rep["coverage"]["skipped"], {"lines_half_written": 1, "lines_malformed": 2, "lines_over_cap": 1})
+        self.assertIn("lines over cap 1", ct.to_markdown(rep))
+
+    def test_a_file_deleted_mid_scan_is_counted_and_the_rest_read(self):
+        self.f.session(Session("s1", NOW - 3600).setup().request("r1"))
+        gone = self.f.session(Session("s2", NOW - 3600).setup().request("r2"))
+        real = ct.session_files
+
+        def listing(root, stats, since=None):
+            files = real(root, stats, since)
+            os.remove(gone)   # between listing and reading
+            return files
+        ct.session_files = listing
+        try:
+            rep = self.f.build()
+        finally:
+            ct.session_files = real
+        self.assertEqual(rep["coverage"]["requests"], 1)
+        self.assertEqual(rep["coverage"]["skipped"]["files_unreadable"], 1)
+
+    def test_a_file_that_shrinks_while_read_stops_at_the_cut(self):
+        s = Session("s1", NOW - 3600).setup().request("r1")
+        path = self.f.session(s)
+        stats = dict((k, 0) for k in ("lines_cut_short", "lines_over_cap", "lines_half_written", "lines_malformed"))
+        fh, size, _ = ct.open_owned(path)
+        with open(path, "rb") as src:
+            first = src.readline()
+        os.truncate(path, len(first))   # cut after the first line once its size was taken
+        with fh:
+            got = list(ct.lines(fh, size, stats))
+        self.assertEqual(len(got), 1)
+        self.assertEqual(stats["lines_cut_short"], 1)
+
+    def test_links_out_of_the_projects_folder_are_not_followed(self):
+        outside = tempfile.mkdtemp()
+        try:
+            with open(os.path.join(outside, "s9.jsonl"), "w") as fh:
+                fh.write(Session("s9", NOW - 3600).setup().request("r9").text())
+            os.symlink(outside, os.path.join(self.f.claude, "projects", "-Users-x-linked"))
+            os.makedirs(os.path.join(self.f.claude, "projects", "-Users-x-shop"))
+            os.symlink(os.path.join(outside, "s9.jsonl"), os.path.join(self.f.claude, "projects", "-Users-x-shop", "s8.jsonl"))
+            rep = self.f.build()
+            self.assertEqual(rep["coverage"]["requests"], 0)
+            self.assertEqual(rep["coverage"]["skipped"]["files_unreadable"], 1)
+        finally:
+            shutil.rmtree(outside)
+
+    def test_old_files_do_not_crowd_the_window_out_of_the_file_cap(self):
+        ct.MAX_FILES = 2
+        for i in range(3):
+            path = self.f.session(Session("old%d" % i, NOW - 50 * 86400).setup().request("ro%d" % i))
+            os.utime(path, (NOW - 50 * 86400, NOW - 50 * 86400))
+        for i in range(2):
+            self.f.session(Session("new%d" % i, NOW - 3600).setup().request("rn%d" % i), project="-Users-x-zzz")
+        rep = self.f.build()
+        self.assertEqual(rep["coverage"]["requests"], 2)
+        self.assertNotIn("files_over_cap", rep["coverage"]["skipped"])
+
+    def test_caps_hold_with_tiny_limits(self):
+        ct.MAX_FILES, ct.MAX_PROJECTS, ct.MAX_ITEMS, ct.MAX_REQUEST_KEYS = 3, 1, 2, 1
+        for i in range(2):
+            self.f.session(Session("a%d" % i, NOW - 3600).setup().request("ra%d" % i).request("rb%d" % i, read=2000))
+        self.f.session(Session("b0", NOW - 3600).setup().request("rc0"), project="-Users-x-other")
+        self.f.session(Session("b1", NOW - 3600).setup().request("rc1"), project="-Users-x-other")
+        rep = self.f.build()
+        c = rep["coverage"]
+        self.assertEqual((c["requests"], c["projects"]), (1, 1))
+        for cap in ("files_over_cap", "projects_over_cap", "requests_over_cap", "items_over_cap"):
+            self.assertGreaterEqual(c["skipped"].get(cap, 0), 1, cap)
+
+    def test_a_long_conversation_past_the_node_cap_is_partial_not_wrong(self):
+        ct.MAX_NODES_PER_FILE = 4
+        s = Session("s1", NOW - 3600).setup().request("r1")
+        for i in range(6):
+            s.link({"type": "user", "message": {"role": "user", "content": "more"}})
+        s.request("r2", read=2000, write=10, w1h=10)
+        self.f.session(s)
+        scan = ct.Scan(self.f.claude, NOW, 30).run()
+        self.assertEqual(scan.requests["r2"]["coverage"], "partial")
+
+    # --- Inputs that look alike --------------------------------------------------------------
+    def test_defer_loading_one_is_not_true_and_boolean_usage_is_not_a_number(self):
+        s = Session("s1", NOW - 3600).setup(mcp_loaded=1).request("r1", read=True, inp=True)
+        s.request("r2", message={"model": "<synthetic>"}).request("r3", isApiErrorMessage=True)
+        self.f.session(s)
+        scan = ct.Scan(self.f.claude, NOW, 30).run()
+        self.assertEqual(sorted(scan.requests), ["r1"])
+        r = scan.requests["r1"]
+        self.assertGreater(r["items"][("server", "shop")][0], 0)   # defer_loading 1: the definition was sent
+        self.assertEqual(r["input_priced"], 2000 * 2.0)            # True is not 1 token
+        self.assertEqual(ct.number(True), None)
+        self.assertEqual(ct.number(float("nan")), None)
+
+    def test_skill_listing_entries_split_at_their_names(self):
+        content = "- a: one\n- kit:lint (kit:kit-lint): two\nlines\n- b\n"
+        self.assertEqual(ct.skill_entries(content, ["a", "kit:lint", "b", "gone", 7]),
+                         [("a", 9.0), ("kit:lint", 37.0), ("b", 4.0)])
+
+    # --- Works without VictoriaMetrics ---------------------------------------------------------
+    def test_without_victoriametrics_figures_are_priced_tokens(self):
+        self.f.busy_project()
+        rep = self.f.build(rates=DOWN)
+        self.assertEqual(rep["unit"], "priced_tokens")
+        self.assertIn("did not answer", rep["prices"])
+        md = ct.to_markdown(rep)
+        self.assertIn("priced tokens", md)
+        self.assertNotIn("$", md.replace("$ in the window", ""))
+
+    def test_prices_say_why_when_victoriametrics_fails(self):
+        class Down(cr.VM):
+            def __init__(self, port, netrc):
+                self.auth = "Basic x"
+
+            def _get(self, path, params):
+                raise TimeoutError("timed out")
+        real_vm, real_locate = ct.claude_report.VM, ct.claude_report.locate
+        ct.claude_report.VM, ct.claude_report.locate = Down, lambda: {"port": "18428", "var": cr.Path("/nonexistent")}
+        try:
+            self.assertEqual(ct.prices(30), ({}, 0.0, "2 VictoriaMetrics queries failed (TimeoutError)"))
+        finally:
+            ct.claude_report.VM, ct.claude_report.locate = real_vm, real_locate
+
+    def test_a_partial_victoriametrics_failure_is_not_read_as_free(self):
+        failing = {"sum by (model) (increase(barograph_claude_cost_usd_total[720h]))"}
+
+        class Partial(cr.VM):
+            def __init__(self, port, netrc):
+                self.auth = "Basic x"
+
+            def _get(self, path, params):
+                if params["query"] in failing:
+                    raise TimeoutError("timed out")
+                if "priced_tokens_total" in params["query"]:
+                    return [{"metric": {"category": "c", "model": "opus", "size": "s", "source": "main"}, "value": [0, "1000"]}]
+                return []
+        real_vm, real_locate = ct.claude_report.VM, ct.claude_report.locate
+        ct.claude_report.VM, ct.claude_report.locate = Partial, lambda: {"port": "18428", "var": cr.Path("/nonexistent")}
+        try:
+            self.assertEqual(ct.prices(30), ({}, 0.0, "1 VictoriaMetrics queries failed (TimeoutError)"))
+            failing.clear()   # every query answers, but no cost was recorded: unknown, not free
+            self.assertEqual(ct.prices(30)[0], {})
+        finally:
+            ct.claude_report.VM, ct.claude_report.locate = real_vm, real_locate
+
+    def test_dollars_use_each_models_rate(self):
+        self.f.session(Session("s1", NOW - 3600).setup().request("r1", write=1000, w1h=1000, inp=0, out=0))
+        rep = self.f.build(rates=({"claude-opus-5-5": 0.5}, 0.1, None))
+        self.assertAlmostEqual(rep["coverage"]["spend_covered"], 1000 * 2.0 * 0.5)
+
+    # --- Cache lifetime replay -------------------------------------------------------------------
+    def test_the_cache_lifetime_replay(self):
+        s = Session("s1", NOW - 7200).setup()
+        s.request("r1", read=100, write=1000, w1h=1000, inp=0)
+        s.request("r2", read=1100, write=100, w1h=100, inp=0, dt=600)    # 10 minutes later
+        s.request("r3", read=100, write=1100, w1h=1100, inp=0, dt=4000)  # past an hour: written again
+        self.f.session(s)
+        k = self.f.build(rates=DOWN)["cache_lifetime"]
+        self.assertAlmostEqual(k["paid"], (10 + 2000) + (110 + 200) + (10 + 2200))
+        # 5 minutes: r2 writes all but the shared prefix again; r3 too.
+        self.assertAlmostEqual(k["5m"], (10 + 1250) + (10 + 1100 * 1.25) + (10 + 1100 * 1.25))
+        self.assertAlmostEqual(k["1h"], (10 + 2000) + (110 + 200) + (10 + 2200))
+        self.assertEqual((k["gaps_over_5m"], k["gaps_over_1h"]), (2, 1))
+        self.assertIn("plan usage, not a bill", ct.to_markdown(self.f.build(rates=DOWN)))
+
+    # --- Private ------------------------------------------------------------------------------
+    def test_nothing_but_names_and_sizes_reaches_the_output(self):
+        with open(FIXTURE) as src:
+            self.f.write("projects/-Users-x-shop/s1-aaaaaaaa.jsonl", src.read())
+        self.f.busy_project(uses=[("Bash", {"command": "cat /Users/x/secret.txt"})])
+        rep = self.f.build()
+        body = json.dumps(rep) + ct.to_markdown(rep)
+        for secret in ("hunter2", "AKIAEXAMPLESECRET", "deploy the shop", "cat .env", "/Users/x", "secret.txt",
+                       "uuid-", "s1-aaaaaaaa", "r01-shop", "msg_", "s00-shop"):
+            self.assertNotIn(secret, body)
+        self.assertEqual(project(rep)["project"], "shop")
+
+    # --- Read-only --------------------------------------------------------------------------
+    def test_nothing_is_written(self):
+        self.f.busy_project()
+
+        def snapshot(root):
+            out = {}
+            for d, dirs, files in os.walk(root):
+                for n in dirs + files:
+                    st = os.lstat(os.path.join(d, n))
+                    out[os.path.join(d, n)] = (st.st_size, st.st_mtime_ns, st.st_mode)
+            return out
+        scripts = os.path.join(HERE, "..", "..", "skills", "barograph-health", "scripts")
+        before, scripts_before = snapshot(self.f.dir), sorted(os.listdir(scripts))
+        out = io.StringIO()
+        argv = sys.argv
+        sys.argv = ["claude_tune.py", "--days", "30", "--json"]
+        real_build = ct.build
+        ct.build = lambda days: real_build(days, now=NOW, claude_dir=self.f.claude, home=HOME, rates=DOWN)
+        try:
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(ct.main(), 0)
+        finally:
+            sys.argv, ct.build = argv, real_build
+        self.assertEqual(json.loads(out.getvalue())["coverage"]["requests"], 10)
+        self.assertEqual(snapshot(self.f.dir), before)
+        self.assertEqual(sorted(os.listdir(scripts)), scripts_before)
+
+    def test_everything_missing_or_malformed_is_tolerated(self):
+        self.f.write("settings.json", "{not json")
+        shutil.rmtree(os.path.join(self.f.claude, "projects"))
+        rep = self.f.build(rates=DOWN)
+        self.assertEqual(rep["coverage"]["requests"], 0)
+        self.assertIn("No main-conversation requests", ct.to_markdown(rep))
+        self.assertEqual(ct.inventory("/nonexistent", "/nonexistent", ["/nonexistent"]),
+                         {"skills": set(), "plugins": {}, "servers": set()})
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

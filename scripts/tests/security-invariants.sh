@@ -188,6 +188,18 @@ for f in skills/barograph-health/scripts/query.py skills/barograph-health/script
   require "$f" 'from health_report import VM, locate' "the skill's scripts must use health_report's client (no proxy, 127.0.0.1 only)"
   forbid "$f" 'urllib|urlopen|http\.client|socket' "a skill script with its own HTTP client can send the password through a proxy or off the Mac"
 done
+# barograph claude tune reads Claude Code's session files and settings: it is
+# read-only and reaches VictoriaMetrics only through claude_report (and so through
+# health_report's client).
+CT=skills/barograph-health/scripts/claude_tune.py
+require $CT 'import claude_report  # noqa' "tune must reach VictoriaMetrics through claude_report and health_report's client"
+forbid $CT 'urllib|urlopen|http\.client|socket' "a skill script with its own HTTP client can send the password through a proxy or off the Mac"
+require $CT 'flags = os.O_RDONLY | os.O_NONBLOCK' "tune must open every file read-only"
+require $CT '(0 if follow else os.O_NOFOLLOW)' "a link in Claude Code's projects folder makes tune read any file"
+forbid $CT 'O_WRONLY|O_RDWR|O_CREAT|O_APPEND|O_TRUNC|write_text|write_bytes|\.write\(|json\.dump\(|mkdir|makedirs|os\.(replace|rename|remove|unlink|truncate|symlink|link|chmod|chown|utime|rmdir|mkfifo|mknod)|rmtree|shutil|tempfile' "tune must never write, create or delete a file: it is read-only"
+# Every open( in tune is one of its two read-only calls (os.open with the flags above, then fdopen "rb").
+hits="$(grep -nE 'open\(' $CT | grep -v '^[0-9]*:[[:space:]]*#' | grep -vF 'fd = os.open(path, flags)' | grep -vF 'return os.fdopen(fd, "rb"), st.st_size, st.st_mtime')"
+[[ -z "$hits" ]] || bad "$CT: opens a file other than read-only through open_owned (tune must never write a file)"
 
 # --- Exporter ------------------------------------------------------------------
 P=exporter/Package.swift

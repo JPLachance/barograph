@@ -8,6 +8,25 @@ change is listed under **Changed**.
 
 ## [Unreleased]
 
+### Added
+
+- `barograph claude tune [--days N] [--json]`, read-only: per project, which MCP
+  servers, claude.ai connectors, plugins and skills ride along in every request
+  without being used there, what each costs per 30 days, and the setting measured
+  to remove it (`deniedMcpServers`, `disableClaudeAiConnectors`, `skillOverrides`),
+  as settings to paste, never applied. It also replays each conversation's pauses
+  under a 5-minute and a 1-hour prompt cache. It reads Claude Code's session files
+  directly and prices with each model's rate from VictoriaMetrics, or in priced
+  tokens without it. The skill's new `claude_tune.py` runs it.
+
+### Changed
+
+- `claude_report.py`'s `unused_tools` entries give a `switch` (was `deny`): an MCP
+  server none of whose tools was called goes in `deniedMcpServers`, because a
+  `permissions.deny` rule `mcp__<server>` leaves the server's instructions in every
+  request (measured with Claude Code 2.1.353: `references/claude-tune.md`). The
+  dashboard's advice says the same.
+
 ## [0.2.0] - 2026-12-21
 
 ### Added

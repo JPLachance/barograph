@@ -8,6 +8,8 @@
 #   barograph claude import             write past sessions at the times they happened (enable does it once)
 #   barograph claude disable            stop, and take barograph's keys out of Claude Code's settings
 #   barograph claude status             which source is on, and when data last arrived
+#   barograph claude tune [--days N] [--json]
+#                                       read-only: what to switch off per project, and its worth
 #
 # One source per Mac. barograph never takes the export away from another setup:
 # Claude Code sends it to a single destination (see claude_settings.py).
@@ -190,6 +192,12 @@ status() {
   if [[ -n "$age" ]]; then echo "Data:     the agent last reported ${age}s ago"; else echo "Data:     nothing recorded yet"; fi
 }
 
+# Read-only: reads the session files and settings, prints a report, changes nothing.
+tune() {
+  [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+  BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" python3 -I "$BAROGRAPH_HOME/skills/barograph-health/scripts/claude_tune.py" "$@"
+}
+
 cmd="${1:-status}"
 [[ $# -gt 0 ]] && shift
 case "$cmd" in
@@ -197,6 +205,7 @@ case "$cmd" in
   import)  import_cmd ;;
   disable) disable ;;
   status)  status ;;
-  -h|--help|help) sed -n '2,10s/^# \{0,1\}//p' "$0" ;;
+  tune)    tune "$@" ;;
+  -h|--help|help) sed -n '2,12s/^# \{0,1\}//p' "$0" ;;
   *) die "unknown command '$cmd' (try: barograph claude help)" ;;
 esac

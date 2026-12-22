@@ -329,11 +329,51 @@ def build(hours, top):
     return rep
 
 
+def claude_dir():
+    """Claude Code's folder, in the same order as barograph's own scripts (scripts/common.sh)."""
+    return str(Path(os.environ.get("BAROGRAPH_CLAUDE_DIR") or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser())
+
+
 def settings_file():
     """Claude Code's user settings, where permissions.deny goes."""
-    # The same order as barograph's own scripts (scripts/common.sh).
     base = os.environ.get("BAROGRAPH_CLAUDE_DIR") or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"
     return str(Path(base) / "settings.json")
+
+
+def server_switch(server):
+    """The setting that removes an unused MCP server, from the form its tool names
+    carry. deniedMcpServers wants the name as configured: claude.ai connectors are
+    "claude.ai <Name>" (claude_ai_<Name> in tool names, spaces made "_"); a plugin's
+    server (plugin_<plugin>_<server>) is removed with its plugin; any other server's
+    name is the one /mcp lists (tool names turn characters other than letters,
+    digits, "_" and "-" into "_")."""
+    if server.startswith("claude_ai_"):
+        return 'deniedMcpServers: [{"serverName": "claude.ai %s"}]' % server[len("claude_ai_"):].replace("_", " ")
+    if server.startswith("plugin_"):
+        return "remove its plugin through /plugin, or turn the server off in /mcp"
+    return 'deniedMcpServers: [{"serverName": "<%s, as /mcp lists it>"}]' % server
+
+
+def model_rates(q, priced=None):
+    """Each model's dollars per priced token in the window (its cost over its priced
+    tokens), the rate over every model, and cost recorded without a model. Cost
+    without a model is shared over every priced token, so the parts still add up to
+    the whole spend. claude_tune prices with the same rates."""
+    if priced is None:
+        priced = q.inc(PRICED, ("category", "model", "size", "source"))
+    model_cost = q.inc(COST, ("model",))
+    model_priced = {}
+    for (c, m, z, s), v in priced.items():
+        if v > 0:   # a series that exists but did not grow in the window is no evidence
+            model_priced[m] = model_priced.get(m, 0) + v
+    # A known model with cost but no priced tokens (its requests were not seen) is
+    # not shared: the split does not cover it, and tokens_split_share says so.
+    unmatched = model_cost.get("unknown", 0) if "unknown" not in model_priced else 0
+    extra = ratio(unmatched, sum(model_priced.values())) or 0
+    rate = {m: (ratio(model_cost.get(m), v) or 0) + extra for m, v in model_priced.items()}
+    overall = ratio(sum(v for m, v in model_cost.items() if m in model_priced) + unmatched,
+                    sum(model_priced.values())) or 0
+    return rate, overall, unmatched
 
 
 def context_makeup(q, spend, top):
@@ -344,20 +384,7 @@ def context_makeup(q, spend, top):
     if not priced:
         return {"context": {"note": "No request makeup recorded in this window: it needs barograph 0.2 or later "
                                     "and Claude Code's session files (~/.claude/projects)."}}
-    model_cost = q.inc(COST, ("model",))
-    model_priced = {}
-    for (c, m, z, s), v in priced.items():
-        if v > 0:   # a series that exists but did not grow in the window is no evidence
-            model_priced[m] = model_priced.get(m, 0) + v
-    # Cost Claude Code recorded without a model (no per-model breakdown) is shared
-    # over every priced token, so the parts still add up to the whole spend. A known
-    # model with cost but no priced tokens (its requests were not seen) is not: the
-    # split does not cover it, and tokens_split_share says so.
-    unmatched = model_cost.get("unknown", 0) if "unknown" not in model_priced else 0
-    extra = ratio(unmatched, sum(model_priced.values())) or 0
-    rate = {m: (ratio(model_cost.get(m), v) or 0) + extra for m, v in model_priced.items()}
-    overall = ratio(sum(v for m, v in model_cost.items() if m in model_priced) + unmatched,
-                    sum(model_priced.values())) or 0
+    rate, overall, unmatched = model_rates(q, priced)
 
     def dollars(pred):
         return sum(v * rate.get(m, 0) for (c, m, z, s), v in priced.items() if pred(c, z, s))
@@ -421,8 +448,10 @@ def context_makeup(q, spend, top):
                      "sent_loaded": int(offered.get((t, sv, "loaded"), 0)),
                      "sent_deferred": int(offered.get((t, sv, "deferred"), 0))})
     rows.sort(key=lambda r: -r["total_usd"])
-    # What to deny: an MCP server none of whose tools was called is one rule
-    # (mcp__<server>, its instructions included); otherwise the tools themselves.
+    # What to switch off: an MCP server none of whose tools was called is one
+    # deniedMcpServers entry, which removes its list entries and its instructions
+    # (a permissions.deny rule mcp__<server> leaves the instructions in every
+    # request: references/claude-tune.md); otherwise a deny rule per tool.
     unused = []
     for sv in sorted({sv for (t, sv) in tools if sv != "builtin" and sv not in server_called and suggestible(sv)}):
         always = sum(d["always_on"] for (t, s), d in tools.items() if s == sv)
@@ -432,7 +461,8 @@ def context_makeup(q, spend, top):
                          reverse=True)
             prefix = "mcp__" + sv + "__"
             examples = [t[len(prefix):] if t.startswith(prefix) else t for _, t in own[:3]]
-            unused.append({"deny": "mcp__" + sv,
+            unused.append({"name": "mcp__" + sv,
+                           "switch": server_switch(sv),
                            "what": "MCP server, %d tool%s%s, none called"
                                    % (len(own), "" if len(own) == 1 else "s",
                                       " (%s)" % ", ".join(examples) if examples else ""),
@@ -442,7 +472,8 @@ def context_makeup(q, spend, top):
                 or not suggestible(sv)):
             continue
         if sv == "builtin" or sv in server_called:
-            unused.append({"deny": t, "what": "built-in tool, never called" if sv == "builtin"
+            unused.append({"name": t, "switch": 'permissions.deny: "%s"' % t,
+                           "what": "built-in tool, never called" if sv == "builtin"
                            else "tool of MCP server %s, never called" % sv, "always_on_usd": num(d["always_on"], 4)})
     unused.sort(key=lambda x: -x["always_on_usd"])
     # A request not seen whole may have carried calls of a tool listed here as
@@ -476,7 +507,8 @@ def context_makeup(q, spend, top):
                "every request in the window is seen whole" % partial) if partial else
               "%d MCP servers and %d tools cost something and were never called"
               % (unused_servers, len(unused) - unused_servers),
-              'add them to "permissions": {"deny": [...]} in %s (mcp__<server> for a whole server), '
+              'each entry\'s switch, in %s: a whole server in "deniedMcpServers" (a permissions.deny rule '
+              "would leave its instructions in every request), single tools in \"permissions\": {\"deny\": [...]}; "
               "or disable the server in /mcp" % settings_file()),
         lever("Keep big tool output out of the conversation", cats.get("tool_results", 0),
               "tool results are re-read on every later request" + (
@@ -578,9 +610,10 @@ def flags(r):
                 % (fresh["at_stake_usd"], fresh["share"] * 100))
         unused = by["Remove tools and MCP servers never called"]
         if (unused["share"] or 0) > 0.01:
-            names = ", ".join(x["deny"] for x in r["unused_tools"][:6])
+            names = ", ".join(x["name"] for x in r["unused_tools"][:6])
             add("medium", "tools", "$%.2f (%.1f%%) paid for tools and MCP servers never called: %s (%s). "
-                "Deny them in permissions.deny" % (unused["at_stake_usd"], unused["share"] * 100, unused["why"], names))
+                "Switch them off: deniedMcpServers for a whole server, permissions.deny for a tool"
+                % (unused["at_stake_usd"], unused["share"] * 100, unused["why"], names))
         rewrite = by["Avoid cache re-writes"]
         if (rewrite["share"] or 0) > 0.08:
             add("medium", "cache", "$%.2f (%.0f%%) re-wrote context the cache had held (breaks past its lifetime, or a model or tool change)"

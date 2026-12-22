@@ -203,9 +203,13 @@ class Report(unittest.TestCase):
         self.assertEqual(by["Avoid cache re-writes"]["at_stake_usd"], 0.9)
         self.assertEqual(r["levers"][0]["change"], "Keep big tool output out of the conversation")
         # Tools at the window's average price: $10 / 1.4M priced tokens.
-        # A server none of whose tools was called is one rule, instructions included.
-        self.assertEqual([(x["deny"], x["always_on_usd"]) for x in r["unused_tools"]],
+        # A server none of whose tools was called is one deniedMcpServers entry (a deny
+        # rule would leave its instructions); a tool, one deny rule.
+        self.assertEqual([(x["name"], x["always_on_usd"]) for x in r["unused_tools"]],
                          [("mcp__shop", round(50e3 * 10 / 1.4e6, 4)), ("Monitor", round(50e3 * 10 / 1.4e6, 4))])
+        self.assertEqual([x["switch"] for x in r["unused_tools"]],
+                         ['deniedMcpServers: [{"serverName": "<shop, as /mcp lists it>"}]', 'permissions.deny: "Monitor"'])
+        self.assertIn("/plugin", cr.server_switch("plugin_kit_srv"))
         self.assertEqual(r["unused_tools"][0]["what"], "MCP server, 1 tool (orders), none called")
         bash = [x for x in r["tool_costs"] if x["tool"] == "Bash"][0]
         self.assertEqual((bash["uses"], bash["total_usd"], bash["called"]), (30, round(300e3 * 10 / 1.4e6, 4), True))
@@ -317,8 +321,9 @@ class Report(unittest.TestCase):
         a.update(inc("tool_uses_total", [({"tool": "mcp__%s__search" % drive, "server": drive}, 1.0)], ("tool", "server")))
         r = run(a)
         # $10 / 1M priced tokens: 10k is $0.10.
-        self.assertEqual([(x["deny"], x["always_on_usd"]) for x in r["unused_tools"]],
+        self.assertEqual([(x["name"], x["always_on_usd"]) for x in r["unused_tools"]],
                          [("mcp__claude_ai_Drive__fetch", 0.2), ("mcp__claude_ai_Gmail", 0.1)])
+        self.assertEqual(r["unused_tools"][1]["switch"], 'deniedMcpServers: [{"serverName": "claude.ai Gmail"}]')
         self.assertEqual(r["unused_tools"][1]["what"], "MCP server, 1 tool (send), none called")
         servers = {x["server"]: x for x in r["servers"]}
         self.assertEqual(set(servers), {"claude_ai_Drive", "claude_ai_Gmail", other})

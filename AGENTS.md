@@ -42,8 +42,10 @@ and never point `core.hooksPath` at `.githooks`.
   (`ContextTracker`): it keeps sizes and tool names only, in memory. Keep labels
   to the allow-list in `OTLPIngest.attribution` (no emails, account or prompt ids,
   paths or text). Test the settings helper with
-  `python3 -I scripts/tests/claude-settings-test.py`, and the usage report with
-  `python3 -I scripts/tests/claude-report-test.py`.
+  `python3 -I scripts/tests/claude-settings-test.py`, the usage report with
+  `python3 -I scripts/tests/claude-report-test.py`, and `barograph claude tune`
+  (read-only; it shares a fixture with `ContextTracker`'s tests, keep both in step)
+  with `python3 -I scripts/tests/claude-tune-test.py`.
 - The repository is public: Actions minutes are free, but macOS jobs are slow, so
   run `scripts/tests/local-ci.sh` before pushing. `main` and `v*` tags are
   protected by rulesets; changes land through pull requests.
