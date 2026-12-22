@@ -285,6 +285,12 @@ class Trim(unittest.TestCase):
         self.assertAlmostEqual(s["saving_per_30_days"], s["per_30_days"] * max(0.0, s["listed_tokens"] - trimmed)
                                / s["listed_tokens"])
 
+    def test_a_name_with_a_path_in_it_never_reaches_the_trial_folder(self):
+        fake = FakeClaude(lambda argv, p: [])
+        for bad in ("../x", "a/b", "..", "", "deploy\n"):
+            self.assertRaises(tr.Refused, tr.check, bad, "d", ["p"], [], fake)
+        self.assertEqual(fake.runs, [])
+
     def test_a_proposal_too_long_or_on_several_lines_is_refused(self):
         for text in ("x" * (tr.TARGET + 1), "two\nlines", "---"):
             with self.assertRaises(tr.Refused):

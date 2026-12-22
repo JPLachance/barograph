@@ -125,6 +125,8 @@ mutations=(
   "scripts/claude_tune_trim.py|s/and b\[\"input\"\].get(\"skill\") == copy/and b[\"input\"].get(\"skill\") in (copy, name)/"
   "scripts/claude_tune_trim.py|s/saving >= WORTH \* check})/True})/"
   "scripts/claude_tune_trim.py|s/^    if not yes:/    if False:/"
+  "scripts/claude_tune_trim.py|s/^    name = row\[\"skill\"\]   # from now on the folder name as listed, never the one given//"
+  "scripts/claude_tune_trim.py|s/^    if not NAME.fullmatch(name):/    if False:/"
   "scripts/claude_tune_trim.py|s/QUIET = {\"disableAllHooks\": True, /QUIET = {/"
   "scripts/claude_tune_trim.py|s/json.dumps(dict(QUIET, skillOverrides={name: \"off\"}))/json.dumps({})/"
   "scripts/claude_tune_trim.py|s/\"--verbose\", \"--settings\", json.dumps(QUIET)\], ask/\"--verbose\"], ask/"

@@ -290,6 +290,8 @@ def propose(name, old, cwd, popen=subprocess.Popen):
 
 def check(name, proposal, hits, others, popen=subprocess.Popen, say=print):
     """Replays hits and others against a copy of the skill with the proposal: (passed, failures)."""
+    if not NAME.fullmatch(name):
+        raise Refused("%r is not a skill name" % name)
     trial = tempfile.mkdtemp(prefix="barograph-trim-")
     try:
         copy = name + "-trial"
@@ -320,6 +322,7 @@ def trim(claude_dir, name, days, yes, now=None, rates=None, popen=subprocess.Pop
     if row is None:
         say("%s: not a personal skill Claude invoked in the last %d days" % (name, days))
         return 3
+    name = row["skill"]   # from now on the folder name as listed, never the one given
     say("%s: description %d characters, %s per 30 days; trimming to %d would save about %s, checking costs about %s"
         % (name, row["length"], ct.amount(row["per_30_days"], u), TARGET, ct.amount(row["saving_per_30_days"], u),
            ct.amount(row["check_cost"], u)))

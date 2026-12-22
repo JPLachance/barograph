@@ -253,6 +253,8 @@ require $TR 'shutil.rmtree(trial, ignore_errors=True)' "tune trim leaves a copy 
 require $TR 'and b["input"].get("skill") == copy' "the original skill firing counts as the trimmed copy passing"
 require $TR '"worth_it": len(d) > TARGET and saving >= WORTH * check})' "tune trim spends more tokens checking than trimming saves"
 require $TR '    if not yes:' "tune trim spends tokens without --yes"
+require $TR '    name = row["skill"]   # from now on the folder name as listed, never the one given' "a --skill value reaches a path in the trial folder"
+require $TR '    if not NAME.fullmatch(name):' "a skill name with a path in it reaches the trial folder"
 require $TR 'QUIET = {"disableAllHooks": True, "env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}}' "replayed prompts reach your own hooks, or are recorded as your usage"
 require $TR '"--settings", json.dumps(dict(QUIET, skillOverrides={name: "off"}))]' "replays run your hooks, or the original skill stays on"
 require $TR '"--verbose", "--settings", json.dumps(QUIET)], ask, cwd, popen)' "the proposal request runs your own hooks"
