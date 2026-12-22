@@ -508,6 +508,34 @@ class Tune(unittest.TestCase):
         self.assertAlmostEqual(m["5m"], m["paid"])
         self.assertEqual(m["gaps_over_5m"], 0)
 
+    def test_two_projects_sharing_a_folder_name_get_no_advice(self):
+        self.f.busy_project(sessions=12, days=20)
+        s = Session("other", NOW - 3600, cwd="/Users/x-shop").setup()   # ".../x/shop" and ".../x-shop" share it
+        s.request("r-other")
+        self.f.session(s)
+        rep = self.f.build()
+        p = [x for x in rep["projects"] if x["sessions"] == 13][0]
+        self.assertIn("two project folders share", p["not_enough_data"])
+        self.assertNotIn("settings_not_applied", p)
+
+    def test_a_subfolder_cwd_first_does_not_hide_the_projects_own(self):
+        s = Session("sub", NOW - 3600, cwd=HOME + "/shop/web").setup()
+        s.lines = [dict(l, cwd=HOME + "/shop/web") if i < 2 else l for i, l in enumerate(s.lines)]
+        s.request("r-sub")
+        self.f.session(s)
+        scan = ct.Scan(self.f.claude, NOW, 30).run()
+        p = scan.projects["-Users-x-shop"]
+        self.assertFalse(p["ambiguous"])
+
+    def test_a_session_starts_at_its_earliest_line_even_before_the_window(self):
+        s = Session("long", NOW - 40 * 86400).setup()
+        s.request("r-old")
+        s.t = NOW - 3600
+        s.request("r-new")
+        self.f.session(s)
+        scan = ct.Scan(self.f.claude, NOW, 30).run()
+        self.assertLess(scan.session_first[("-Users-x-shop", "long")], NOW - 39 * 86400)
+
     def test_the_cache_lifetime_replay(self):
         s = Session("s1", NOW - 7200).setup()
         s.request("r1", read=100, write=1000, w1h=1000, inp=0)

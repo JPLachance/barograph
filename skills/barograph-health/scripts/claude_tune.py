@@ -628,7 +628,8 @@ class Scan(object):
         self.projects = {}        # folder -> what its requests carried and used
         self.conversations = {}   # (folder, session) -> [(time, read, w1h, w5m, input, model)]
         self.instruction_names = set()   # MCP servers as configured, from their instructions
-        self.unread_by_folder = {}       # folder -> files and lines of it that could not be read
+        self.unread_by_folder = {}
+        self.session_first = {}   # (folder, session) -> its earliest line: when it started, even before the window       # folder -> files and lines of it that could not be read
 
     def project(self, folder):
         p = self.projects.get(folder)
@@ -637,7 +638,7 @@ class Scan(object):
                 self.stats["projects_over_cap"] += 1
                 return None
             p = self.projects[folder] = {"sessions": set(), "first": None, "requests": 0, "uses": {}, "cwd": None,
-                                         "folder": folder}
+                                         "folder": folder, "ambiguous": False}
         return p
 
     def run(self):
@@ -679,8 +680,23 @@ class Scan(object):
         conv = None if sub else self.conversations.setdefault((folder, session), [])
         for obj in lines(f, size, self.stats):
             t = obj.get("type")
-            if proj["cwd"] is None and isinstance(obj.get("cwd"), str):
-                proj["cwd"] = obj["cwd"]
+            cwd = obj.get("cwd")
+            if isinstance(cwd, str) and cwd != proj["cwd"]:
+                if proj["cwd"] is None:
+                    proj["cwd"] = cwd
+                elif folder_name(cwd) == folder:
+                    if folder_name(proj["cwd"]) == folder:
+                        # Claude Code names the folder after the project's path, and "/" and
+                        # "-" both become "-": two projects share it, and advice for one
+                        # could be written into the other.
+                        proj["ambiguous"] = True
+                    else:
+                        proj["cwd"] = cwd   # the first was a subfolder: this is the project's own
+            if not sub:
+                ts = timestamp(obj.get("timestamp"))
+                k = (folder, session)
+                if ts is not None and (k not in self.session_first or ts < self.session_first[k]):
+                    self.session_first[k] = ts
             if t == "api-request-shape":
                 tr.shape(obj)
                 continue
@@ -1100,6 +1116,9 @@ def build(days, now=None, claude_dir=None, home=None, rates=None):
         entry = {"project": project_label(folder, home), "sessions": len(p["sessions"]), "days": round(pdays, 1),
                  "requests": p["requests"], "spend": spend, "spend_per_30_days": spend * per30}
         projects.append(entry)
+        if p["ambiguous"]:
+            entry["not_enough_data"] = "two project folders share its session folder's name, so advice could land in the wrong one"
+            continue
         if len(p["sessions"]) < MIN_SESSIONS or pdays < MIN_DAYS:
             entry["not_enough_data"] = "%d sessions over %.1f days; advice needs %d sessions and %d days" % (
                 len(p["sessions"]), pdays, MIN_SESSIONS, MIN_DAYS)
