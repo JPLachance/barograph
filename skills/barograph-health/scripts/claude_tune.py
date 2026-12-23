@@ -1058,17 +1058,20 @@ def in_effect(data, op):
     return op["key"] in data and same(v, op.get("after"))
 
 
-def switched_off(settings, name, kind):
-    """Whether this settings file already keeps an item out of every request, however it got there."""
-    settings = settings if isinstance(settings, dict) else {}
+def switched_off(files, name, kind):
+    """Whether these settings files, the one that wins first, keep an item out of every
+    request, however it got there. A skill follows the first file that names it; a server
+    denied in any file is denied."""
+    files = [f for f in files if isinstance(f, dict)]
     if kind == "skill":
-        skills = settings.get("skillOverrides")
-        return isinstance(skills, dict) and skills.get(name) in ("off", "user-invocable-only")
-    if kind == "connector" and settings.get("disableClaudeAiConnectors") is True:
+        for f in files:
+            if isinstance(f.get("skillOverrides"), dict) and name in f["skillOverrides"]:
+                return f["skillOverrides"][name] in ("off", "user-invocable-only")
+        return False
+    if kind == "connector" and any(f.get("disableClaudeAiConnectors") is True for f in files):
         return True
-    denied = settings.get("deniedMcpServers")
-    return isinstance(denied, list) and any(
-        isinstance(x, dict) and isinstance(x.get("serverName"), str) and clean(prefix_form(x["serverName"])) == name for x in denied)
+    return any(isinstance(x, dict) and isinstance(x.get("serverName"), str) and clean(prefix_form(x["serverName"])) == name
+               for f in files if isinstance(f.get("deniedMcpServers"), list) for x in f["deniedMcpServers"])
 
 
 def verify(state, scan, plugins, now, unit):

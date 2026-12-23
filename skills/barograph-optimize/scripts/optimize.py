@@ -35,7 +35,8 @@ ARM = 10                             # sessions per arm before an experiment say
 LOWER = {"xhigh": "high", "high": "medium", "medium": "low"}   # an experiment can't set max: lowered by hand
 SETTINGS = ("model", "effortLevel", "promptCacheTtl", "subagentPromptCacheTtl", "autoCompactWindow",
             "disableClaudeAiConnectors")
-ENV = ("ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
+ENV = ("ANTHROPIC_MODEL", "FORCE_PROMPT_CACHING_5M", "CLAUDE_CODE_PROMPT_CACHE_TTL",
+       "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
        "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")
 PLAIN = re.compile(r"[A-Za-z0-9._:\[\]-]{1,64}")
 
@@ -55,7 +56,7 @@ def current_settings(claude_dir):
     out = dict((k, plain(data[k])) for k in SETTINGS if k in data)
     out.update(("env." + k, plain(env[k])) for k in ENV if k in env)
     per_model = data.get("modelSettings") if isinstance(data.get("modelSettings"), dict) else {}
-    for m, s in sorted(per_model.items())[:12]:
+    for m, s in sorted(per_model.items()):   # all of them: the advice looks up the model in use
         for k in ("effortLevel", "autoCompactWindow"):
             if isinstance(s, dict) and k in s:
                 out["%s(%s)" % (k, plain(m))] = plain(s[k])
@@ -90,11 +91,21 @@ def unusable(cwd, folder=None):
     return None
 
 
+def overridden(settings, *names):
+    """Why a change would do nothing, or None: Claude Code takes these variables before its settings and commands."""
+    for n in names:
+        v = settings.get("env." + n)
+        if v is not None and str(v).lower() not in ("0", "false", "no", "off"):
+            return "env.%s=%s in user settings overrides it: change or remove that key first" % (n, v)
+    return None
+
+
 def effort_blocked(p, level, settings, experiments):
     """(why, decided) when an effort experiment one level lower can't run in this
     project, or its own sessions already decided it; else None."""
-    if "env.CLAUDE_CODE_EFFORT_LEVEL" in settings:
-        return "env.CLAUDE_CODE_EFFORT_LEVEL in user settings overrides it: remove that key first", False
+    blocked = overridden(settings, "CLAUDE_CODE_EFFORT_LEVEL")
+    if blocked:
+        return blocked, False
     done = [x for x in experiments if not x.get("open") and x["project"] == p["project"] and x["key"] == "effortLevel"
             and x["b"] == LOWER[level]]
     if done:   # never pushed twice; the verdict fades as its sessions leave the window
@@ -132,9 +143,9 @@ def sort_out(tune, report, settings, user=None):
     # --- Exact: what rode along unused in every request ---
     # Not what the settings already switch off: the window still holds requests from before that.
     def pending(items, cwd=None):
-        files = [user] + ([ct.read_json(os.path.join(cwd, ".claude", f)) for f in ("settings.local.json", "settings.json")]
-                          if cwd else [])
-        return [x for x in items or [] if x.get("applies") and not any(ct.switched_off(f, x["item"], x["kind"]) for f in files)]
+        files = ([ct.read_json(os.path.join(cwd, ".claude", f)) for f in ("settings.local.json", "settings.json")]
+                 if cwd else []) + [user]
+        return [x for x in items or [] if x.get("applies") and not ct.switched_off(files, x["item"], x["kind"])]
     everywhere = pending((tune.get("everywhere") or {}).get("items"))
     saved = sum(x["per_30_days"] for x in everywhere)
     if money and everywhere and saved >= worth:
@@ -160,14 +171,19 @@ def sort_out(tune, report, settings, user=None):
                           "why": "what is left is worth %s per 30 days" % usd(saved)})
 
     # --- Replayed: the cache lifetime and the auto-compact window ---
-    for key, name, setting in (("cache_lifetime", "main conversations", "promptCacheTtl"),
-                               ("cache_lifetime_subagents", "subagents", "subagentPromptCacheTtl")):
+    for key, name, setting, env in (
+            ("cache_lifetime", "main conversations", "promptCacheTtl", "CLAUDE_CODE_PROMPT_CACHE_TTL"),
+            ("cache_lifetime_subagents", "subagents", "subagentPromptCacheTtl", "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL")):
         k = tune.get(key)
         if not money or not k or not k.get("paid"):
             continue
         best = min(("5m", "1h"), key=lambda t: k[t])
         saved = k["paid"] - k[best]
-        if saved >= MODELED_SHARE * k["paid"] and saved >= WORTH_USD and settings.get(setting) != best:
+        pays = saved >= MODELED_SHARE * k["paid"] and saved >= WORTH_USD
+        blocked = overridden(settings, "FORCE_PROMPT_CACHING_5M", env)
+        if pays and blocked:
+            waiting.append({"change": "Use the %s cache for %s" % (best, name), "why": blocked})
+        elif pays and settings.get(setting) != best:
             ready.append({"change": "Use the %s cache for %s" % (best, name), "evidence": "replayed",
                           "usd_in_window": saved, "why": "replaying your pauses: paid %s, %s with %s" % (
                               usd(k["paid"]), usd(k[best]), best),
@@ -179,26 +195,20 @@ def sort_out(tune, report, settings, user=None):
     c = tune.get("compaction")
     if money and c:
         saved = c.get("saving_per_30_days") or 0
-        # /autocompact saves for the model in use, over the top-level key.
-        model = next(((p.get("ran_with") or {}).get("model") for p in live if (p.get("ran_with") or {}).get("model")), "")
-        model = model.split("[")[0]
-        own, top = settings.get("autoCompactWindow(%s)" % model), settings.get("autoCompactWindow")
-        pays = saved >= MODELED_SHARE * c["paid_per_30_days"] and saved >= WORTH_USD
-        if pays and (top if own is None else own) == c["best"]:
-            ruled.append({"change": "A smaller auto-compact window", "why": "already set to the best one, %dK" % (c["best"] // 1000)})
-        elif pays and "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW" in settings:
-            waiting.append({"change": "Compact at %dK" % (c["best"] // 1000),
-                            "why": "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW in user settings overrides it: remove that key first"})
-        elif pays:
-            test.append({"change": "Compact at %dK" % (c["best"] // 1000), "evidence": "modeled",
-                         "why": "%s less per 30 days, before re-reading what a summary drops" % usd(saved),
-                         "do": "/autocompact %dk in a %s session, for a week, then this report again" % (
-                             c["best"] // 1000, model or "new"),
-                         "undo": "/autocompact %s" % own if own is not None else "/autocompact auto" if top is None else
-                                 "remove the autoCompactWindow it saved under modelSettings for that model"})
-        else:
+        # The window in effect depends on the model, the settings and the session, and
+        # /autocompact shows it: nothing here guesses it, or what to go back to.
+        blocked = overridden(settings, "CLAUDE_CODE_AUTO_COMPACT_WINDOW")
+        if saved < MODELED_SHARE * c["paid_per_30_days"] or saved < WORTH_USD:
             ruled.append({"change": "A smaller auto-compact window",
                           "why": "no window saves %.0f%% in the replay" % (100 * MODELED_SHARE)})
+        elif blocked:
+            waiting.append({"change": "Compact at %dK" % (c["best"] // 1000), "why": blocked})
+        else:
+            test.append({"change": "Compact at %dK" % (c["best"] // 1000), "evidence": "modeled",
+                         "why": "%s less per 30 days over all models, before re-reading what a summary drops" % usd(saved),
+                         "do": "/autocompact shows the window now: note it. If it is larger, /autocompact %dk, for each model "
+                               "you use in long sessions; after a week, this report again" % (c["best"] // 1000),
+                         "undo": "/autocompact with the window you noted, or /autocompact auto"})
 
     # --- To test: effort, the one lever with published gains that only your work can confirm ---
     running = [x for x in tune.get("experiments") or [] if x.get("open")]
@@ -207,6 +217,10 @@ def sort_out(tune, report, settings, user=None):
         level = (p.get("ran_with") or {}).get("effortLevel")
         rate = p["sessions"] / max(p["days"], 1.0)
         if running or p["spend"] * per30 < worth:
+            continue
+        blocked = overridden(settings, "CLAUDE_CODE_EFFORT_LEVEL")
+        if level == "max" and blocked:
+            waiting.append({"change": "Effort high instead of max in %s" % p["project"], "why": blocked})
             continue
         if level == "max":
             test.append({"change": "Effort high instead of max in %s" % p["project"], "evidence": "published",
@@ -240,7 +254,10 @@ def sort_out(tune, report, settings, user=None):
     sub = report.get("subagents") or {}
     big = [x for x in sub.get("by_agent_and_model") or [] if re.search("opus|fable", x["model"])]
     big_usd = sum(x["spend_usd"] or 0 for x in big)
-    if big_usd >= WORTH_SHARE * covered and big_usd >= WORTH_USD:
+    blocked = overridden(settings, "CLAUDE_CODE_SUBAGENT_MODEL_FORCE")
+    if big_usd >= WORTH_SHARE * covered and big_usd >= WORTH_USD and blocked:
+        waiting.append({"change": "A cheaper model for some subagents", "why": blocked})
+    elif big_usd >= WORTH_SHARE * covered and big_usd >= WORTH_USD:
         test.append({"change": "A cheaper model for some subagents", "evidence": "published",
                      "why": "%s on Opus or Fable subagents (%s)" % (usd(big_usd), ", ".join(
                          sorted(set("unnamed" if x["agent"] == "none" else x["agent"] for x in big)))),

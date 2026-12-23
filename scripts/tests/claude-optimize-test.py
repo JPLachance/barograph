@@ -153,23 +153,36 @@ class SortOut(unittest.TestCase):
         self.assertEqual(ready(user={"disableClaudeAiConnectors": True}, **gmail), [])
         for v in ("off", "user-invocable-only"):
             self.assertEqual(ready(user={"skillOverrides": {"notes": v}}, item="notes", kind="skill"), [])
+        # A project that switches the skill back on wins over your user settings.
+        self.assertEqual(len(ready(user={"skillOverrides": {"notes": "off"}}, local={"skillOverrides": {"notes": "on"}},
+                                   item="notes", kind="skill")), 1)
 
-    def test_the_compact_window_follows_the_model_in_use(self):
+    def test_the_compact_test_leaves_the_window_in_effect_to_the_command(self):
         best = {"paid_per_30_days": 100.0, "saving_per_30_days": 20.0, "best": 300000}
-        p = project(ran_with={"model": "claude-opus-5-6[1m]"})
-        opus, sonnet = "autoCompactWindow(claude-opus-5-6)", "autoCompactWindow(claude-sonnet-5-6)"
+        for have in ({}, {"autoCompactWindow": 300000}, {"autoCompactWindow(claude-sonnet-5-6)": 300000}):
+            row = [x for x in self.out(tune(project(), compaction=best), settings=have)["test"] if "Compact" in x["change"]][0]
+            self.assertIn("note it", row["do"])
+            self.assertIn("the window you noted", row["undo"])
 
-        def rows(section, have):
-            return [x for x in self.out(tune(p, compaction=best), settings=have)[section] if "ompact" in x["change"]]
-        for have in ({"autoCompactWindow": 300000}, {opus: 300000}):
-            self.assertIn("already set", rows("ruled_out", have)[0]["why"])
-        for have, undo in (({}, "/autocompact auto"), ({sonnet: 300000}, "/autocompact auto"),
-                           ({"autoCompactWindow": 300000, opus: 1000000}, "/autocompact 1000000"),
-                           ({"autoCompactWindow": 500000}, "remove the autoCompactWindow it saved")):
-            self.assertIn(undo, rows("test", have)[0]["undo"])
-        env = {"env.CLAUDE_CODE_AUTO_COMPACT_WINDOW": "800000"}
-        self.assertEqual(rows("test", env), [])
-        self.assertIn("remove that key", rows("waiting", env)[0]["why"])
+    def test_a_variable_that_wins_over_the_change_is_said_first(self):
+        t = tune(project(effort="max"), compaction={"paid_per_30_days": 100.0, "saving_per_30_days": 20.0, "best": 300000},
+                 cache_lifetime={"paid": 100.0, "5m": 130.0, "1h": 60.0},
+                 cache_lifetime_subagents={"paid": 100.0, "5m": 130.0, "1h": 60.0})
+        r = report(agents=[{"agent": "general-purpose", "model": "claude-opus-5-6", "spend_usd": 50.0}])
+        both = ["Use the 1h cache for main conversations", "Use the 1h cache for subagents"]
+        for name, value, changes in (("FORCE_PROMPT_CACHING_5M", "1", both), ("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m", both[:1]),
+                                     ("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "5m", both[1:]),
+                                     ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "800000", ["Compact at 300K"]),
+                                     ("CLAUDE_CODE_EFFORT_LEVEL", "max", ["Effort high instead of max in shop"]),
+                                     ("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", "1", ["A cheaper model for some subagents"])):
+            self.assertIn(name, op.ENV)
+            free, got = self.out(t, r), self.out(t, r, settings={"env." + name: value})
+            self.assertEqual(names(got["waiting"]), changes, name)
+            self.assertIn(name, got["waiting"][0]["why"])
+            for change in changes:
+                self.assertIn(change, names(free["ready"] + free["test"]))
+                self.assertNotIn(change, names(got["ready"] + got["test"]))
+        self.assertEqual(self.out(t, r, settings={"env.CLAUDE_CODE_SUBAGENT_MODEL_FORCE": "0"})["waiting"], [])
 
     def test_a_test_that_cannot_fill_the_window_is_not_offered(self):
         r = self.out(tune(project(sessions=10, days=20.0)))   # 40 days to 20 sessions; 30 days of files
@@ -234,6 +247,14 @@ class Settings(unittest.TestCase):
         self.assertEqual(s, {"model": "opus", "effortLevel": "(set)", "env.ANTHROPIC_MODEL": "claude-opus-5-6",
                              "effortLevel(claude-opus-5-6)": "medium", "statusLine": False})
         self.assertNotIn("SECRET", json.dumps(s))
+
+    def test_every_models_own_settings_are_read(self):
+        # The model in use may sort last: missing its window would print the wrong undo.
+        models = dict(("claude-a-%02d" % i, {"effortLevel": "low"}) for i in range(20))
+        models["claude-opus-5-6"] = {"autoCompactWindow": 400000}
+        with open(os.path.join(self.dir, "settings.json"), "w") as f:
+            json.dump({"modelSettings": models}, f)
+        self.assertEqual(op.current_settings(self.dir)["autoCompactWindow(claude-opus-5-6)"], 400000)
 
     def test_no_settings_file_is_no_settings(self):
         self.assertEqual(op.current_settings(self.dir), {"statusLine": False})
