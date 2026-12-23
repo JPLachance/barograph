@@ -76,8 +76,12 @@ Then ask which changes to make. Name each one and the file it changes.
 ## 4. Apply what they approved
 
 - Use barograph's commands wherever one exists. They record the old value, refuse
-  unsafe cases and can be undone; a hand edit does none of that. Run each first
-  without `--yes`, show the result, then run it with `--yes` once it is approved.
+  unsafe cases and can be undone; a hand edit does none of that. Preview `apply`,
+  `revert` and `experiment start` or `stop` by leaving off `--yes`, show the result, then
+  add `--yes` once it is approved.
+- `--yes` works out the advice again, so it can differ from the preview. Compare what it
+  printed with what they approved, and offer to revert any extra change by its ID. If one
+  file is refused, the others were still written: go by the IDs, not the exit code.
 - **They refuse while a Claude Code session is running in that project**, and if you
   were started there, that session is you. Don't work around it. Give the person
   the exact command to run in a terminal after they exit.
@@ -86,7 +90,8 @@ Then ask which changes to make. Name each one and the file it changes.
 - For a setting with no command, show the exact key and value, get a yes, change only
   that key and keep a copy of the old file. Never touch `CLAUDE_CODE_ENABLE_TELEMETRY`
   or `OTEL_*`, which `barograph claude` manages, or managed settings.
-- Something they want to keep whatever its use: `barograph claude tune pin ITEM`.
+- Something they want to keep whatever its use: `barograph claude tune pin ITEM`. It and
+  `unpin` have no preview and write at once, so ask first.
 
 ## 5. Check that it worked
 
@@ -96,8 +101,9 @@ for an experiment. They can just ask "did it work?". Then run the script again:
 - **Changes already applied** gives a verdict per change. Relay "propose revert"
   with the revert command.
 - **Experiments**: "measuring" and "no difference yet" support no claim. "keep"
-  means the cost difference is statistically clear and no quality signal got worse.
-  Those signals are tool errors, rejections, interruptions and compactions, which
+  names the winner. If that is the new value, it was clearly cheaper and no quality signal
+  got worse. If it is the usual value, the test failed: say why (it cost more, or it was
+  cheaper but worse on a signal). The signals are tool errors, rejections, interruptions and compactions, which
   can miss a subtly worse answer, so ask how the results felt before keeping it.
 - Don't compare total spend before and after. It mostly shows how much they worked.
 

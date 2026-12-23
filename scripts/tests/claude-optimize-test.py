@@ -20,9 +20,14 @@ sys.path.insert(0, os.path.join(ROOT, "skills", "barograph-optimize", "scripts")
 import optimize as op  # noqa: E402
 
 
-def project(name="shop", cwd=ROOT, sessions=20, days=20.0, per30=100.0, saving=0.0, effort="medium", **more):
+HERE_NOW = "/fixture/shop"   # a project folder that counts as usable, wherever this checkout is
+real_unusable = op.unusable
+
+
+def project(name="shop", cwd=HERE_NOW, sessions=20, days=20.0, per30=100.0, saving=0.0, effort="medium", **more):
     p = {"project": name, "cwd": cwd, "sessions": sessions, "days": days, "spend": per30 * days / 30,
-         "spend_per_30_days": per30, "saving_per_30_days": saving, "ran_with": {"effortLevel": effort}}
+         "spend_per_30_days": per30, "saving_per_30_days": saving, "ran_with": {"effortLevel": effort},
+         "items": [{"item": "docs", "per_30_days": saving, "applies": True}]}
     p.update(more)
     return p
 
@@ -44,6 +49,11 @@ def names(rows):
 
 
 class SortOut(unittest.TestCase):
+    def setUp(self):
+        p = mock.patch.object(op, "unusable", lambda cwd, folder=None: None if cwd == HERE_NOW else real_unusable(cwd, folder))
+        p.start()
+        self.addCleanup(p.stop)
+
     def out(self, t, r=None, settings=None):
         return op.sort_out(t, r or report(), dict({"statusLine": False}, **(settings or {})))
 
@@ -58,11 +68,11 @@ class SortOut(unittest.TestCase):
         self.assertEqual((gone["ready"], gone["test"]), ([], []))
         self.assertIn("no longer exists", gone["ruled_out"][0]["why"])
         with mock.patch.object(op.os.path, "isdir", return_value=True):
-            self.assertEqual(op.unusable("/tmp/shop"), "a temporary folder")
-            self.assertIn("outside your home", op.unusable("/Volumes/Work/shop"))
-            mine = os.path.expanduser("~/shop")
-            self.assertIsNone(op.unusable(mine, op.ct.folder_name(mine)))
-            self.assertIn("another folder", op.unusable(mine, "-elsewhere"))
+            self.assertEqual(real_unusable("/tmp/shop"), "a temporary folder")
+            self.assertIn("outside your home", real_unusable("/Volumes/Work/shop"))
+            with mock.patch.dict(os.environ, {"HOME": "/Users/me"}):
+                self.assertIsNone(real_unusable("/Users/me/shop", "-Users-me-shop"))
+                self.assertIn("another folder", real_unusable("/Users/me/shop", "-elsewhere"))
 
     def test_too_little_data_is_waiting_not_advice(self):
         r = self.out(tune(project(saving=50.0, not_enough_data="3 sessions")))
@@ -74,6 +84,9 @@ class SortOut(unittest.TestCase):
         self.assertEqual(r["ready"], [])
         r = self.out(tune(project(), cache_lifetime={"paid": 100.0, "5m": 130.0, "1h": 90.0}))
         self.assertEqual(r["ready"][0]["do"], '"promptCacheTtl": "1h" in user settings')
+        self.assertEqual(r["ready"][0]["undo"], "remove the key")
+        r = self.out(tune(project(), cache_lifetime={"paid": 100.0, "5m": 130.0, "1h": 90.0}), settings={"promptCacheTtl": "5m"})
+        self.assertEqual(r["ready"][0]["undo"], 'set it back to "5m"')
         r = self.out(tune(project(), compaction={"paid_per_30_days": 100.0, "saving_per_30_days": 4.0, "best": 300000}))
         self.assertIn("A smaller auto-compact window", names(r["ruled_out"]))
 
@@ -104,6 +117,10 @@ class SortOut(unittest.TestCase):
         r = self.out(tune(project(), project("next"), experiments=[lost]))
         self.assertEqual(names(r["test"]), ["Effort low instead of medium in next"])   # the next project gets its turn
         self.assertIn("low costs more", [x for x in r["ruled_out"] if "Effort" in x["change"]][0]["why"])
+        aged = dict(lost, keep=None, verdict="measuring", started="2026-10-01")   # its sessions left the window
+        r = self.out(tune(project(), experiments=[aged]))
+        self.assertEqual(r["test"], [])
+        self.assertIn("already tested from 2026-10-01", [x for x in r["ruled_out"] if "Effort" in x["change"]][0]["why"])
         r = self.out(tune(project()), settings={"env.CLAUDE_CODE_EFFORT_LEVEL": "medium"})
         self.assertEqual(r["test"], [])
         self.assertIn("remove that key", r["waiting"][0]["why"])
@@ -111,6 +128,35 @@ class SortOut(unittest.TestCase):
             self.assertEqual(self.out(tune(project()))["test"], [])
         top = self.out(tune(project(effort="max")))["test"]
         self.assertNotIn("experiment start", top[0]["do"])
+
+    def test_commands_rebuild_the_report_they_came_from(self):
+        r = self.out(tune(project(saving=20.0), window_days=90))
+        self.assertTrue(r["ready"][0]["do"].endswith("--project=shop --days=90"))
+        self.assertTrue(r["test"][0]["do"].endswith("effortLevel=low --days=90"))
+
+    def test_what_is_already_applied_is_not_proposed_again(self):
+        def change(**more):
+            return dict({"id": "c1", "scope": "project", "project": "shop", "items": ["docs"], "in_effect": "yes"}, **more)
+        self.assertEqual(self.out(tune(project(saving=20.0), changes=[change()]))["ready"], [])
+        self.assertEqual(self.out(tune(project(saving=20.0), changes=[change(scope="everywhere", project=None)]))["ready"], [])
+        for c in (change(in_effect="no"), change(project="other")):
+            self.assertEqual(len(self.out(tune(project(saving=20.0), changes=[c]))["ready"]), 1)
+        best = {"paid_per_30_days": 100.0, "saving_per_30_days": 20.0, "best": 300000}
+        r = self.out(tune(project(), compaction=best), settings={"autoCompactWindow": 300000})
+        self.assertNotIn("Compact at 300K", names(r["test"]))
+
+    def test_a_test_that_cannot_fill_the_window_is_not_offered(self):
+        r = self.out(tune(project(sessions=10, days=20.0)))   # 40 days to 20 sessions; 30 days of files
+        self.assertEqual(r["test"], [])
+        self.assertIn("only the last 30 days count", r["waiting"][0]["why"])
+
+    def test_two_folders_with_one_name_get_no_advice(self):
+        r = self.out(tune(project(ambiguous=True, not_enough_data="two project folders")))
+        self.assertEqual((r["ready"], r["test"]), ([], []))
+
+    def test_subagents_without_costs_are_said_to_be_unknown(self):
+        rep = dict(report(), subagents={"by_agent_and_model": [], "token_share": 0.4})
+        self.assertIn("Which model subagents should use", names(self.out(tune(project()), rep)["waiting"]))
 
     def test_a_label_that_starts_with_a_dash_stays_an_argument(self):
         r = self.out(tune(project("-Work-shop", saving=20.0)))

@@ -174,10 +174,11 @@ enable() {
     echo "    No Claude Code setting changed."
   fi
   echo "    Dashboard: $BAROGRAPH_URL/d/barograph-claude"
-  if "$BAROGRAPH_HOME/scripts/skills.sh" add; then
+  "$BAROGRAPH_HOME/scripts/skills.sh" add || true
+  if [[ "$(readlink "$BAROGRAPH_CLAUDE_DIR/skills/barograph-optimize")" == "$BAROGRAPH_HOME/skills/barograph-optimize" ]]; then
     echo "    In a new Claude Code session, ask: optimize my Claude Code setup"
   else
-    warn "could not link barograph's skills into $BAROGRAPH_CLAUDE_DIR/skills"
+    warn "the barograph-optimize skill is not linked in $BAROGRAPH_CLAUDE_DIR/skills"
   fi
 }
 

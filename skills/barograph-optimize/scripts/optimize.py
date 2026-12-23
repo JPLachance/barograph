@@ -30,6 +30,7 @@ except ImportError:
 
 WORTH_SHARE, WORTH_USD = 0.01, 1.0   # a change below 1% of the spend, or $1 per 30 days, is not worth a decision
 MODELED_SHARE = 0.05                 # a modeled saving must clear 5%: the models leave things out
+KEPT_DAYS = 30                       # Claude Code deletes session files after 30 days by default
 ARM = 10                             # sessions per arm before an experiment says anything (claude_tune)
 LOWER = {"xhigh": "high", "high": "medium", "medium": "low"}   # an experiment can't set max: lowered by hand
 SETTINGS = ("model", "effortLevel", "promptCacheTtl", "subagentPromptCacheTtl", "autoCompactWindow",
@@ -94,9 +95,11 @@ def effort_blocked(p, level, settings, experiments):
     if "env.CLAUDE_CODE_EFFORT_LEVEL" in settings:
         return "env.CLAUDE_CODE_EFFORT_LEVEL in user settings overrides it: remove that key first", False
     done = [x for x in experiments if not x.get("open") and x["project"] == p["project"] and x["key"] == "effortLevel"
-            and x["b"] == LOWER[level] and x.get("keep") == "a"]
-    if done:
-        return "your own sessions decided (%s): %s" % (done[-1]["id"], done[-1]["verdict"]), True
+            and x["b"] == LOWER[level]]
+    if done:   # never pushed twice; the verdict fades as its sessions leave the window
+        x = done[-1]
+        return "already tested from %s (%s%s): start it again only if that was cut short" % (
+            x.get("started", "?"), x["id"], ", " + x["verdict"] if x.get("keep") else ""), True
     local = ct.read_json(os.path.join(p["cwd"], ".claude", "settings.local.json"))
     if isinstance(local, dict) and "effortLevel" in local:
         return "effortLevel is already set in its .claude/settings.local.json", False
@@ -110,13 +113,14 @@ def sort_out(tune, report, settings):
     per30 = 30.0 / max(tune["coverage"]["days_of_session_files"], 1.0)
     window = sum(p["spend"] for p in tune["projects"])
     money = tune["unit"] == "usd"
+    span = "" if tune.get("window_days", 30) == 30 else " --days=%d" % tune["window_days"]   # the same report, rebuilt
     worth = max(WORTH_USD if money else 0.0, WORTH_SHARE * window * per30)
     levers = dict((x["change"], x) for x in report.get("levers") or [])
     covered = (report.get("context") or {}).get("spend_covered_usd") or 0
 
     live = []
     for p in tune["projects"]:
-        gone = unusable(p.get("cwd"), p.get("folder"))
+        gone = unusable(p.get("cwd"), p.get("folder")) or (p["not_enough_data"] if p.get("ambiguous") else None)
         if gone:
             if p.get("saving_per_30_days") or p["spend"] * per30 > worth:
                 ruled.append({"change": "Anything for %s" % p["project"], "why": gone})
@@ -124,28 +128,34 @@ def sort_out(tune, report, settings):
         live.append(p)
 
     # --- Exact: what rode along unused in every request ---
-    everywhere = [x for x in (tune.get("everywhere") or {}).get("items") or [] if x.get("applies")]
+    # Not what a change in effect already switched off: the window still holds requests from before it.
+    def pending(items, project=None):
+        off = set(n for c in tune.get("changes") or [] if c["in_effect"] != "no"
+                  and (c["scope"] == "everywhere" or c.get("project") == project) for n in c["items"])
+        return [x for x in items or [] if x.get("applies") and x["item"] not in off]
+    everywhere = pending((tune.get("everywhere") or {}).get("items"))
     saved = sum(x["per_30_days"] for x in everywhere)
     if money and everywhere and saved >= worth:
         ready.append({"change": "Switch off everywhere: " + ", ".join(x["item"] for x in everywhere[:8])
                                 + (" and %d more" % (len(everywhere) - 8) if len(everywhere) > 8 else ""),
                       "evidence": "exact", "usd_per_30_days": saved, "why": "used in no project in 30 days, sent with every request",
-                      "do": "barograph claude tune apply --everywhere (with every project's own switches; no session may be running)", "undo": "barograph claude tune revert ID"})
+                      "do": "barograph claude tune apply --everywhere%s (with every project's own switches; no session may be running)" % span, "undo": "barograph claude tune revert ID"})
     elif money and everywhere:
         ruled.append({"change": "Switching tools off everywhere", "why": "worth %s per 30 days" % usd(saved)})
     for p in live:
+        saved = min(sum(x["per_30_days"] for x in pending(p.get("items"), p["project"])), p.get("saving_per_30_days", 0))
         if p.get("not_enough_data"):
             if p["spend"] * per30 > worth:
                 waiting.append({"change": "What to switch off in %s" % p["project"], "why": p["not_enough_data"]})
-        elif money and p.get("saving_per_30_days", 0) >= worth:
+        elif money and saved >= worth:
             ready.append({"change": "Switch off what %s never uses" % p["project"], "evidence": "exact",
-                          "usd_per_30_days": p["saving_per_30_days"],
+                          "usd_per_30_days": saved,
                           "why": "unused in %d sessions over %.0f days, sent with every request" % (p["sessions"], p["days"]),
-                          "do": "barograph claude tune apply --project=%s" % p["project"],
+                          "do": "barograph claude tune apply --project=%s%s" % (p["project"], span),
                           "undo": "barograph claude tune revert ID"})
         elif money:
             ruled.append({"change": "Switching tools off in %s" % p["project"],
-                          "why": "worth %s per 30 days" % usd(p.get("saving_per_30_days", 0))})
+                          "why": "what is left is worth %s per 30 days" % usd(saved)})
 
     # --- Replayed: the cache lifetime and the auto-compact window ---
     for key, name, setting in (("cache_lifetime", "main conversations", "promptCacheTtl"),
@@ -159,14 +169,17 @@ def sort_out(tune, report, settings):
             ready.append({"change": "Use the %s cache for %s" % (best, name), "evidence": "replayed",
                           "usd_in_window": saved, "why": "replaying your pauses: paid %s, %s with %s" % (
                               usd(k["paid"]), usd(k[best]), best),
-                          "do": '"%s": "%s" in user settings' % (setting, best), "undo": "remove the key"})
+                          "do": '"%s": "%s" in user settings' % (setting, best),
+                          "undo": 'set it back to "%s"' % settings[setting] if setting in settings else "remove the key"})
         else:
             ruled.append({"change": "Another cache lifetime for %s" % name,
                           "why": "paid %s; %s with 5m, %s with 1h" % (usd(k["paid"]), usd(k["5m"]), usd(k["1h"]))})
     c = tune.get("compaction")
     if money and c:
         saved = c.get("saving_per_30_days") or 0
-        if saved >= MODELED_SHARE * c["paid_per_30_days"] and saved >= WORTH_USD:
+        if saved and settings.get("autoCompactWindow") == c.get("best"):
+            ruled.append({"change": "A smaller auto-compact window", "why": "already set to the best one, %dK" % (c["best"] // 1000)})
+        elif saved >= MODELED_SHARE * c["paid_per_30_days"] and saved >= WORTH_USD:
             test.append({"change": "Compact at %dK" % (c["best"] // 1000), "evidence": "modeled",
                          "why": "%s less per 30 days, before re-reading what a summary drops" % usd(saved),
                          "do": "/autocompact %dk for a week, then this report again" % (c["best"] // 1000),
@@ -201,10 +214,12 @@ def sort_out(tune, report, settings):
                "why": "%s%s of the spend went to this project; about %.0f days to %d sessions%s" % (
                    "%s of recorded spend is thinking output; " % pct(thinking, covered) if thinking and covered else "",
                    pct(p["spend"], window), days, 2 * ARM, pace),
-               "do": "barograph claude tune experiment start --project=%s effortLevel=%s" % (p["project"], LOWER[level]),
+               "do": "barograph claude tune experiment start --project=%s effortLevel=%s%s" % (p["project"], LOWER[level], span),
                "undo": "barograph claude tune experiment stop ID"}
-        if days > 60:
-            waiting.append({"change": row["change"], "why": "about %.0f days to %d sessions at this pace" % (days, 2 * ARM)})
+        most = min(tune.get("window_days", 30), KEPT_DAYS)
+        if days > most:
+            waiting.append({"change": row["change"], "why": "about %.0f days to %d sessions at this pace, and only the last %d days count"
+                            % (days, 2 * ARM, most)})
         else:
             test.append(row)
             break   # one experiment at a time: two would blur each other
@@ -218,6 +233,10 @@ def sort_out(tune, report, settings):
                      "why": "%s on Opus or Fable subagents (%s)" % (usd(big_usd), ", ".join(
                          sorted(set("unnamed" if x["agent"] == "none" else x["agent"] for x in big)))),
                      "do": "per agent, never for reviews: references/playbook.md, Subagents"})
+
+    elif not sub.get("by_agent_and_model") and (sub.get("token_share") or 0) >= 0.05:
+        waiting.append({"change": "Which model subagents should use",
+                        "why": "they used %s of all tokens, but session files don't say which agent or model spent it" % pct(sub["token_share"], 1)})
 
     # --- Habits: dollars a habit acts on, not a saving ---
     def habit(lever, change, do, floor=0.1):

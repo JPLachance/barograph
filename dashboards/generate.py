@@ -719,7 +719,7 @@ def claude():
                     "mostly at cache-read prices. Proportions are estimated from sizes in the session files; totals follow Claude Code's cost."), 12, 11)
     L.panels[-1]["fieldConfig"]["overrides"] = names(CATEGORY_NAMES)
     L.add(bars("How it was billed", f'sort_desc({usd(by="kind", metric=PRICED_KIND)})', "{{kind}}", "currencyUSD", decimals=2,
-               desc="Cache reads cost 0.05x uncached input on Opus and Sonnet 5.5 and later (0.1x on Haiku and older models); cache writes 1.25x (5-minute) or 2x (1-hour); output 5x."), 6, 11)
+               desc="Cache reads cost 0.05x uncached input on Opus and Sonnet 5.5 and later (0.1x on Haiku and older models). Recordings made before that price was added used 0.1x for every model, so older ranges overstate cache reads. Cache writes 1.25x (5-minute) or 2x (1-hour); output 5x."), 6, 11)
     L.panels[-1]["fieldConfig"]["overrides"] = names(KIND_NAMES)
     L.add(bars("Spend by context size", f'sort_desc({usd(by="size")})', "{{size}}", "currencyUSD", decimals=2,
                desc="Spend of requests by how many tokens they carried. Long conversations cost more per reply: everything before is re-read."), 6, 11)

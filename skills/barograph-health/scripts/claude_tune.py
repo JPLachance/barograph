@@ -979,13 +979,16 @@ def used(uses, name, kind, typed=True):
     return uses.get((kind, name), 0) + (uses.get(("typed", name), 0) if typed else 0)
 
 
+OWN_SKILLS = ("barograph-health", "barograph-optimize")   # barograph claude enable links them: never advised off
+
+
 def decide(uses, name, kind, inv, names, pins=()):
     """(settings or None, words) for one item in one scope. A pinned item and any use
     keep it, except a personal skill only ever typed: user-invocable-only removes its
     description and keeps /name working (phase 0)."""
     if name in pins:
         return None, PINNED
-    if used(uses, name, kind, typed=False):
+    if used(uses, name, kind, typed=False) or (kind == "skill" and name in OWN_SKILLS):
         return None, KEEP
     if used(uses, name, kind) and not (kind == "skill" and name in inv["skills"]):
         return None, KEEP
@@ -1491,23 +1494,25 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
             entry.update(folder=folder, cwd=p["cwd"])
             # What the project runs with now: its latest sessions, since an older model
             # or effort level says nothing about the next one.
-            # One vote each, so one long session at another level decides nothing, and
-            # none for an experiment's sessions: it chose their value, not you.
-            tests = [(number(c.get("applied")) or 0.0, number(c.get("reverted")) or now) for c in state_list(state, "changes")
-                     if c.get("folder") == folder and c.get("experiment") is not None]
-            latest = []
-            for (f, session), s in scan.session_stats.items():
-                began = scan.session_first.get((f, session), s["start"])
-                if f == folder and began is not None and not any(a <= began <= b for a, b in tests):
-                    latest.append((began, s))
-            latest.sort(key=lambda x: -x[0])
+            # One vote each, so one long session at another level decides nothing. A
+            # session an experiment on that key chose the value for votes for the
+            # experiment's usual value. (start is its own first line: a resumed
+            # session's file repeats older ones.)
+            latest = sorted((s for (f, _), s in scan.session_stats.items() if f == folder and s["start"] is not None),
+                            key=lambda s: -s["start"])
             entry["ran_with"] = {}
             for key, k in (("effortLevel", "effort"), ("model", "model")):
-                votes = [max(sorted(s[k]), key=lambda v: s[k][v]) for _, s in latest if s[k]][:3]
+                tests = [(number(c.get("applied")) or 0.0, number(c.get("reverted")) or now, c["experiment"]["a"])
+                         for c in state_list(state, "changes") if c.get("folder") == folder
+                         and isinstance(c.get("experiment"), dict) and c["experiment"].get("key") == key
+                         and isinstance(c["experiment"].get("a"), str)]
+                votes = [next((usual for a, b, usual in tests if a <= s["start"] <= b),
+                              max(sorted(s[k]), key=lambda v: s[k][v])) for s in latest if s[k]][:3]
                 if votes:
                     entry["ran_with"][key] = max(votes, key=votes.count)   # a tie: the newest
         projects.append(entry)
         if p["ambiguous"]:
+            entry["ambiguous"] = True
             entry["not_enough_data"] = "two project folders share its session folder's name, so advice could land in the wrong one"
             continue
         if len(p["sessions"]) < MIN_SESSIONS or pdays < MIN_DAYS:

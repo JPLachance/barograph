@@ -573,6 +573,11 @@ class Tune(unittest.TestCase):
         self.assertIsNone(ct.after_size(conv, {}))
         self.assertEqual(ct.replay_window(conv, bounds, None, 0)[1], [(0, False)])
 
+    def test_barographs_own_skills_are_never_advised_off(self):
+        inv = {"skills": {"barograph-optimize", "mine"}, "plugins": {}, "servers": set()}
+        self.assertEqual(ct.decide({}, "barograph-optimize", "skill", inv, set()), (None, ct.KEEP))
+        self.assertEqual(ct.decide({}, "mine", "skill", inv, set())[0], {"skillOverrides": {"mine": "off"}})
+
     def test_a_conversation_already_deep_when_the_window_opens_compacts_once(self):
         conv = {("p", "old"): [(i * 60.0, 150000.0 + i * 1000, 0.0, 1000.0, 10.0, "m") for i in range(5)]}
         self.assertEqual(ct.replay_window(conv, {}, 100000, 40000)[1], [(1, True)])

@@ -977,7 +977,7 @@
     {
       "type": "bargauge",
       "title": "How it was billed",
-      "description": "Cache reads cost 0.05x uncached input on Opus and Sonnet 5.5 and later (0.1x on Haiku and older models); cache writes 1.25x (5-minute) or 2x (1-hour); output 5x.",
+      "description": "Cache reads cost 0.05x uncached input on Opus and Sonnet 5.5 and later (0.1x on Haiku and older models). Recordings made before that price was added used 0.1x for every model, so older ranges overstate cache reads. Cache writes 1.25x (5-minute) or 2x (1-hour); output 5x.",
       "datasource": {
         "type": "prometheus",
         "uid": "barograph-vm"

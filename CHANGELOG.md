@@ -64,7 +64,7 @@ change is listed under **Changed**.
 ### Changed
 
 - Cache reads are priced per model: 0.05x the input price on Opus and Sonnet 5.5 and
-  later, 0.025x on Fable 5.1 and later, 0.1x elsewhere. barograph used 0.1x for all,
+  later, 0.025x on Fable and Mythos 5.1 and later, 0.1x elsewhere. barograph used 0.1x for all,
   which overstated re-read context and understated thinking and cache re-writes. The
   usage report corrects data recorded before this version; the dashboard's
   breakdown is right from the update on.

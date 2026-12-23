@@ -228,6 +228,8 @@ def project_file(entry, home, create):
     cwd, folder = entry.get("cwd"), entry.get("folder")
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or not isinstance(folder, str):
         raise Refused("its session files name no project folder")
+    if entry.get("ambiguous"):
+        raise Refused("two project folders share its session folder's name")
     if ct.folder_name(cwd) != folder:
         raise Refused("its session files name another folder (%s)" % cwd)
     real, home_real = os.path.realpath(cwd), os.path.realpath(home)

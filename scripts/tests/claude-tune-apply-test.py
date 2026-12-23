@@ -668,6 +668,25 @@ class Experiment(unittest.TestCase):
         self.assertEqual((st["orig"]["effort"], st["a-resumed"]["effort"]), ({"medium": 1}, {"low": 1}))
         self.assertGreater(st["a-resumed"]["start"], NOW - 2 * DAY)   # from its own request, not the copied one
 
+    def test_a_resumed_session_counts_from_its_own_start(self):
+        first = Session("orig", NOW - 6 * DAY, cwd=self.e.cwd).setup()
+        first.request("r-orig", effort="medium")
+        self.arm_sessions(3, "medium", start=NOW - 5 * DAY)
+        files = [(first, NOW - 6 * DAY + 60)]
+        for i in range(3):   # three later sessions that resumed the first, and ran at low
+            copy = Session("fork%d" % i, NOW - (3 - i) * DAY, cwd=self.e.cwd)
+            copy.lines = [dict(l, sessionId=copy.sid) for l in first.lines]
+            copy.last = first.last
+            copy.request("r-fork%d" % i, effort="low")
+            files.append((copy, NOW - (3 - i) * DAY + 60))
+        for x, t in files:
+            path = os.path.join(self.e.claude, "projects", self.e.folder, x.sid + ".jsonl")
+            with open(path, "w") as f:
+                f.write(x.text())
+            os.utime(path, (t, t))
+        rep = ct.build(30, now=NOW, claude_dir=self.e.claude, home=self.e.home, rates=RATES, paths=True)
+        self.assertEqual([p["ran_with"]["effortLevel"] for p in rep["projects"] if p.get("ran_with")], ["low"])
+
     def test_a_session_ending_in_a_subfolder_flips(self):
         self.start()
         sub = os.path.join(self.e.cwd, "web")
@@ -772,6 +791,13 @@ class Experiment(unittest.TestCase):
         self.arm_sessions(4, "low", start=NOW - 9 * DAY)
         rep = ct.build(30, now=NOW, claude_dir=self.e.claude, home=self.e.home, rates=RATES, state=self.e.record(), paths=True)
         self.assertEqual([p["ran_with"]["effortLevel"] for p in rep["projects"] if p.get("ran_with")], ["medium"])
+        # Later, only the experiment's own sessions are left in the window: still its usual level.
+        rep = ct.build(9, now=NOW, claude_dir=self.e.claude, home=self.e.home, rates=RATES, state=self.e.record(), paths=True)
+        self.assertEqual([p["ran_with"]["effortLevel"] for p in rep["projects"] if p.get("ran_with")], ["medium"])
+
+    def test_two_folders_with_one_name_are_refused(self):
+        with self.assertRaises(ap.Refused):
+            ap.project_file({"cwd": self.e.cwd, "folder": self.e.folder, "ambiguous": True}, self.e.home, False)
 
     def test_a_cheaper_arm_that_is_worse_on_quality_is_not_kept(self):
         self.start(now=NOW - 10 * DAY)

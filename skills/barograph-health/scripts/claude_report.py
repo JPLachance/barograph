@@ -339,11 +339,11 @@ def build(hours, top):
     # Names past barograph-usage's caps (2,000 series per metric, 200 new sessions a
     # day) are counted under "_other": the rankings above can't name them.
     rep["collector"]["samples_folded"] = int(q.inc(P + "series_folded_total"))
+    rep.update(context_makeup(q, spend, top))
     if failures:
         rep["incomplete"] = ("%d of the report's queries failed (%s): numbers can be missing or too low. "
                              "Run it again; if it keeps failing, run `barograph status`."
                              % (len(failures), ", ".join(sorted(set(failures)))))
-    rep.update(context_makeup(q, spend, top))
     rep["flags"] = flags(rep)
     return rep
 
@@ -404,11 +404,17 @@ def repriced(q, priced):
     for (c, m, z, s), v in priced.items():
         whole[(c, m, s)] = whole.get((c, m, s), 0) + v
     factor = {}
-    for k, v in tokens.items():
-        used = ratio(recorded.get(k[1:]), read[k[1:]])
-        if used is None or not 0.02 <= used <= 0.12 or not whole.get(k):   # not a weight barograph ever used
+    for ms in read:
+        used = ratio(recorded.get(ms), read[ms])
+        if used is None or not 0.02 <= used <= 0.12:   # not a weight barograph ever used
             continue
-        factor[k] = max(0.0, 1 + v * (cache_read_weight(k[1]) - used) / whole[k])
+        delta = {k: v * (cache_read_weight(ms[0]) - used) for k, v in tokens.items() if k[1:] == ms and whole.get(k)}
+        fixed = {k: max(0.0, whole[k] + d) for k, d in delta.items()}
+        target = sum(whole[k] + d for k, d in delta.items())
+        # A category can't go below zero: what that cut off comes out of the others, so the total holds.
+        scale = ratio(target, sum(fixed.values())) if target > 0 else None
+        if scale is not None:
+            factor.update((k, v * scale / whole[k]) for k, v in fixed.items())
     out = {(c, m, z, s): v * factor.get((c, m, s), 1) for (c, m, z, s), v in priced.items()}
 
     def carried(d):

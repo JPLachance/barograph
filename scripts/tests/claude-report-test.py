@@ -223,6 +223,27 @@ class Report(unittest.TestCase):
         priced = {("tool_results", m, "over_200k", "main"): 100e3, ("tool_results", m, "over_200k", "subagent"): 50e3}
         self.assertEqual([round(v) for v in cr.repriced(Q(), priced)[0].values()], [50000, 50000])
 
+    def test_a_category_cut_at_zero_keeps_the_models_total(self):
+        m = "claude-fable-5-2"
+
+        class Q:
+            def inc(self, metric, by=(), where=""):
+                if metric == cr.REQUEST_TOKENS:
+                    return {("a", m, "main"): 3e6, ("b", m, "main"): 1e6}
+                return {(m, "main"): 325e3}   # a before the update, b after it
+        out, _ = cr.repriced(Q(), {("a", m, "z", "main"): 300e3, ("b", m, "z", "main"): 25e3})
+        self.assertAlmostEqual(sum(out.values()), 100e3)
+
+    def test_a_failed_repricing_query_marks_the_report_incomplete(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 3.0)]))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "claude-opus-5-6", "size": "over_200k", "source": "main"}, 1e5)],
+            ("category", "model", "size", "source")))
+        q = 'sum by (category, model, source) (increase(%srequest_tokens_total{kind="cache_read"}[%s]))' % (P, W)
+        self.assertNotIn("incomplete", run(a))
+        self.assertIn("incomplete", run(a, failing={q}))
+
     def test_request_makeup_becomes_dollars_and_levers(self):
         a = collector()
         a.update(inc("cost_usd_total", [({}, 10.0)]))
