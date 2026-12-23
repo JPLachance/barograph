@@ -2,7 +2,7 @@ import BarographCore
 import Darwin
 import Foundation
 
-let version = "0.2.0"
+let version = "0.3.0"
 
 struct Options {
     var interval: Double = 10

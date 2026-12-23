@@ -8,6 +8,8 @@ change is listed under **Changed**.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
 - `barograph claude tune apply` and `experiment start` show a code with their preview;
@@ -183,6 +185,7 @@ First public release.
   through DNS rebinding. In on-demand mode it stays on for the idle check, behind
   a password. `barograph doctor` checks it. Run `barograph install` to apply.
 
-[Unreleased]: https://github.com/JPLachance/barograph/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/JPLachance/barograph/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/JPLachance/barograph/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JPLachance/barograph/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JPLachance/barograph/releases/tag/v0.1.0
