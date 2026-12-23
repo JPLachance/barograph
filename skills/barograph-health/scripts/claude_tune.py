@@ -1058,6 +1058,19 @@ def in_effect(data, op):
     return op["key"] in data and same(v, op.get("after"))
 
 
+def switched_off(settings, name, kind):
+    """Whether this settings file already keeps an item out of every request, however it got there."""
+    settings = settings if isinstance(settings, dict) else {}
+    if kind == "skill":
+        skills = settings.get("skillOverrides")
+        return isinstance(skills, dict) and skills.get(name) in ("off", "user-invocable-only")
+    if kind == "connector" and settings.get("disableClaudeAiConnectors") is True:
+        return True
+    denied = settings.get("deniedMcpServers")
+    return isinstance(denied, list) and any(
+        isinstance(x, dict) and isinstance(x.get("serverName"), str) and clean(prefix_form(x["serverName"])) == name for x in denied)
+
+
 def verify(state, scan, plugins, now, unit):
     """Each change apply made and has not reverted: whether it is in its file, and
     what the requests of sessions started since show. Sessions running when it

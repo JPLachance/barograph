@@ -24,10 +24,14 @@ HERE_NOW = "/fixture/shop"   # a project folder that counts as usable, wherever 
 real_unusable = op.unusable
 
 
+def deny(*servers):
+    return {"deniedMcpServers": [{"serverName": s} for s in servers]}
+
+
 def project(name="shop", cwd=HERE_NOW, sessions=20, days=20.0, per30=100.0, saving=0.0, effort="medium", **more):
     p = {"project": name, "cwd": cwd, "sessions": sessions, "days": days, "spend": per30 * days / 30,
          "spend_per_30_days": per30, "saving_per_30_days": saving, "ran_with": {"effortLevel": effort},
-         "items": [{"item": "docs", "per_30_days": saving, "applies": True}]}
+         "items": [{"item": "docs", "kind": "MCP server", "per_30_days": saving, "applies": True, "setting": deny("docs")}]}
     p.update(more)
     return p
 
@@ -54,8 +58,8 @@ class SortOut(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def out(self, t, r=None, settings=None):
-        return op.sort_out(t, r or report(), dict({"statusLine": False}, **(settings or {})))
+    def out(self, t, r=None, settings=None, user=None):
+        return op.sort_out(t, r or report(), dict({"statusLine": False}, **(settings or {})), user)
 
     def test_an_exact_saving_is_ready_only_when_worth_a_decision(self):
         self.assertEqual(names(self.out(tune(project(saving=8.0)))["ready"]), ["Switch off what shop never uses"])
@@ -100,7 +104,7 @@ class SortOut(unittest.TestCase):
         self.assertIn("200 days", slow["waiting"][0]["why"])
 
     def test_what_no_project_uses_is_ready_with_its_own_command(self):
-        item = {"item": "docs", "per_30_days": 40.0, "applies": True}
+        item = {"item": "docs", "kind": "MCP server", "per_30_days": 40.0, "applies": True, "setting": deny("docs")}
         r = self.out(tune(project(), everywhere={"items": [item, {"item": "kept", "per_30_days": 9.0}]}))
         self.assertEqual(r["ready"][0]["usd_per_30_days"], 40.0)
         self.assertIn("barograph claude tune apply --everywhere", r["ready"][0]["do"])
@@ -135,15 +139,37 @@ class SortOut(unittest.TestCase):
         self.assertTrue(r["test"][0]["do"].endswith("effortLevel=low --days=90"))
 
     def test_what_is_already_applied_is_not_proposed_again(self):
-        def change(**more):
-            return dict({"id": "c1", "scope": "project", "project": "shop", "items": ["docs"], "in_effect": "yes"}, **more)
-        self.assertEqual(self.out(tune(project(saving=20.0), changes=[change()]))["ready"], [])
-        self.assertEqual(self.out(tune(project(saving=20.0), changes=[change(scope="everywhere", project=None)]))["ready"], [])
-        for c in (change(in_effect="no"), change(project="other")):
-            self.assertEqual(len(self.out(tune(project(saving=20.0), changes=[c]))["ready"]), 1)
+        def ready(user=None, local=None, **item):
+            t = tune(project(saving=20.0))
+            t["projects"][0]["items"][0].update(item)
+            with mock.patch.object(op.ct, "read_json", lambda path: local if path.endswith("settings.local.json") else None):
+                return self.out(t, user=user)["ready"]
+        self.assertEqual(len(ready()), 1)
+        self.assertEqual(ready(local=deny("docs", "notes")), [])
+        self.assertEqual(ready(user=deny("docs")), [])
+        self.assertEqual(len(ready(local=deny("notes"))), 1)   # docs switched back on by hand: advice again
+        gmail = {"item": "claude_ai_Gmail", "kind": "connector", "setting": {"disableClaudeAiConnectors": True}}
+        self.assertEqual(ready(local=deny("claude.ai Gmail"), **gmail), [])   # by name, before all were unused
+        self.assertEqual(ready(user={"disableClaudeAiConnectors": True}, **gmail), [])
+        for v in ("off", "user-invocable-only"):
+            self.assertEqual(ready(user={"skillOverrides": {"notes": v}}, item="notes", kind="skill"), [])
+
+    def test_the_compact_window_follows_the_model_in_use(self):
         best = {"paid_per_30_days": 100.0, "saving_per_30_days": 20.0, "best": 300000}
-        r = self.out(tune(project(), compaction=best), settings={"autoCompactWindow": 300000})
-        self.assertNotIn("Compact at 300K", names(r["test"]))
+        p = project(ran_with={"model": "claude-opus-5-6[1m]"})
+        opus, sonnet = "autoCompactWindow(claude-opus-5-6)", "autoCompactWindow(claude-sonnet-5-6)"
+
+        def rows(section, have):
+            return [x for x in self.out(tune(p, compaction=best), settings=have)[section] if "ompact" in x["change"]]
+        for have in ({"autoCompactWindow": 300000}, {opus: 300000}):
+            self.assertIn("already set", rows("ruled_out", have)[0]["why"])
+        for have, undo in (({}, "/autocompact auto"), ({sonnet: 300000}, "/autocompact auto"),
+                           ({"autoCompactWindow": 300000, opus: 1000000}, "/autocompact 1000000"),
+                           ({"autoCompactWindow": 500000}, "remove the autoCompactWindow it saved")):
+            self.assertIn(undo, rows("test", have)[0]["undo"])
+        env = {"env.CLAUDE_CODE_AUTO_COMPACT_WINDOW": "800000"}
+        self.assertEqual(rows("test", env), [])
+        self.assertIn("remove that key", rows("waiting", env)[0]["why"])
 
     def test_a_test_that_cannot_fill_the_window_is_not_offered(self):
         r = self.out(tune(project(sessions=10, days=20.0)))   # 40 days to 20 sessions; 30 days of files

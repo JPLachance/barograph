@@ -10,6 +10,8 @@ change is listed under **Changed**.
 
 ### Added
 
+- `barograph claude tune apply` shows a code with its preview; `--yes --plan CODE` writes
+  nothing unless the edits are still exactly the ones that preview showed.
 - The `barograph-optimize` skill: ask Claude Code to *"optimize my Claude Code
   setup"*. Its read-only `optimize.py` puts the usage report, `tune` and the few
   settings that matter on one page, sorted by what backs each change: measured here,

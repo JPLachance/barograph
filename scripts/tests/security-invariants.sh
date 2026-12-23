@@ -245,6 +245,7 @@ forbid $SK 'rm -[a-zA-Z]*r|ln -[a-zA-Z]*f' "skills.sh must only create and remov
 # a lock, never under a running session, never where git would commit the file, and
 # revert never overwrites a value someone changed since.
 AP=scripts/claude_tune_apply.py
+require $AP 'write_now = yes and (expected is None or expected == code)' "tune apply --plan can write edits its preview never showed"
 forbid $AP 'urllib|urlopen|http\.client|socket' "tune apply has no reason to reach the network"
 require $AP 'TARGETS = ("settings.local.json", "settings.json", "changes.json")' "tune apply can write files other than Claude Code's settings and its record"
 require $AP 'if os.path.basename(path) not in TARGETS:' "tune apply writes any file it is given"

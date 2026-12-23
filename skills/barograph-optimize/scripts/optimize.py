@@ -36,7 +36,7 @@ LOWER = {"xhigh": "high", "high": "medium", "medium": "low"}   # an experiment c
 SETTINGS = ("model", "effortLevel", "promptCacheTtl", "subagentPromptCacheTtl", "autoCompactWindow",
             "disableClaudeAiConnectors")
 ENV = ("ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "CLAUDE_CODE_SUBAGENT_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
-       "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")
+       "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "ENABLE_TOOL_SEARCH", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS")
 PLAIN = re.compile(r"[A-Za-z0-9._:\[\]-]{1,64}")
 
 
@@ -56,8 +56,9 @@ def current_settings(claude_dir):
     out.update(("env." + k, plain(env[k])) for k in ENV if k in env)
     per_model = data.get("modelSettings") if isinstance(data.get("modelSettings"), dict) else {}
     for m, s in sorted(per_model.items())[:12]:
-        if isinstance(s, dict) and "effortLevel" in s:
-            out["effortLevel(%s)" % plain(m)] = plain(s["effortLevel"])
+        for k in ("effortLevel", "autoCompactWindow"):
+            if isinstance(s, dict) and k in s:
+                out["%s(%s)" % (k, plain(m))] = plain(s[k])
     out["statusLine"] = "statusLine" in data
     return out
 
@@ -106,8 +107,9 @@ def effort_blocked(p, level, settings, experiments):
     return None
 
 
-def sort_out(tune, report, settings):
-    """{ready, test, habits, ruled_out, waiting}: each entry {change, why, do, undo?}."""
+def sort_out(tune, report, settings, user=None):
+    """{ready, test, habits, ruled_out, waiting}: each entry {change, why, do, undo?}.
+    user is the user settings file, only to see what it switches off already."""
     ready, test, habits, ruled, waiting = [], [], [], [], []
     # Per 30 days over the whole window: a project seen for one day says little about its month.
     per30 = 30.0 / max(tune["coverage"]["days_of_session_files"], 1.0)
@@ -128,11 +130,11 @@ def sort_out(tune, report, settings):
         live.append(p)
 
     # --- Exact: what rode along unused in every request ---
-    # Not what a change in effect already switched off: the window still holds requests from before it.
-    def pending(items, project=None):
-        off = set(n for c in tune.get("changes") or [] if c["in_effect"] != "no"
-                  and (c["scope"] == "everywhere" or c.get("project") == project) for n in c["items"])
-        return [x for x in items or [] if x.get("applies") and x["item"] not in off]
+    # Not what the settings already switch off: the window still holds requests from before that.
+    def pending(items, cwd=None):
+        files = [user] + ([ct.read_json(os.path.join(cwd, ".claude", f)) for f in ("settings.local.json", "settings.json")]
+                          if cwd else [])
+        return [x for x in items or [] if x.get("applies") and not any(ct.switched_off(f, x["item"], x["kind"]) for f in files)]
     everywhere = pending((tune.get("everywhere") or {}).get("items"))
     saved = sum(x["per_30_days"] for x in everywhere)
     if money and everywhere and saved >= worth:
@@ -143,7 +145,7 @@ def sort_out(tune, report, settings):
     elif money and everywhere:
         ruled.append({"change": "Switching tools off everywhere", "why": "worth %s per 30 days" % usd(saved)})
     for p in live:
-        saved = min(sum(x["per_30_days"] for x in pending(p.get("items"), p["project"])), p.get("saving_per_30_days", 0))
+        saved = min(sum(x["per_30_days"] for x in pending(p.get("items"), p["cwd"])), p.get("saving_per_30_days", 0))
         if p.get("not_enough_data"):
             if p["spend"] * per30 > worth:
                 waiting.append({"change": "What to switch off in %s" % p["project"], "why": p["not_enough_data"]})
@@ -177,13 +179,23 @@ def sort_out(tune, report, settings):
     c = tune.get("compaction")
     if money and c:
         saved = c.get("saving_per_30_days") or 0
-        if saved and settings.get("autoCompactWindow") == c.get("best"):
+        # /autocompact saves for the model in use, over the top-level key.
+        model = next(((p.get("ran_with") or {}).get("model") for p in live if (p.get("ran_with") or {}).get("model")), "")
+        model = model.split("[")[0]
+        own, top = settings.get("autoCompactWindow(%s)" % model), settings.get("autoCompactWindow")
+        pays = saved >= MODELED_SHARE * c["paid_per_30_days"] and saved >= WORTH_USD
+        if pays and (top if own is None else own) == c["best"]:
             ruled.append({"change": "A smaller auto-compact window", "why": "already set to the best one, %dK" % (c["best"] // 1000)})
-        elif saved >= MODELED_SHARE * c["paid_per_30_days"] and saved >= WORTH_USD:
+        elif pays and "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW" in settings:
+            waiting.append({"change": "Compact at %dK" % (c["best"] // 1000),
+                            "why": "env.CLAUDE_CODE_AUTO_COMPACT_WINDOW in user settings overrides it: remove that key first"})
+        elif pays:
             test.append({"change": "Compact at %dK" % (c["best"] // 1000), "evidence": "modeled",
                          "why": "%s less per 30 days, before re-reading what a summary drops" % usd(saved),
-                         "do": "/autocompact %dk for a week, then this report again" % (c["best"] // 1000),
-                         "undo": "/autocompact, back to the default"})
+                         "do": "/autocompact %dk in a %s session, for a week, then this report again" % (
+                             c["best"] // 1000, model or "new"),
+                         "undo": "/autocompact %s" % own if own is not None else "/autocompact auto" if top is None else
+                                 "remove the autoCompactWindow it saved under modelSettings for that model"})
         else:
             ruled.append({"change": "A smaller auto-compact window",
                           "why": "no window saves %.0f%% in the replay" % (100 * MODELED_SHARE)})
@@ -280,7 +292,7 @@ def build(days):
         out["warning"] = report.get("error") or report["incomplete"]
     if tune.get("prices"):
         out.setdefault("warning", tune["prices"])
-    out.update(sort_out(tune, report, settings))
+    out.update(sort_out(tune, report, settings, ct.read_json(os.path.join(claude_dir, "settings.json"))))
     out["applied"] = [{"id": c["id"], "verdict": c["verdict"]} for c in tune.get("changes") or []]
     out["experiments"] = [{"id": x["id"], "project": x["project"], "setting": "%s: %s / %s" % (x["key"], x["a"], x["b"]),
                            "sessions": x["sessions"], "verdict": ("its hook is gone, so sessions no longer alternate: stop it and start again; "

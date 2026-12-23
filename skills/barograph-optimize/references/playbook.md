@@ -18,7 +18,7 @@ Read only the section you need. `models.md` has the evidence behind the model ad
 
 ```bash
 barograph claude tune apply --project=LABEL          # shows what it would write
-barograph claude tune apply --project=LABEL --yes    # writes .claude/settings.local.json there
+barograph claude tune apply --project=LABEL --yes --plan CODE   # writes what that preview showed, to .claude/settings.local.json there
 barograph claude tune revert ID --yes                # undoes it
 ```
 

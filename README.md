@@ -237,7 +237,8 @@ that ride along in every request of a project without being used there, and the
 setting measured to remove each one. `tune apply` writes those settings into each
 project's `.claude/settings.local.json` (and, with `--everywhere`, into your user
 settings), records what each key held before, and refuses while a Claude Code
-session runs in that project. A week later `tune` checks that newer sessions no
+session runs in that project. Without `--yes` it shows the edits and a code; `--yes --plan CODE`
+writes only if the edits are still the ones shown. A week later `tune` checks that newer sessions no
 longer carry what was switched off, and proposes a revert where one still does.
 `tune pin <item>` keeps an item whatever its use.
 

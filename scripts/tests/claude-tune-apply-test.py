@@ -84,9 +84,10 @@ class Env(object):
         p = os.path.join(self.var, "tune", "changes.json")
         return self.read(p) if os.path.exists(p) else None
 
-    def apply(self, yes=True, projects=None, everywhere=False, now=NOW):
+    def apply(self, yes=True, projects=None, everywhere=False, now=NOW, expected=None):
         out = []
-        rc = ap.apply(self.claude, self.home, self.var, 30, projects, everywhere, yes, now=now, rates=RATES, say=out.append)
+        rc = ap.apply(self.claude, self.home, self.var, 30, projects, everywhere, yes, now=now, rates=RATES, say=out.append,
+                      expected=expected)
         return rc, "\n".join(out)
 
     def revert(self, which=None, yes=True):
@@ -127,6 +128,29 @@ class Apply(unittest.TestCase):
         self.assertIn('deniedMcpServers += {"serverName": "docs"}', out)
         self.assertIn("Nothing was changed", out)
         self.assertEqual(snapshot(self.e.home), before)
+
+    def test_a_plan_code_writes_only_what_its_preview_showed(self):
+        def code(out):
+            return out.rsplit("--plan ", 1)[1].split()[0].rstrip(".")
+        shown = code(self.e.apply(yes=False)[1])
+        self.e.put(self.e.local, {"deniedMcpServers": [{"serverName": "docs"}]})   # changed since: another set of edits
+        before = self.e.read(self.e.local)
+        rc, out = self.e.apply(expected=shown)
+        self.assertEqual(rc, 3)
+        self.assertIn("not what preview %s showed" % shown, out)
+        self.assertEqual(self.e.read(self.e.local), before)
+        self.assertFalse((self.e.record() or {"changes": []})["changes"])
+        rc, out = self.e.apply(expected=code(out))   # the edits it showed this time
+        self.assertEqual(rc, 0, out)
+        self.assertIs(self.e.read(self.e.local)["disableClaudeAiConnectors"], True)
+
+    def test_a_plan_code_does_not_depend_on_the_reports_order(self):
+        a, b = {"key": "k", "add": 1}, {"key": "k", "add": 2}
+
+        def ready(*targets):
+            return [("project", None, "n", path, None, {}, ops, []) for path, ops in targets]
+        self.assertEqual(ap.plan_code(ready(("x", [a, b]), ("y", [a]))), ap.plan_code(ready(("y", [a]), ("x", [b, a]))))
+        self.assertNotEqual(ap.plan_code(ready(("x", [a]))), ap.plan_code(ready(("x", [b]))))
 
     def test_apply_writes_the_advice_records_it_and_is_idempotent(self):
         self.e.put(self.e.local, {"permissions": {"allow": ["Bash(ls)"]}, "deniedMcpServers": [{"serverName": "old"}]})

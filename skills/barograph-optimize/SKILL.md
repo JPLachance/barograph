@@ -65,9 +65,10 @@ Answer in this order, and keep it short enough to read in a minute:
    "Your setup is fine; the habit that costs most is long conversations" is a good answer.
 2. **Changes to make now** from Ready, at most three, each with its evidence, exact
    effect and undo. If there are none, say so. Don't fill the gap with weaker ideas.
-3. **One thing to test**, with how many days it needs. Preview its command first
-   (without `--yes` it changes nothing), so you can include whatever blocks it. One at a time: two
-   overlapping tests can't be told apart.
+3. **One thing to test**, with how many days it needs. If it is an `experiment start`,
+   preview it first (without `--yes` it changes nothing), so you can include whatever
+   blocks it. A slash command such as `/effort` or `/autocompact` has no preview: show it,
+   don't run it. One test at a time: two overlapping ones can't be told apart.
 4. **One or two habits**, by the dollars they act on.
 5. **What not to do**, and why their data rules it out.
 
@@ -79,12 +80,13 @@ Then ask which changes to make. Name each one and the file it changes.
   unsafe cases and can be undone; a hand edit does none of that. Preview `apply`,
   `revert` and `experiment start` or `stop` by leaving off `--yes`, show the result, then
   add `--yes` once it is approved.
-- `--yes` works out the advice again, so it can differ from the preview. Compare what it
-  printed with what they approved, and offer to revert any extra change by its ID. If one
-  file is refused, the others were still written: go by the IDs, not the exit code.
+- An `apply` preview ends with a code. Use `--yes --plan CODE`, which writes only what that
+  preview showed. If it refuses, show the new preview and ask again. If one file is
+  refused, the others were still written: go by the IDs printed, not the exit code.
 - **They refuse while a Claude Code session is running in that project**, and if you
   were started there, that session is you. Don't work around it. Give the person
-  the exact command to run in a terminal after they exit.
+  the exact command to run in a terminal after they exit. For `apply` that is the preview,
+  which prints the command that applies it.
 - They also refuse when git would commit `.claude/settings.local.json`. Offer to add
   that line to the project's `.gitignore`.
 - For a setting with no command, show the exact key and value, get a yes, change only
