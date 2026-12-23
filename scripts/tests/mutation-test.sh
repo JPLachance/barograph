@@ -100,6 +100,7 @@ mutations=(
   "scripts/skills.sh|s/^\[\[ \$EUID -ne 0 \]\]/true/"
   "scripts/skills.sh|s/ln -s /ln -sfn /"
   "scripts/claude_tune_apply.py|s/write_now = yes and (expected is None or expected == code)/write_now = yes/"
+  "scripts/claude_tune_apply.py|s/other = yes and expected is not None and expected != code/other = False/"
   "scripts/claude_tune_apply.py|s/^import argparse/import urllib.request; import argparse/"
   "scripts/claude_tune_apply.py|s/\"settings.json\", \"changes.json\")/\"settings.json\", \"changes.json\", \".claude.json\")/"
   "scripts/claude_tune_apply.py|s/if os.path.basename(path) not in TARGETS:/if False:/"

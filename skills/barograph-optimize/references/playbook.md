@@ -31,7 +31,7 @@ items: read them out before applying, since a server used once a quarter still l
 Test it in the project with the most spend:
 
 ```bash
-barograph claude tune experiment start --project=LABEL effortLevel=low
+barograph claude tune experiment start --project=LABEL effortLevel=low   # a preview; then add --yes --plan CODE
 barograph claude tune experiment stop ID --keep a|b
 ```
 

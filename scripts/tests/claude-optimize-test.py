@@ -58,8 +58,8 @@ class SortOut(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def out(self, t, r=None, settings=None, user=None):
-        return op.sort_out(t, r or report(), dict({"statusLine": False}, **(settings or {})), user)
+    def out(self, t, r=None, settings=None):
+        return op.sort_out(t, r or report(), dict({"statusLine": False}, **(settings or {})))
 
     def test_an_exact_saving_is_ready_only_when_worth_a_decision(self):
         self.assertEqual(names(self.out(tune(project(saving=8.0)))["ready"]), ["Switch off what shop never uses"])
@@ -127,7 +127,7 @@ class SortOut(unittest.TestCase):
         self.assertIn("already tested from 2026-10-01", [x for x in r["ruled_out"] if "Effort" in x["change"]][0]["why"])
         r = self.out(tune(project()), settings={"env.CLAUDE_CODE_EFFORT_LEVEL": "medium"})
         self.assertEqual(r["test"], [])
-        self.assertIn("remove that key", r["waiting"][0]["why"])
+        self.assertIn("remove it first", r["waiting"][0]["why"])
         with mock.patch.object(op.ct, "read_json", return_value={"effortLevel": "medium"}):
             self.assertEqual(self.out(tune(project()))["test"], [])
         top = self.out(tune(project(effort="max")))["test"]
@@ -137,25 +137,6 @@ class SortOut(unittest.TestCase):
         r = self.out(tune(project(saving=20.0), window_days=90))
         self.assertTrue(r["ready"][0]["do"].endswith("--project=shop --days=90"))
         self.assertTrue(r["test"][0]["do"].endswith("effortLevel=low --days=90"))
-
-    def test_what_is_already_applied_is_not_proposed_again(self):
-        def ready(user=None, local=None, **item):
-            t = tune(project(saving=20.0))
-            t["projects"][0]["items"][0].update(item)
-            with mock.patch.object(op.ct, "read_json", lambda path: local if path.endswith("settings.local.json") else None):
-                return self.out(t, user=user)["ready"]
-        self.assertEqual(len(ready()), 1)
-        self.assertEqual(ready(local=deny("docs", "notes")), [])
-        self.assertEqual(ready(user=deny("docs")), [])
-        self.assertEqual(len(ready(local=deny("notes"))), 1)   # docs switched back on by hand: advice again
-        gmail = {"item": "claude_ai_Gmail", "kind": "connector", "setting": {"disableClaudeAiConnectors": True}}
-        self.assertEqual(ready(local=deny("claude.ai Gmail"), **gmail), [])   # by name, before all were unused
-        self.assertEqual(ready(user={"disableClaudeAiConnectors": True}, **gmail), [])
-        for v in ("off", "user-invocable-only"):
-            self.assertEqual(ready(user={"skillOverrides": {"notes": v}}, item="notes", kind="skill"), [])
-        # A project that switches the skill back on wins over your user settings.
-        self.assertEqual(len(ready(user={"skillOverrides": {"notes": "off"}}, local={"skillOverrides": {"notes": "on"}},
-                                   item="notes", kind="skill")), 1)
 
     def test_the_compact_test_leaves_the_window_in_effect_to_the_command(self):
         best = {"paid_per_30_days": 100.0, "saving_per_30_days": 20.0, "best": 300000}
@@ -233,6 +214,17 @@ class SortOut(unittest.TestCase):
 class Settings(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
+        p = mock.patch.dict(os.environ, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_a_variable_around_the_session_is_shown_not_judged(self):
+        os.environ.update(FORCE_PROMPT_CACHING_5M="1", ANTHROPIC_MODEL="opus", ANTHROPIC_API_KEY="SECRET", ENABLE_TOOL_SEARCH="")
+        with open(os.path.join(self.dir, "settings.json"), "w") as f:
+            json.dump({"env": {"ANTHROPIC_MODEL": "opus", "CLAUDE_CODE_EFFORT_LEVEL": ""}}, f)
+        s = op.current_settings(self.dir)
+        self.assertEqual(s, {"env.ANTHROPIC_MODEL": "opus", "statusLine": False})
+        self.assertEqual(op.session_env(s), {"FORCE_PROMPT_CACHING_5M": "1"})
 
     def tearDown(self):
         shutil.rmtree(self.dir)

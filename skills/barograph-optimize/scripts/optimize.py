@@ -52,7 +52,7 @@ def current_settings(claude_dir):
     """The settings this report is about, from your user settings. Other keys are not
     looked at, and env values only by the names in ENV."""
     data = ct.read_json(os.path.join(claude_dir, "settings.json")) or {}
-    env = data.get("env") if isinstance(data.get("env"), dict) else {}
+    env = dict((k, v) for k, v in data["env"].items() if v != "") if isinstance(data.get("env"), dict) else {}
     out = dict((k, plain(data[k])) for k in SETTINGS if k in data)
     out.update(("env." + k, plain(env[k])) for k in ENV if k in env)
     per_model = data.get("modelSettings") if isinstance(data.get("modelSettings"), dict) else {}
@@ -62,6 +62,12 @@ def current_settings(claude_dir):
                 out["%s(%s)" % (k, plain(m))] = plain(s[k])
     out["statusLine"] = "statusLine" in data
     return out
+
+
+def session_env(settings):
+    """The listed variables around this script that user settings don't explain. They may
+    come from the shell or from the project this session started in, so they are shown, not judged."""
+    return dict((k, plain(os.environ[k])) for k in ENV if os.environ.get(k) and settings.get("env." + k) != plain(os.environ[k]))
 
 
 def usd(v):
@@ -96,7 +102,7 @@ def overridden(settings, *names):
     for n in names:
         v = settings.get("env." + n)
         if v is not None and str(v).lower() not in ("0", "false", "no", "off"):
-            return "env.%s=%s in user settings overrides it: change or remove that key first" % (n, v)
+            return "env.%s=%s in user settings overrides it: change or remove it first" % (n, v)
     return None
 
 
@@ -112,15 +118,17 @@ def effort_blocked(p, level, settings, experiments):
         x = done[-1]
         return "already tested from %s (%s%s): start it again only if that was cut short" % (
             x.get("started", "?"), x["id"], ", " + x["verdict"] if x.get("keep") else ""), True
-    local = ct.read_json(os.path.join(p["cwd"], ".claude", "settings.local.json"))
-    if isinstance(local, dict) and "effortLevel" in local:
+    files = ct.project_files(p["cwd"])
+    if isinstance(files[0], dict) and "effortLevel" in files[0]:
         return "effortLevel is already set in its .claude/settings.local.json", False
+    blocked = ct.experiment_overridden("effortLevel", files)
+    if blocked:
+        return blocked, False
     return None
 
 
-def sort_out(tune, report, settings, user=None):
-    """{ready, test, habits, ruled_out, waiting}: each entry {change, why, do, undo?}.
-    user is the user settings file, only to see what it switches off already."""
+def sort_out(tune, report, settings):
+    """{ready, test, habits, ruled_out, waiting}: each entry {change, why, do, undo?}."""
     ready, test, habits, ruled, waiting = [], [], [], [], []
     # Per 30 days over the whole window: a project seen for one day says little about its month.
     per30 = 30.0 / max(tune["coverage"]["days_of_session_files"], 1.0)
@@ -141,11 +149,9 @@ def sort_out(tune, report, settings, user=None):
         live.append(p)
 
     # --- Exact: what rode along unused in every request ---
-    # Not what the settings already switch off: the window still holds requests from before that.
-    def pending(items, cwd=None):
-        files = ([ct.read_json(os.path.join(cwd, ".claude", f)) for f in ("settings.local.json", "settings.json")]
-                 if cwd else []) + [user]
-        return [x for x in items or [] if x.get("applies") and not ct.switched_off(files, x["item"], x["kind"])]
+    # (tune leaves out what the settings already switch off.)
+    def pending(items):
+        return [x for x in items or [] if x.get("applies")]
     everywhere = pending((tune.get("everywhere") or {}).get("items"))
     saved = sum(x["per_30_days"] for x in everywhere)
     if money and everywhere and saved >= worth:
@@ -156,7 +162,7 @@ def sort_out(tune, report, settings, user=None):
     elif money and everywhere:
         ruled.append({"change": "Switching tools off everywhere", "why": "worth %s per 30 days" % usd(saved)})
     for p in live:
-        saved = min(sum(x["per_30_days"] for x in pending(p.get("items"), p["cwd"])), p.get("saving_per_30_days", 0))
+        saved = min(sum(x["per_30_days"] for x in pending(p.get("items"))), p.get("saving_per_30_days", 0))
         if p.get("not_enough_data"):
             if p["spend"] * per30 > worth:
                 waiting.append({"change": "What to switch off in %s" % p["project"], "why": p["not_enough_data"]})
@@ -304,12 +310,12 @@ def build(days):
                         "usd_per_prompt": totals.get("spend_per_prompt_usd"),
                         "tokens_before_any_conversation": (report.get("context") or {}).get("avg_tokens_sent_with_every_request")},
            "models": [{"model": m["model"], "share": m["share"], "spend_usd": m["spend_usd"]} for m in models[:5]],
-           "settings": settings}
+           "settings": settings, "session_env": session_env(settings)}
     if report.get("error") or report.get("incomplete"):
         out["warning"] = report.get("error") or report["incomplete"]
     if tune.get("prices"):
         out.setdefault("warning", tune["prices"])
-    out.update(sort_out(tune, report, settings, ct.read_json(os.path.join(claude_dir, "settings.json"))))
+    out.update(sort_out(tune, report, settings))
     out["applied"] = [{"id": c["id"], "verdict": c["verdict"]} for c in tune.get("changes") or []]
     out["experiments"] = [{"id": x["id"], "project": x["project"], "setting": "%s: %s / %s" % (x["key"], x["a"], x["b"]),
                            "sessions": x["sessions"], "verdict": ("its hook is gone, so sessions no longer alternate: stop it and start again; "
@@ -331,6 +337,9 @@ def to_markdown(r):
                 pct(k["cache_hit_rate"] or 0, 1), "{:,}".format(k["tokens_before_any_conversation"] or 0), usd(k["usd_per_prompt"] or 0)),
                 "Spend by model: " + (", ".join("%s %s" % (m["model"], pct(m["share"] or 0, 1)) for m in r["models"]) or "none")]
     out.append("Set now: " + ", ".join("%s=%s" % kv for kv in r["settings"].items()))
+    if r.get("session_env"):
+        out.append("Also in this session's environment, from your shell or this project: %s. Where they are set, they win over "
+                   "the settings and commands below." % ", ".join("%s=%s" % kv for kv in r["session_env"].items()))
 
     def section(title, rows, money=None):
         if not rows:

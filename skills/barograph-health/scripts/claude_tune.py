@@ -61,6 +61,7 @@ N_CATEGORIES = 17
 LATE = 10 ** 9   # skill and agent entries sort after tool-keyed ones (ContextTracker leaves them unkeyed)
 KEEP = "keep: used here"
 PINNED = "keep: pinned"
+ALREADY_OFF = "already off in your settings"
 MEASURE_DAYS = 7   # a change is judged after a week
 
 
@@ -1058,6 +1059,19 @@ def in_effect(data, op):
     return op["key"] in data and same(v, op.get("after"))
 
 
+def project_files(cwd):
+    """A project's own settings files, the one that wins first."""
+    return [read_json(os.path.join(cwd, ".claude", f)) for f in ("settings.local.json", "settings.json")] if cwd else []
+
+
+def experiment_overridden(key, files):
+    """Why an experiment on this key would change nothing, or None: Claude Code takes the variable first."""
+    name = {"effortLevel": "CLAUDE_CODE_EFFORT_LEVEL", "model": "ANTHROPIC_MODEL"}[key]
+    if any(isinstance(f, dict) and isinstance(f.get("env"), dict) and f["env"].get(name) for f in files):
+        return "env.%s in its settings, or yours, overrides %s: remove that key first" % (name, key)
+    return None
+
+
 def switched_off(files, name, kind):
     """Whether these settings files, the one that wins first, keep an item out of every
     request, however it got there. A skill follows the first file that names it; a server
@@ -1463,9 +1477,12 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
     for p in scan.projects.values():
         for k, v in p["uses"].items():
             all_uses[k] = all_uses.get(k, 0) + v
+    files_of = dict((id(p), project_files(p["cwd"])) for p in scan.projects.values())
     all_items = {}
-    for table in rows.values():
+    for pid, table in rows.items():
         for k, d in table.items():
+            if switched_off(files_of[pid], *k):
+                continue   # off there already: switching it off everywhere saves nothing there
             a = all_items.setdefault(k, {"value": 0.0, "requests": 0})
             a["value"] += d["value"]
             a["requests"] += d["requests"]
@@ -1484,6 +1501,9 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
     else:
         no_everywhere = None
     enough_everywhere = no_everywhere is None
+    # What a settings file already switches off is not advice: the window still holds
+    # requests from before that. A skill a project switches back on stays advice there.
+    user = read_json(os.path.join(claude_dir, "settings.json"))
     if enough_everywhere:
         for (name, kind), a in sorted(all_items.items(), key=lambda kv: -kv[1]["value"]):
             settings, words = decide(all_uses, name, kind, inv, names, pins)
@@ -1492,6 +1512,9 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
             everywhere.append({"item": name, "kind": kind, "uses": used(all_uses, name, kind), "requests": a["requests"],
                                "per_30_days": a["value"] * 30.0 / covered_days,
                                "per_request": a["value"] / a["requests"], "switch": words})
+            if switched_off([user], name, kind):
+                everywhere[-1]["switch"] = ALREADY_OFF
+                continue
             everywhere_names.add((name, kind))
             if settings:
                 merge(everywhere_settings, settings)
@@ -1511,8 +1534,8 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
             # What the project runs with now: its latest sessions, since an older model
             # or effort level says nothing about the next one.
             # One vote each, so one long session at another level decides nothing. A
-            # session an experiment on that key chose the value for votes for the
-            # experiment's usual value. (start is its own first line: a resumed
+            # session an experiment on that key chose the value for has no vote; the
+            # experiment's own usual value fills the votes other sessions leave. (start is its own first line: a resumed
             # session's file repeats older ones.)
             latest = sorted((s for (f, _), s in scan.session_stats.items() if f == folder and s["start"] is not None),
                             key=lambda s: -s["start"])
@@ -1522,8 +1545,13 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                          for c in state_list(state, "changes") if c.get("folder") == folder
                          and isinstance(c.get("experiment"), dict) and c["experiment"].get("key") == key
                          and isinstance(c["experiment"].get("a"), str)]
-                votes = [next((usual for a, b, usual in tests if a <= s["start"] <= b),
-                              max(sorted(s[k]), key=lambda v: s[k][v])) for s in latest if s[k]][:3]
+                votes, usual = [], []
+                for s in latest:
+                    if s[k]:
+                        during = [x for a, b, x in tests if a <= s["start"] <= b]
+                        usual += during[:1]
+                        votes += [] if during else [max(sorted(s[k]), key=lambda v: s[k][v])]
+                votes = votes[:3] + usual[:1] * (3 - len(votes[:3]))
                 if votes:
                     entry["ran_with"][key] = max(votes, key=votes.count)   # a tie: the newest
         projects.append(entry)
@@ -1540,6 +1568,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                 % scan.unread_by_folder[folder]
             continue
         items, settings, saving = [], {}, 0.0
+        files = files_of[id(p)] + [user]
         connectors_unused = connectors_all = 0
         for (name, kind), d in sorted(rows.get(id(p), {}).items(), key=lambda kv: -kv[1]["value"]):
             u = used(p["uses"], name, kind)
@@ -1551,6 +1580,9 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                 row["switch"] = words
             elif (name, kind) in everywhere_names:
                 row["switch"] = "off everywhere (above)"
+            elif s and switched_off(files, name, kind):
+                row["switch"] = ALREADY_OFF
+                connectors_unused += kind == "connector"
             else:
                 row["switch"] = words
                 if s:
@@ -1559,7 +1591,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                     saving += row["per_30_days"]
                     connectors_unused += kind == "connector"
             items.append(row)
-        if connectors_unused and connectors_unused == connectors_all:
+        if connectors_unused == connectors_all and any(x["kind"] == "connector" and x.get("applies") for x in items):
             # Every connector that rode along is unused here: one switch removes them all.
             rest = [x for x in settings.pop("deniedMcpServers", []) if not x["serverName"].startswith("claude.ai ")]
             if rest:

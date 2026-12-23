@@ -80,9 +80,10 @@ Then ask which changes to make. Name each one and the file it changes.
   unsafe cases and can be undone; a hand edit does none of that. Preview `apply`,
   `revert` and `experiment start` or `stop` by leaving off `--yes`, show the result, then
   add `--yes` once it is approved.
-- An `apply` preview ends with a code. Use `--yes --plan CODE`, which writes only what that
-  preview showed. If it refuses, show the new preview and ask again. If one file is
-  refused, the others were still written: go by the IDs printed, not the exit code.
+- An `apply` or `experiment start` preview ends with a code. Use `--yes --plan CODE`,
+  which writes only what that preview showed. If it refuses, show the new preview and
+  ask again. If one file is refused, the others were still written: go by the IDs
+  printed, not the exit code.
 - **They refuse while a Claude Code session is running in that project**, and if you
   were started there, that session is you. Don't work around it. Give the person
   the exact command to run in a terminal after they exit. For `apply` that is the preview,

@@ -148,7 +148,7 @@ class Apply(unittest.TestCase):
         a, b = {"key": "k", "add": 1}, {"key": "k", "add": 2}
 
         def ready(*targets):
-            return [("project", None, "n", path, None, {}, ops, []) for path, ops in targets]
+            return list(targets)
         self.assertEqual(ap.plan_code(ready(("x", [a, b]), ("y", [a]))), ap.plan_code(ready(("y", [a]), ("x", [b, a]))))
         self.assertNotEqual(ap.plan_code(ready(("x", [a]))), ap.plan_code(ready(("x", [b]))))
 
@@ -167,7 +167,7 @@ class Apply(unittest.TestCase):
         self.assertEqual(oct(os.stat(self.e.local).st_mode & 0o777), "0o600")
         self.assertEqual(oct(os.stat(os.path.join(self.e.var, "tune")).st_mode & 0o777), "0o700")
         rc, out = self.e.apply()
-        self.assertIn("already applied", out)
+        self.assertEqual((rc, out), (0, "Nothing to apply."))
         self.assertEqual(len(self.e.record()["changes"]), 1)
 
     def test_revert_restores_the_file_and_keeps_what_others_changed_since(self):
@@ -373,6 +373,54 @@ class Apply(unittest.TestCase):
         self.assertFalse(ct.in_effect({"k": 1}, {"key": "k", "after": True}))
         self.assertFalse(ct.in_effect({"k": [1]}, {"key": "k", "add": True}))
 
+    def advice(self, local=None, user=None, days=30):
+        """(everywhere, shop): what the report still advises to switch off, by item."""
+        self.e.put(self.e.local, local or {})
+        self.e.put(os.path.join(self.e.claude, "settings.json"), user or {})
+        rep = self.e.report()
+
+        def names(items):
+            return sorted(x["item"] for x in items or [] if x.get("applies"))
+        return names(rep["everywhere"].get("items")), names(rep["projects"][0]["items"])
+
+    def test_what_a_settings_file_switches_off_is_not_advised(self):
+        def deny(*names):
+            return {"deniedMcpServers": [{"serverName": n} for n in names]}
+        mail, every = "claude_ai_Gmail", ["claude_ai_Gmail", "docs", "notes"]
+        self.assertEqual(self.advice(), ([], every))
+        self.assertEqual(self.advice(local=deny("docs", "claude.ai Gmail"))[1], ["notes"])   # by name, not the one switch
+        self.assertEqual(self.advice(user=deny("docs"))[1], [mail, "notes"])
+        self.assertEqual(self.advice(user={"disableClaudeAiConnectors": True})[1], ["docs", "notes"])
+        self.assertEqual(self.advice(user={"skillOverrides": {"notes": "user-invocable-only"}})[1], [mail, "docs"])
+        # A project that switches the skill back on wins over your user settings.
+        self.assertEqual(self.advice({"skillOverrides": {"notes": "on"}}, {"skillOverrides": {"notes": "off"}})[1], every)
+
+    def test_everywhere_does_not_count_what_projects_already_switch_off(self):
+        self.e.sessions(count=2, days=1, start=NOW - 30 * DAY + 60)
+        self.assertEqual(self.advice({"deniedMcpServers": [{"serverName": "docs"}]}), (["claude_ai_Gmail", "notes"], []))
+
+    def test_a_session_that_starts_during_the_checks_is_refused(self):
+        real, calls = ap.running_here, []
+
+        def later(*a):
+            calls.append(a)
+            return real(*a) if len(calls) == 1 else "a Claude Code session is running here"
+        ap.running_here = later
+        try:
+            rc, out = self.e.apply()
+        finally:
+            ap.running_here = real
+        self.assertEqual((rc, len(calls)), (3, 2), out)
+        self.assertFalse(os.path.exists(self.e.local))
+        self.assertFalse((self.e.record() or {"changes": []})["changes"])
+
+    def test_an_everywhere_skill_a_project_switches_back_on_is_advised_there(self):
+        self.e.sessions(count=2, days=1, start=NOW - 30 * DAY + 60)
+        self.assertEqual(self.advice(), (["claude_ai_Gmail", "docs", "notes"], []))
+        off = {"skillOverrides": {"notes": "off"}}
+        self.assertEqual(self.advice(user=off), (["claude_ai_Gmail", "docs"], []))
+        self.assertEqual(self.advice({"skillOverrides": {"notes": "on"}}, off), (["claude_ai_Gmail", "docs"], ["notes"]))
+
     def test_everywhere_goes_to_user_settings_and_keeps_its_other_keys(self):
         self.e.sessions(count=10, days=20, cwd=self.e.home + "/blog", start=NOW - 30 * DAY + 60)
         os.makedirs(self.e.home + "/blog")
@@ -537,11 +585,11 @@ class Experiment(unittest.TestCase):
             t = min(NOW - 3600, s.t)
             os.utime(path, (t, t))
 
-    def start(self, setting="effortLevel=low", yes=True, now=NOW):
+    def start(self, setting="effortLevel=low", yes=True, now=NOW, expected=None):
         out = []
         key, _, value = setting.partition("=")
         rc = ap.experiment_start(self.e.claude, self.e.home, self.e.var, "shop", key, value, yes, now=now,
-                                 rates=RATES, say=out.append)
+                                 rates=RATES, say=out.append, expected=expected)
         return rc, "\n".join(out)
 
     def flip(self, raw=None):
@@ -808,6 +856,48 @@ class Experiment(unittest.TestCase):
         self.assertEqual(x.get("keep"), "b", x)
         self.assertLess(x["signals"]["cost"]["high"], 0)
         self.assertIn("## Experiments", ct.to_markdown(self.e.report()))
+
+    def test_a_plan_code_starts_only_what_its_preview_showed(self):
+        def code(out):
+            return out.rsplit("--plan ", 1)[1].split()[0].rstrip(".")
+        shown = code(self.start(yes=False)[1])
+        self.arm_sessions(3, "high", start=NOW - 5 * DAY)   # since: another usual level to compare with
+        rc, out = self.start(expected=shown)
+        self.assertEqual(rc, 3)
+        self.assertIn("not what preview %s showed" % shown, out)
+        self.assertFalse(os.path.exists(self.e.local))
+        self.assertFalse((self.e.record() or {"changes": []})["changes"])
+        self.assertEqual(self.start(expected=code(out))[0], 0)
+        self.assertEqual(self.e.record()["changes"][0]["experiment"]["a"], "high")
+
+    def test_no_experiment_where_a_variable_wins(self):
+        for path in (os.path.join(self.e.cwd, ".claude", "settings.json"), os.path.join(self.e.claude, "settings.json")):
+            self.e.put(path, {"env": {"CLAUDE_CODE_EFFORT_LEVEL": "medium"}})
+            rc, out = self.start()
+            self.assertEqual(rc, 3)
+            self.assertIn("env.CLAUDE_CODE_EFFORT_LEVEL", out)
+            os.remove(path)
+        self.assertEqual(self.start()[0], 0)
+
+    def test_one_odd_session_after_an_experiment_decides_nothing(self):
+        self.start(now=NOW - 10 * DAY)
+        self.arm_sessions(4, "low", start=NOW - 9 * DAY)
+        self.stop()
+        rec = self.e.record()
+        rec["changes"][0]["reverted"] = NOW - 8 * DAY
+        self.arm_sessions(1, "max", start=NOW - 5 * DAY)
+        rep = ct.build(9.5, now=NOW, claude_dir=self.e.claude, home=self.e.home, rates=RATES, state=rec, paths=True)
+        self.assertEqual([p["ran_with"]["effortLevel"] for p in rep["projects"] if p.get("ran_with")], ["medium"])
+
+    def test_an_experiments_sessions_take_no_vote(self):
+        self.start(now=NOW - 10 * DAY)
+        self.arm_sessions(4, "medium", start=NOW - 9 * DAY)   # the experiment's own
+        self.stop()
+        rec = self.e.record()
+        rec["changes"][0]["reverted"] = NOW - 8 * DAY
+        self.arm_sessions(2, "low", start=NOW - 5 * DAY)      # after it: two of the three latest ordinary ones
+        rep = ct.build(30, now=NOW, claude_dir=self.e.claude, home=self.e.home, rates=RATES, state=rec, paths=True)
+        self.assertEqual([p["ran_with"]["effortLevel"] for p in rep["projects"] if p.get("ran_with")], ["low"])
 
     def test_an_experiments_sessions_do_not_become_the_usual_level(self):
         self.arm_sessions(3, "medium", start=NOW - 12 * DAY)
