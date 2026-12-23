@@ -9,6 +9,10 @@ __pycache__/
 .claude-security/
 CLAUDE-SECURITY-*/
 
+# Claude Code's personal settings for this checkout (barograph claude tune writes them)
+.claude/settings.local.json
+.claude/settings.local.json.barograph-*.tmp
+
 # Secrets and local state never belong in the repository
 *.netrc
 secrets/
