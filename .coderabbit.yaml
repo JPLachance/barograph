@@ -1,0 +1,153 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit reviews pull requests, and approves the clean ones. Its approval is
+# a signal, not a merge: the `main` ruleset also asks for a code owner's review
+# (.github/CODEOWNERS), which a bot can't give. Keep that rule on.
+# A fork's pull request is reviewed with main's copy of this file. A branch of this
+# repository uses its own copy, unless CodeRabbit's web settings pin the default branch.
+language: en-US
+
+reviews:
+  # Only the feedback that matters. Aikido and CI already comment on the rest.
+  profile: quiet
+
+  auto_approvals:
+    enabled: true
+    # Minor findings stay as advice; major and critical ones request changes.
+    min_blocking_severity: major
+    max_merge_risk: moderate
+    # Authors can't use "@coderabbitai approve" or "resolve" on their own work.
+    allow_author_approval: false
+    overrides:
+      # Reviewed but never approved by a bot: the workflows, the Git hook, the
+      # scanners' exclusions and this file. The security checks and AGENTS.md change
+      # in half the pull requests, so the pre-merge check below covers them instead.
+      - enabled: false
+        paths:
+          - .github/**
+          - .githooks/**
+          - .coderabbit.yaml
+          - scripts/install-hooks.sh
+          - scripts/tests/semgrep.sh
+          - .gitleaks.toml
+  merge_risk_instructions: >-
+    High or above: a change that removes or weakens a check in
+    scripts/tests/security-invariants.sh without saying why; moves a password or
+    key onto a command line or into output; opens a service beyond 127.0.0.1;
+    deletes or rewrites recorded history; writes Claude Code settings outside
+    scripts/claude_settings.py and `barograph claude tune apply`; or changes what
+    runs as root. Low or minimal: documentation, changelog, version bumps, and
+    tests that only add coverage.
+
+  # One review when a pull request opens, then one each time someone comments
+  # "@coderabbitai review". Not one per push (see AGENTS.md).
+  auto_review:
+    auto_incremental_review: false
+
+  # Generated files: review what generates them.
+  path_filters:
+    - "!dashboards/*.json"
+    - "!sbom/*.cdx.json"
+
+  path_instructions:
+    - path: "**/*.sh"
+      instructions: >-
+        These run on macOS's own bash 3.2 and BSD tools: flag bash 4+ syntax and
+        GNU-only flags. Secrets travel through files, never argv or output.
+        shellcheck already runs in CI, so don't repeat it.
+    - path: scripts/barograph
+      instructions: >-
+        A bash script, with the same rules as the *.sh files: bash 3.2, BSD
+        tools, no secrets in argv or output.
+    - path: "**/*.py"
+      instructions: >-
+        Standard library only, and it must run on macOS's Python 3.9. Check that
+        JSON booleans aren't taken for 0 and 1.
+    - path: exporter/**/*.swift
+      instructions: >-
+        Apple frameworks only, no packages. Swift's `is Bool` also accepts JSON 0
+        and 1. For state: check crash, retry and restart paths, that each request
+        is counted once, and that limits hold. The usage reader keeps sizes and
+        tool names only, never text, paths, emails or account ids.
+    - path: scripts/tests/security-invariants.sh
+      instructions: >-
+        A new invariant needs a line in scripts/tests/mutation-test.sh that proves
+        it catches the removal. A removed or loosened one needs a stated reason.
+    - path: .github/workflows/**
+      instructions: >-
+        Actions are pinned to a commit SHA and permissions are the least needed.
+        Flag any use of pull_request_target, or of untrusted input in a script.
+    - path: skills/**/*.md
+      instructions: >-
+        Instructions for an AI agent. Check that commands exist as written and
+        that nothing tells the agent to change settings without asking first.
+
+  # Error mode withholds the approval; it does not block the merge by itself.
+  pre_merge_checks:
+    # A pull request's author can't wave a failed check through.
+    override_requested_reviewers_only: true
+    title:
+      mode: "off"
+    issue_assessment:
+      mode: "off"
+    description:
+      mode: warning
+    custom_checks:
+      - name: Security measures stay guarded
+        mode: error
+        uses_linked_issues: false
+        instructions: >-
+          Pass if the pull request does not remove or weaken a security measure (a
+          check in scripts/tests/security-invariants.sh, a Grafana or
+          VictoriaMetrics hardening setting, a file permission, a loopback-only
+          address). If it does, pass only if security-invariants.sh is updated to
+          match and the description says why. If it adds a security measure, pass
+          only if security-invariants.sh gains a check for it. If it adds an
+          invariant, pass only if scripts/tests/mutation-test.sh also gains a line
+          that covers it.
+      - name: No private metrics
+        mode: error
+        uses_linked_issues: false
+        instructions: >-
+          Fail if the diff or the description contains data recorded on a real Mac
+          beyond aggregate numbers: a list of running processes, a timeline of
+          activity, session text, home folder paths with a real user name, or an
+          email address other than a noreply one. Made-up test fixtures pass.
+
+  # One maintainer, so nobody to suggest.
+  suggested_reviewers: false
+  sequence_diagrams: false
+  in_progress_fortune: false
+  auto_apply_labels: true
+  labeling_instructions:
+    - label: bug
+      instructions: Fixes something that did not work as documented.
+    - label: enhancement
+      instructions: Adds or improves something a user would notice.
+    - label: documentation
+      instructions: Changes only documentation.
+
+  # CI already runs these.
+  tools:
+    shellcheck:
+      enabled: false
+    zizmor:
+      enabled: false
+    semgrep:
+      enabled: false
+    opengrep:
+      enabled: false
+    trufflehog:
+      enabled: false
+    # Style, not correctness.
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+
+# AGENTS.md and CLAUDE.md are read by default.
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - CONTRIBUTING.md
+      - docs/security/THREAT-MODEL.md

@@ -83,6 +83,12 @@ review passes per push: a second-pass finding in code the first pass's fixes
 added means the design is wrong, so simplify instead of patching. Push once per
 round, and list the review threads again a few minutes after pushing.
 
+CodeRabbit (`.coderabbit.yaml`) approves a pull request once it has reviewed the
+latest commit and found nothing major. It doesn't start by itself while the
+repository has fewer than 10 stars, and its free reviews are limited per hour: when a
+round is pushed and CI is green, comment `@coderabbitai review` once. That is at most
+two reviews per pull request. Its approval never replaces the maintainer's review.
+
 ## Questions about a Mac's health, barograph's overhead or Claude Code usage
 
 Follow `skills/barograph-health/SKILL.md`. On Macs with 16 GB of memory or less,

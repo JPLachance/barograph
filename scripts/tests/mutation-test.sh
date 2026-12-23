@@ -290,6 +290,11 @@ mutations=(
   "scripts/doctor.sh|s/Host: attacker.example:\$BAROGRAPH_OTLP_PORT/Host: 127.0.0.1:\$BAROGRAPH_OTLP_PORT/"
   "scripts/uninstall.sh|s/as_user=(sudo -u \"\$SUDO_USER\")/as_user=()/"
   "scripts/uninstall.sh|s/ rm -f -- \"\$USAGE_SOURCE_FILE\" \"\$USAGE_DIR\/reader-state.json\"$/ :/"
+  ".github/CODEOWNERS|/^\*/d"
+  ".coderabbit.yaml|s/allow_author_approval: false/allow_author_approval: true/"
+  ".coderabbit.yaml|/override_requested_reviewers_only/d"
+  ".coderabbit.yaml|s/^      - enabled: false/      - max_merge_risk: critical/"
+  ".coderabbit.yaml|/^          - .github\/\*\*/d"
 )
 
 copy_repo() {

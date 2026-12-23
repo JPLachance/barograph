@@ -37,7 +37,7 @@ expect_ini() {   # <file> <section> <key> <value> <why>
 # Before anything is read: a link in place of a file (to /dev/zero, a FIFO, a
 # terminal) hangs the checks, or makes them read something that is not committed.
 # Only what the checks read: other worktrees and ignored folders may hold links.
-special="$(find .githooks .github .gitignore ./*.md config dashboards docs exporter scripts skills -name .build -prune -o ! -type f ! -type d -print 2>/dev/null)"
+special="$(find .githooks .github .gitignore .coderabbit.yaml ./*.md config dashboards docs exporter scripts skills -name .build -prune -o ! -type f ! -type d -print 2>/dev/null)"
 if [[ -n "$special" ]]; then bad "links or special files in the repository: $special"; exit 1; fi
 skill=.claude/skills/barograph-health
 [[ ! -L $skill || "$(readlink $skill)" == ../../skills/barograph-health ]] || bad "$skill: links outside the repository's skill"
@@ -456,6 +456,15 @@ RW=.github/workflows/release.yml
 require $RW 'git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main' "any pushed tag publishes a release (tags cannot be protected on GitHub Free)"
 require scripts/sbom_audit.py 'return name == root or name.startswith(root + "/")' "a reviewed prefix approves unrelated packages that start the same"
 require .gitignore '.claude-security/' "private security notes could be committed"
+# A CodeRabbit approval must not be enough to merge, or be something an author can grant.
+grep -qE '^\*[[:space:]]+@JPLachance$' .github/CODEOWNERS || bad ".github/CODEOWNERS: no owner for every file (a bot's approval could be enough to merge)"
+CR=.coderabbit.yaml
+require $CR '    allow_author_approval: false' "a pull request's author can have the bot approve it"
+require $CR '    override_requested_reviewers_only: true' "a pull request's author can dismiss a failed check"
+for p in '.github/**' '.githooks/**' .coderabbit.yaml scripts/install-hooks.sh; do
+  require $CR "          - $p" "a bot can approve changes to CI, the Git hook or its own rules"
+done
+require $CR '      - enabled: false' "the paths a bot must not approve are listed but approved"
 [[ -f SECURITY.md ]] || bad "SECURITY.md is missing (vulnerability reporting)"
 
 if (( failures )); then

@@ -78,6 +78,8 @@ python3 dashboards/generate.py
 - `main` takes changes only through pull requests, with green checks and a
   maintainer's review. Commits must be signed
   ([how to](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits)).
+- CodeRabbit may review your pull request, and approve it when it finds nothing major.
+  A maintainer still reviews every change before it merges.
 - Maintainers squash-merge, so the pull request title becomes the commit message.
 
 ## Releases
