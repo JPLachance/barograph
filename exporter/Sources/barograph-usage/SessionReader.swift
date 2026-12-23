@@ -388,7 +388,7 @@ final class SessionReader {
         // Price of each kind relative to an uncached input token (cache writes: 5-minute or 1-hour).
         let written = current[3]
         let hour = written > 0 ? min(1, ((u["cache_creation"] as? [String: Any]).flatMap { Self.num($0["ephemeral_1h_input_tokens"]) } ?? 0) / written) : 0
-        let weights = [1, ContextTracker.outputWeight, 0.1, 1.25 + 0.75 * hour]
+        let weights = [1, ContextTracker.outputWeight, ContextTracker.cacheReadWeight(model), 1.25 + 0.75 * hour]
         var counted = before ?? [0, 0, 0, 0]
         var priced = 0.0
         for k in 0..<4 where current[k] > counted[k] {

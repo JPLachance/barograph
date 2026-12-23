@@ -174,6 +174,12 @@ enable() {
     echo "    No Claude Code setting changed."
   fi
   echo "    Dashboard: $BAROGRAPH_URL/d/barograph-claude"
+  "$BAROGRAPH_HOME/scripts/skills.sh" add || true
+  if [[ "$(readlink "$BAROGRAPH_CLAUDE_DIR/skills/barograph-optimize")" == "$BAROGRAPH_HOME/skills/barograph-optimize" ]]; then
+    echo "    In a new Claude Code session, ask: optimize my Claude Code setup"
+  else
+    warn "the barograph-optimize skill is not linked in $BAROGRAPH_CLAUDE_DIR/skills"
+  fi
 }
 
 disable() {
@@ -183,6 +189,8 @@ disable() {
   # A later enable starts again from the end of each session file. import.json stays:
   # what the import wrote stays in VictoriaMetrics, and must not be imported twice.
   rm -f "$USAGE_SOURCE_FILE" "$USAGE_DIR/reader-state.json"
+  # barograph-health stays: it also answers questions about the Mac, and you may have linked it yourself.
+  "$BAROGRAPH_HOME/scripts/skills.sh" remove barograph-optimize || warn "could not remove the barograph-optimize link from $BAROGRAPH_CLAUDE_DIR/skills"
   say "Stopped recording Claude Code usage"
   echo "    What was recorded stays until retention ($BAROGRAPH_RETENTION) removes it."
 }

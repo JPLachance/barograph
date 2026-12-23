@@ -60,9 +60,28 @@ final class ContextTracker {
     static let imageTokens = 1500.0
 
     // Price of each kind of input token relative to an uncached one, and of an
-    // output token: the same ratios for every current Claude model.
-    static let weights: [String: Double] = ["input": 1, "cache_read": 0.1, "cache_write_5m": 1.25, "cache_write_1h": 2]
+    // output token: the same ratios for every current Claude model, except cache
+    // reads (cacheReadWeight).
+    static let weights: [String: Double] = ["input": 1, "cache_write_5m": 1.25, "cache_write_1h": 2]
     static let outputWeight = 5.0
+
+    /// What a cache read costs relative to an uncached input token (list prices,
+    /// read 2026-12-22): a tenth, except on Opus and Sonnet 5.5 and later, and Fable
+    /// and Mythos 5.1 and later. A version newer than this table is taken to keep its
+    /// family's latest ratio. claude_report.py's cache_read_weight is the same table.
+    static func cacheReadWeight(_ model: String) -> Double {
+        let parts = model.split(whereSeparator: { $0 == "-" || $0 == "." })
+        guard let i = parts.firstIndex(where: { ["opus", "sonnet", "fable", "mythos"].contains($0) }) else { return 0.1 }
+        func number(_ k: Int) -> Int? {
+            guard k < parts.count else { return nil }
+            let digits = parts[k].prefix(while: { $0.isASCII && $0.isNumber })
+            return (1...2).contains(digits.count) ? Int(digits) : nil   // longer: a date
+        }
+        guard let major = number(i + 1) else { return 0.1 }
+        let minor = number(i + 2) ?? 0
+        if parts[i] == "opus" || parts[i] == "sonnet" { return (major, minor) >= (5, 5) ? 0.05 : 0.1 }
+        return (major, minor) >= (5, 1) ? 0.025 : 0.1
+    }
 
     static let maxNodesPerFile = 100_000
     static let maxNodes = 300_000
@@ -551,7 +570,7 @@ final class ContextTracker {
         // writes (the first of them rewrites), then uncached input.
         let writes = tokens.w1h + tokens.w5m
         let rewrite = max(0, min(writes, (context.previousTotal ?? 0) - tokens.read))
-        var bounds: [(String, Double, Double)] = [("cache_read", Self.weights["cache_read"]!, tokens.read)]
+        var bounds: [(String, Double, Double)] = [("cache_read", Self.cacheReadWeight(r.model), tokens.read)]
         for (ttl, size, start) in [("cache_write_1h", tokens.w1h, 0.0), ("cache_write_5m", tokens.w5m, tokens.w1h)] {
             let again = max(0, min(size, rewrite - start))
             bounds.append(("cache_rewrite", Self.weights[ttl]!, again))

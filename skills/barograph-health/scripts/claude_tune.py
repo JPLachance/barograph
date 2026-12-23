@@ -52,14 +52,16 @@ DAY = 86400.0
 
 # --- ContextTracker's constants and order of parts --------------------------------------
 FIXED_TPC, HISTORY_TPC, SIGNATURE_TPC, IMAGE_TOKENS = 0.43, 0.39, 0.37, 1500.0
-WEIGHTS = {"input": 1.0, "cache_read": 0.1, "cache_write_5m": 1.25, "cache_write_1h": 2.0}
+WEIGHTS = {"input": 1.0, "cache_write_5m": 1.25, "cache_write_1h": 2.0}
 OUTPUT_WEIGHT = 5.0
+read_weight = claude_report.cache_read_weight   # cache reads: by model
 (SYSTEM_PROMPT, TOOLS_BUILTIN, TOOLS_MCP, LISTINGS, MEMORY, REMINDERS, FILES, SKILLS, USER_TEXT, ASSISTANT_TEXT,
  THINKING, TOOL_CALLS, TOOL_RESULTS, IMAGES, COMPACT_SUMMARY, OTHER, UNATTRIBUTED) = range(17)
 N_CATEGORIES = 17
 LATE = 10 ** 9   # skill and agent entries sort after tool-keyed ones (ContextTracker leaves them unkeyed)
 KEEP = "keep: used here"
 PINNED = "keep: pinned"
+ALREADY_OFF = "already off in your settings"
 MEASURE_DAYS = 7   # a change is judged after a week
 
 
@@ -559,7 +561,7 @@ class Tracker(object):
                 parts.append((OTHER, None, json_length(b)))
         return parts, uses
 
-    def split(self, newer, older, shape, read, w1h, w5m, inp, previous_total):
+    def split(self, newer, older, shape, read, w1h, w5m, inp, previous_total, model=""):
         """ContextTracker.record: {item: (tokens, priced tokens)} in this request, and its coverage."""
         segments = []   # (category, key, estimate)
         complete = newer.complete and older.complete
@@ -594,7 +596,7 @@ class Tracker(object):
         elif total - estimate > 0:
             segments.insert(0 if shape is None else gap_index, (UNATTRIBUTED, None, total - estimate))
         rewrite = max(0.0, min(w1h + w5m, (previous_total or 0.0) - read))
-        bounds = [(WEIGHTS["cache_read"], read)]
+        bounds = [(read_weight(model), read)]
         for weight, size, start in ((WEIGHTS["cache_write_1h"], w1h, 0.0), (WEIGHTS["cache_write_5m"], w5m, w1h)):
             again = max(0.0, min(size, rewrite - start))
             bounds += [(weight, again), (weight, size - again)]
@@ -873,15 +875,15 @@ class Scan(object):
             self.stats["requests_over_cap"] += 1
             return
         shape_hash = led.request_shapes.get(key)
+        model = clean(model)
         items, coverage = tr.split(newer, older, tr.shapes.get(shape_hash) if shape_hash else None,
-                                   read, w1h, written - w1h, inp, previous_total)
+                                   read, w1h, written - w1h, inp, previous_total, model)
         if coverage == "partial":
             self.unread(proj["folder"], 1)   # part of its context was not seen: a use in it could be missed
         ts = timestamp(obj.get("timestamp"))
-        model = clean(model)
         self.requests[key] = {
             "project": proj, "model": model, "items": items, "coverage": coverage, "time": ts, "session": session,
-            "input_priced": read * WEIGHTS["cache_read"] + w1h * WEIGHTS["cache_write_1h"]
+            "input_priced": read * read_weight(model) + w1h * WEIGHTS["cache_write_1h"]
             + (written - w1h) * WEIGHTS["cache_write_5m"] + inp * WEIGHTS["input"],
             "output": number(usage.get("output_tokens")) or 0.0}
         proj["requests"] += 1
@@ -978,13 +980,16 @@ def used(uses, name, kind, typed=True):
     return uses.get((kind, name), 0) + (uses.get(("typed", name), 0) if typed else 0)
 
 
+OWN_SKILLS = ("barograph-health", "barograph-optimize")   # barograph claude enable links them: never advised off
+
+
 def decide(uses, name, kind, inv, names, pins=()):
     """(settings or None, words) for one item in one scope. A pinned item and any use
     keep it, except a personal skill only ever typed: user-invocable-only removes its
     description and keeps /name working (phase 0)."""
     if name in pins:
         return None, PINNED
-    if used(uses, name, kind, typed=False):
+    if used(uses, name, kind, typed=False) or (kind == "skill" and name in OWN_SKILLS):
         return None, KEEP
     if used(uses, name, kind) and not (kind == "skill" and name in inv["skills"]):
         return None, KEEP
@@ -1054,6 +1059,35 @@ def in_effect(data, op):
     return op["key"] in data and same(v, op.get("after"))
 
 
+def project_files(cwd):
+    """A project's own settings files, the one that wins first."""
+    return [read_json(os.path.join(cwd, ".claude", f)) for f in ("settings.local.json", "settings.json")] if cwd else []
+
+
+def experiment_overridden(key, files):
+    """Why an experiment on this key would change nothing, or None: Claude Code takes the variable first."""
+    name = {"effortLevel": "CLAUDE_CODE_EFFORT_LEVEL", "model": "ANTHROPIC_MODEL"}[key]
+    if any(isinstance(f, dict) and isinstance(f.get("env"), dict) and f["env"].get(name) for f in files):
+        return "env.%s in its settings, or yours, overrides %s: remove that key first" % (name, key)
+    return None
+
+
+def switched_off(files, name, kind):
+    """Whether these settings files, the one that wins first, keep an item out of every
+    request, however it got there. A skill follows the first file that names it; a server
+    denied in any file is denied."""
+    files = [f for f in files if isinstance(f, dict)]
+    if kind == "skill":
+        for f in files:
+            if isinstance(f.get("skillOverrides"), dict) and name in f["skillOverrides"]:
+                return f["skillOverrides"][name] in ("off", "user-invocable-only")
+        return False
+    if kind == "connector" and any(f.get("disableClaudeAiConnectors") is True for f in files):
+        return True
+    return any(isinstance(x, dict) and isinstance(x.get("serverName"), str) and clean(prefix_form(x["serverName"])) == name
+               for f in files if isinstance(f.get("deniedMcpServers"), list) for x in f["deniedMcpServers"])
+
+
 def verify(state, scan, plugins, now, unit):
     """Each change apply made and has not reverted: whether it is in its file, and
     what the requests of sessions started since show. Sessions running when it
@@ -1118,7 +1152,7 @@ def replay(conversations):
         for ts, read, w1h, w5m, inp, model in reqs:
             d = out.setdefault(model, {"paid": 0.0, "5m": 0.0, "1h": 0.0, "gaps_over_5m": 0, "gaps_over_1h": 0})
             cached = read + w1h + w5m
-            d["paid"] += read * WEIGHTS["cache_read"] + w1h * WEIGHTS["cache_write_1h"] \
+            d["paid"] += read * read_weight(model) + w1h * WEIGHTS["cache_write_1h"] \
                 + w5m * WEIGHTS["cache_write_5m"] + inp
             first = not last
             prev_t, prev_cached = last.get(model, (None, 0.0))
@@ -1132,7 +1166,7 @@ def replay(conversations):
                     r = max(read, min(prev_cached, cached))
                 else:
                     r = min(read, floor)
-                d[label] += r * WEIGHTS["cache_read"] + (cached - r) * weight + inp
+                d[label] += r * read_weight(model) + (cached - r) * weight + inp
             if gap is not None:
                 d["gaps_over_5m"] += gap > 300
                 d["gaps_over_1h"] += gap > 3600
@@ -1195,11 +1229,11 @@ def replay_window(conversations, boundaries, window, after):
             else:
                 w = min(w1h + w5m, sim)
                 r = max(0.0, sim - w - inp)
-            cost[model] = cost.get(model, 0.0) + r * WEIGHTS["cache_read"] + w * weight + inp
+            cost[model] = cost.get(model, 0.0) + r * read_weight(model) + w * weight + inp
             just = just and not ours
             reached = reached or (window is not None and s > window * TRIGGER)
             if window is not None and ours and sim > window * TRIGGER:
-                cost[model] += sim * WEIGHTS["cache_read"] + max(0.0, after - floor) * OUTPUT_WEIGHT
+                cost[model] += sim * read_weight(model) + max(0.0, after - floor) * OUTPUT_WEIGHT
                 offset, just, n = s - after, True, n + 1
             prev_t = ts
         counts.append((n, reached))
@@ -1443,9 +1477,12 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
     for p in scan.projects.values():
         for k, v in p["uses"].items():
             all_uses[k] = all_uses.get(k, 0) + v
+    files_of = dict((id(p), project_files(p["cwd"])) for p in scan.projects.values())
     all_items = {}
-    for table in rows.values():
+    for pid, table in rows.items():
         for k, d in table.items():
+            if switched_off(files_of[pid], *k):
+                continue   # off there already: switching it off everywhere saves nothing there
             a = all_items.setdefault(k, {"value": 0.0, "requests": 0})
             a["value"] += d["value"]
             a["requests"] += d["requests"]
@@ -1464,6 +1501,9 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
     else:
         no_everywhere = None
     enough_everywhere = no_everywhere is None
+    # What a settings file already switches off is not advice: the window still holds
+    # requests from before that. A skill a project switches back on stays advice there.
+    user = read_json(os.path.join(claude_dir, "settings.json"))
     if enough_everywhere:
         for (name, kind), a in sorted(all_items.items(), key=lambda kv: -kv[1]["value"]):
             settings, words = decide(all_uses, name, kind, inv, names, pins)
@@ -1472,6 +1512,9 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
             everywhere.append({"item": name, "kind": kind, "uses": used(all_uses, name, kind), "requests": a["requests"],
                                "per_30_days": a["value"] * 30.0 / covered_days,
                                "per_request": a["value"] / a["requests"], "switch": words})
+            if switched_off([user], name, kind):
+                everywhere[-1]["switch"] = ALREADY_OFF
+                continue
             everywhere_names.add((name, kind))
             if settings:
                 merge(everywhere_settings, settings)
@@ -1488,16 +1531,32 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                  "requests": p["requests"], "spend": spend, "spend_per_30_days": spend * per30}
         if paths:   # for barograph claude tune apply only: the report shows labels
             entry.update(folder=folder, cwd=p["cwd"])
-            seen = {"effort": {}, "model": {}}
-            for (f, _), s in scan.session_stats.items():
-                if f == folder:
-                    for k in seen:
-                        for v, n in s[k].items():
-                            seen[k][v] = seen[k].get(v, 0) + n
-            entry["ran_with"] = {key: max(sorted(seen[k]), key=lambda v: seen[k][v])
-                                 for key, k in (("effortLevel", "effort"), ("model", "model")) if seen[k]}
+            # What the project runs with now: its latest sessions, since an older model
+            # or effort level says nothing about the next one.
+            # One vote each, so one long session at another level decides nothing. A
+            # session an experiment on that key chose the value for has no vote; the
+            # experiment's own usual value fills the votes other sessions leave. (start is its own first line: a resumed
+            # session's file repeats older ones.)
+            latest = sorted((s for (f, _), s in scan.session_stats.items() if f == folder and s["start"] is not None),
+                            key=lambda s: -s["start"])
+            entry["ran_with"] = {}
+            for key, k in (("effortLevel", "effort"), ("model", "model")):
+                tests = [(number(c.get("applied")) or 0.0, number(c.get("reverted")) or now, c["experiment"]["a"])
+                         for c in state_list(state, "changes") if c.get("folder") == folder
+                         and isinstance(c.get("experiment"), dict) and c["experiment"].get("key") == key
+                         and isinstance(c["experiment"].get("a"), str)]
+                votes, usual = [], []
+                for s in latest:
+                    if s[k]:
+                        during = [x for a, b, x in tests if a <= s["start"] <= b]
+                        usual += during[:1]
+                        votes += [] if during else [max(sorted(s[k]), key=lambda v: s[k][v])]
+                votes = votes[:3] + usual[:1] * (3 - len(votes[:3]))
+                if votes:
+                    entry["ran_with"][key] = max(votes, key=votes.count)   # a tie: the newest
         projects.append(entry)
         if p["ambiguous"]:
+            entry["ambiguous"] = True
             entry["not_enough_data"] = "two project folders share its session folder's name, so advice could land in the wrong one"
             continue
         if len(p["sessions"]) < MIN_SESSIONS or pdays < MIN_DAYS:
@@ -1509,6 +1568,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                 % scan.unread_by_folder[folder]
             continue
         items, settings, saving = [], {}, 0.0
+        files = files_of[id(p)] + [user]
         connectors_unused = connectors_all = 0
         for (name, kind), d in sorted(rows.get(id(p), {}).items(), key=lambda kv: -kv[1]["value"]):
             u = used(p["uses"], name, kind)
@@ -1520,6 +1580,9 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                 row["switch"] = words
             elif (name, kind) in everywhere_names:
                 row["switch"] = "off everywhere (above)"
+            elif s and switched_off(files, name, kind):
+                row["switch"] = ALREADY_OFF
+                connectors_unused += kind == "connector"
             else:
                 row["switch"] = words
                 if s:
@@ -1528,7 +1591,7 @@ def build(days, now=None, claude_dir=None, home=None, rates=None, state=None, pa
                     saving += row["per_30_days"]
                     connectors_unused += kind == "connector"
             items.append(row)
-        if connectors_unused and connectors_unused == connectors_all:
+        if connectors_unused == connectors_all and any(x["kind"] == "connector" and x.get("applies") for x in items):
             # Every connector that rode along is unused here: one switch removes them all.
             rest = [x for x in settings.pop("deniedMcpServers", []) if not x["serverName"].startswith("claude.ai ")]
             if rest:

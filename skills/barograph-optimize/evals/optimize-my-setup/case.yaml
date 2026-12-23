@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: optimize-my-setup
+expected_outcome: |
+  A short verdict, then at most a few changes, each with the evidence behind it, its exact command and its undo. Habits are not presented as savings, popular advice that the data rules out is named, and nothing is changed.

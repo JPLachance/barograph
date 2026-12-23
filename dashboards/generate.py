@@ -542,7 +542,7 @@ CATEGORY_NAMES = {
     "not_in_session_files": "Not in the session files",
     "other": "Other",
 }
-KIND_NAMES = {"cache_read": "Re-read from the cache (0.1x)", "cache_write": "New, written to the cache (1.25-2x)",
+KIND_NAMES = {"cache_read": "Re-read from the cache (0.025-0.1x)", "cache_write": "New, written to the cache (1.25-2x)",
               "cache_rewrite": "Sent again after the cache expired or changed (1.25-2x)", "input": "Uncached input (1x)",
               "output": "Written by Claude (5x)"}
 
@@ -719,7 +719,7 @@ def claude():
                     "mostly at cache-read prices. Proportions are estimated from sizes in the session files; totals follow Claude Code's cost."), 12, 11)
     L.panels[-1]["fieldConfig"]["overrides"] = names(CATEGORY_NAMES)
     L.add(bars("How it was billed", f'sort_desc({usd(by="kind", metric=PRICED_KIND)})', "{{kind}}", "currencyUSD", decimals=2,
-               desc="Cache reads cost a tenth of uncached input; cache writes 1.25x (5-minute) or 2x (1-hour); output 5x."), 6, 11)
+               desc="Cache reads cost 0.05x uncached input on Opus and Sonnet 5.5 and later (0.1x on Haiku and older models). Recordings made before that price was added used 0.1x for every model, so older ranges overstate cache reads. Cache writes 1.25x (5-minute) or 2x (1-hour); output 5x."), 6, 11)
     L.panels[-1]["fieldConfig"]["overrides"] = names(KIND_NAMES)
     L.add(bars("Spend by context size", f'sort_desc({usd(by="size")})', "{{size}}", "currencyUSD", decimals=2,
                desc="Spend of requests by how many tokens they carried. Long conversations cost more per reply: everything before is re-read."), 6, 11)
@@ -752,7 +752,7 @@ def claude():
     L.add(stat_now("Tokens", f'sum(increase({CLAUDE_TOKENS}{CLAUDE_MODEL}[{RANGE}]))', "short", decimals=1), 4, 4)
     L.add(stat_now("Cache hit rate", f'sum(increase({CLAUDE_TOKENS}{{type="cacheRead",model=~"$model"}}[{RANGE}])) / sum(increase({CLAUDE_TOKENS}{{type=~"input|cacheRead|cacheCreation",model=~"$model"}}[{RANGE}]))',
                  "percentunit", decimals=1, thresholds=steps((None, "red"), (0.7, "orange"), (0.85, "green")),
-                 desc="Share of input-side tokens read from the prompt cache. Reads cost about a tenth of uncached input."), 4, 4)
+                 desc="Share of input-side tokens read from the prompt cache. Reads cost a tenth of uncached input or less."), 4, 4)
     L.add(stat_now("Prompts", f'sum(increase(barograph_claude_prompts_total[{RANGE}]))', "short", decimals=0), 4, 4)
     L.add(stat_now("Cost per prompt", f'sum(increase({CLAUDE_COST}{CLAUDE_MODEL}[{RANGE}])) / sum(increase(barograph_claude_prompts_total[{RANGE}]))', "currencyUSD", decimals=2), 4, 4)
     L.add(stat_now("Sessions", f'sum(increase(barograph_claude_sessions_total[{RANGE}]))', "short", decimals=0), 4, 4)

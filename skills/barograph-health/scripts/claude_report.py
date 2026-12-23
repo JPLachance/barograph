@@ -33,6 +33,7 @@ NONE = ("none", "", "_other")
 # What each request carried (from the session files, with either source).
 PRICED, PRICED_KIND = P + "priced_tokens_total", P + "priced_tokens_by_kind_total"
 TOOL_PRICED, TOOL_USES = P + "tool_priced_tokens_total", P + "tool_uses_total"
+REQUEST_TOKENS = P + "request_tokens_total"
 FIXED = ("system_prompt", "tool_definitions", "mcp_tool_definitions", "tool_skill_agent_lists", "memory_files", "reminders")
 HISTORY = ("your_messages", "claude_replies", "claude_thinking", "claude_tool_calls", "tool_results", "images",
            "attached_files", "skills", "compaction_summary")
@@ -48,6 +49,24 @@ APP_SERVER_PREFIX = "ccd_"
 # exactly one named server's is that server; any other is never suggested for a
 # deny rule (nobody could tell what it removes).
 CONNECTOR_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+# What a cache read costs relative to an uncached input token (list prices,
+# https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-22): a tenth,
+# except on Opus and Sonnet 5.5 and later, and Fable and Mythos 5.1 and later. A
+# version newer than this table is taken to keep its family's latest ratio.
+# ContextTracker.cacheReadWeight is the same table.
+MODEL_VERSION = re.compile(r"(?:^|[-.])(opus|sonnet|fable|mythos)-(\d{1,2})(?!\d)(?:[-.](\d{1,2})(?!\d))?")
+
+
+def cache_read_weight(model):
+    m = MODEL_VERSION.search(model or "")
+    if not m:
+        return 0.1
+    version = (int(m.group(2)), int(m.group(3) or 0))
+    if m.group(1) in ("opus", "sonnet"):
+        return 0.05 if version >= (5, 5) else 0.1
+    return 0.025 if version >= (5, 1) else 0.1
 
 
 def suggestible(server):
@@ -320,11 +339,11 @@ def build(hours, top):
     # Names past barograph-usage's caps (2,000 series per metric, 200 new sessions a
     # day) are counted under "_other": the rankings above can't name them.
     rep["collector"]["samples_folded"] = int(q.inc(P + "series_folded_total"))
+    rep.update(context_makeup(q, spend, top))
     if failures:
         rep["incomplete"] = ("%d of the report's queries failed (%s): numbers can be missing or too low. "
                              "Run it again; if it keeps failing, run `barograph status`."
                              % (len(failures), ", ".join(sorted(set(failures)))))
-    rep.update(context_makeup(q, spend, top))
     rep["flags"] = flags(rep)
     return rep
 
@@ -368,13 +387,48 @@ def server_switch(server):
     return 'deniedMcpServers: [{"serverName": "<%s, as /mcp lists it>"}]' % server
 
 
+def repriced(q, priced):
+    """priced ({(category, model, size, source): priced tokens}) with cache reads at
+    each model's own price, and the factor for tool parts, which carry no model.
+    barograph up to 0.2.0 recorded every cache read at a tenth of the input price.
+    The weight a source's reads were recorded with is their priced tokens over their
+    tokens, so each model's and source's total comes out right however it was recorded.
+    In a window that holds both weights, the split of that total by category is
+    approximate; so is the split by context size (reads by size are not recorded)."""
+    tokens = q.inc(REQUEST_TOKENS, ("category", "model", "source"), 'kind="cache_read"')
+    recorded = q.inc(PRICED_KIND, ("model", "source"), 'kind="cache_read"')
+    read = {}
+    for (c, m, s), v in tokens.items():
+        read[(m, s)] = read.get((m, s), 0) + v
+    whole = {}
+    for (c, m, z, s), v in priced.items():
+        whole[(c, m, s)] = whole.get((c, m, s), 0) + v
+    factor = {}
+    for ms in read:
+        used = ratio(recorded.get(ms), read[ms])
+        if used is None or not 0.02 <= used <= 0.12:   # not a weight barograph ever used
+            continue
+        delta = {k: v * (cache_read_weight(ms[0]) - used) for k, v in tokens.items() if k[1:] == ms and whole.get(k)}
+        fixed = {k: max(0.0, whole[k] + d) for k, d in delta.items()}
+        target = sum(whole[k] + d for k, d in delta.items())
+        # A category can't go below zero: what that cut off comes out of the others, so the total holds.
+        scale = ratio(target, sum(fixed.values())) if target > 0 else None
+        if scale is not None:
+            factor.update((k, v * scale / whole[k]) for k, v in fixed.items())
+    out = {(c, m, z, s): v * factor.get((c, m, s), 1) for (c, m, z, s), v in priced.items()}
+
+    def carried(d):
+        return sum(v for (c, m, z, s), v in d.items() if not c.startswith("output_"))
+    return out, ratio(carried(out), carried(priced)) or 1
+
+
 def model_rates(q, priced=None):
     """Each model's dollars per priced token in the window (its cost over its priced
     tokens), the rate over every model, and cost recorded without a model. Cost
     without a model is shared over every priced token, so the parts still add up to
     the whole spend. claude_tune prices with the same rates."""
     if priced is None:
-        priced = q.inc(PRICED, ("category", "model", "size", "source"))
+        priced, _ = repriced(q, q.inc(PRICED, ("category", "model", "size", "source")))
     model_cost = q.inc(COST, ("model",))
     model_priced = {}
     for (c, m, z, s), v in priced.items():
@@ -398,6 +452,7 @@ def context_makeup(q, spend, top):
     if not priced:
         return {"context": {"note": "No request makeup recorded in this window: it needs barograph 0.2 or later "
                                     "and Claude Code's session files (~/.claude/projects)."}}
+    priced, tool_factor = repriced(q, priced)
     rate, overall, unmatched = model_rates(q, priced)
 
     def dollars(pred):
@@ -408,7 +463,10 @@ def context_makeup(q, spend, top):
     for (c, m, z, s), v in priced.items():
         cats[c] = cats.get(c, 0) + v * rate.get(m, 0)
     kinds = {}
+    reads = q.inc(REQUEST_TOKENS, ("model",), 'kind="cache_read"')
     for (k, m), v in q.inc(PRICED_KIND, ("kind", "model")).items():
+        if k == "cache_read" and m in reads:
+            v = reads[m] * cache_read_weight(m)
         kinds[k] = kinds.get(k, 0) + v * rate.get(m, 0)
     sizes = {}
     for (c, m, z, s), v in priced.items():
@@ -443,7 +501,7 @@ def context_makeup(q, spend, top):
     tools = {}
     for (t, sv, part), v in parts.items():
         d = tools.setdefault((t, sv), {"always_on": 0.0, "call": 0.0, "result": 0.0})
-        d["always_on" if part in ALWAYS_ON else part if part in ("call", "result") else "result"] += v * overall
+        d["always_on" if part in ALWAYS_ON else part if part in ("call", "result") else "result"] += v * tool_factor * overall
     for key in uses:
         tools.setdefault(key, {"always_on": 0.0, "call": 0.0, "result": 0.0})
     # Called: in the window, or earlier (its calls and results are still in the

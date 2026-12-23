@@ -114,12 +114,39 @@ func shopConversation() -> Conversation {
         #expect(result > 300 && result < 1000)
     }
 
+    /// The same table as test_a_cache_read_is_priced_by_model in claude-report-test.py.
+    @Test(arguments: [
+        ("claude-opus-5-6", 0.05),
+        ("claude-opus-5-5", 0.05),
+        ("claude-opus-5-5[1m]", 0.05),
+        ("anthropic/claude-opus-5.6", 0.05),
+        ("claude-opus-4.8", 0.1),
+        ("global.anthropic.claude-opus-5-6", 0.05),
+        ("claude-sonnet-5-6", 0.05),
+        ("claude-sonnet-5-5", 0.05),
+        ("claude-opus-6", 0.05),
+        ("claude-opus-5", 0.1),
+        ("claude-opus-4-8", 0.1),
+        ("claude-sonnet-4-20250514", 0.1),
+        ("claude-sonnet-4-5@20250929", 0.1),
+        ("claude-3-5-sonnet-20241022", 0.1),
+        ("claude-fable-5-2", 0.025),
+        ("claude-mythos-5-1", 0.025),
+        ("claude-fable-5", 0.1),
+        ("claude-haiku-5-5", 0.1),
+        ("unknown", 0.1),
+        ("", 0.1),
+    ])
+    func cacheReadsArePricedByModel(model: String, weight: Double) {
+        #expect(ContextTracker.cacheReadWeight(model) == weight)
+    }
+
     @Test func pricesFollowTheKindOfEachToken() {
         let usage = ClaudeUsage()
         feed(ContextTracker(usage: usage), shopConversation())
-        // 1h cache writes cost 2, reads 0.1, uncached input 1, output 5.
+        // 1h cache writes cost 2, reads 0.05 on Opus 5.5, uncached input 1, output 5.
         let first: Double = 1200 * 2 + 10
-        let second: Double = 1200 * 0.1 + 800 * 2 + 5
+        let second: Double = 1200 * 0.05 + 800 * 2 + 5
         let expected: Double = first + second + 70 * 5
         #expect(abs(total(usage, "claude_priced_tokens_total") - expected) < 0.01)
         #expect(abs(total(usage, "claude_priced_tokens_by_kind_total") - expected) < 0.01)
@@ -303,7 +330,7 @@ func shopConversation() -> Conversation {
         func priced(_ server: String, _ parts: [String]) -> Double {
             parts.reduce(0) { $0 + total(usage, "claude_tool_priced_tokens_total", [("server", server), ("part", $1)]) }
         }
-        #expect(abs(priced("docs", ["listing", "instructions"]) - 1551.2619) < 0.01)
-        #expect(abs(priced("shop", ["definition"]) - 654.1925) < 0.01)
+        #expect(abs(priced("docs", ["listing", "instructions"]) - 1531.1616) < 0.01)
+        #expect(abs(priced("shop", ["definition"]) - 644.3940) < 0.01)
     }
 }

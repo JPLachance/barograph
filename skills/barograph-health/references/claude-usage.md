@@ -18,8 +18,8 @@ what should change". Read this before turning its flags into advice. Each flag's
   of what the model read that came from the prompt cache. It is the figure Claude
   Code's `/usage` shows as "% of input tokens from cache", but over every request,
   not only the main conversation.
-- **Rank by spend, not tokens.** Cache reads dominate token counts but cost a tenth
-  of the input price. `usd_per_million_tokens` is a blend: a model that gets no cache
+- **Rank by spend, not tokens.** Cache reads dominate token counts but cost a
+  twentieth of the input price on Opus and Sonnet 5.5 and later (a tenth on Haiku and older models). `usd_per_million_tokens` is a blend: a model that gets no cache
   reads (Haiku doing short helper requests) looks expensive per token and isn't.
 - **Attribution.** `skill`, `plugin` and `mcp_server` name what was active for a
   request. An MCP server's spend is the cost of the requests that consumed one of
@@ -60,7 +60,8 @@ what should change". Read this before turning its flags into advice. Each flag's
   change acts on, not what it saves: a big tool result in a long conversation counts
   under both "start fresh" and "tool output". Rank advice by it, and say "up to".
 - **Priced tokens** weigh each token by its price relative to uncached input of the
-  same model: cache reads 0.1, 5-minute cache writes 1.25, 1-hour writes 2, output 5.
+  same model: cache reads 0.05 on Opus and Sonnet 5.5 and later, 0.025 on Fable and Mythos 5.1 and later,
+  0.1 otherwise (barograph up to 0.2.0 recorded 0.1 for all; the report corrects those), 5-minute cache writes 1.25, 1-hour writes 2, output 5.
 - **Always on** for a tool is its definition (when loaded up front), its line in
   the list of tools found on demand, and an MCP server's instructions: paid on every
   request whether Claude calls the tool or not. With tool search on (the default),

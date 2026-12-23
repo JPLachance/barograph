@@ -25,6 +25,7 @@ import claude_report as cr  # noqa: E402
 FIXTURE = os.path.join(HERE, "fixtures", "tune-context.jsonl")
 NOW = 1797800000.0      # 2026-12-20T14:13:20Z, after every fixture line
 HOME = "/Users/x"
+READ = 0.05   # a cache read on Opus 5.5, the fixtures' model, relative to uncached input
 RATES = ({"claude-opus-5-5": 1e-6}, 1e-6, None)   # a dollar per million priced tokens
 DOWN = ({}, 0.0, "VictoriaMetrics did not answer (URLError)")
 CAPS = dict((k, getattr(ct, k)) for k in ("MAX_FILES", "MAX_LINE_BYTES", "MAX_NODES_PER_FILE", "MAX_PROJECTS",
@@ -160,8 +161,8 @@ class Tune(unittest.TestCase):
         for r in scan.requests.values():
             for k, (tok, p) in r["items"].items():
                 priced[k] = priced.get(k, 0.0) + p
-        self.assertAlmostEqual(priced[("server", "docs")], 1551.2619, places=3)
-        self.assertAlmostEqual(priced[("server", "shop")], 654.1925, places=3)
+        self.assertAlmostEqual(priced[("server", "docs")], 1531.1616, places=3)
+        self.assertAlmostEqual(priced[("server", "shop")], 644.3940, places=3)
         self.assertEqual([r["coverage"] for r in scan.requests.values()], ["full"] * 3)
 
     # --- Honest accounting ---------------------------------------------------------------
@@ -460,7 +461,7 @@ class Tune(unittest.TestCase):
         real_vm, real_locate = ct.claude_report.VM, ct.claude_report.locate
         ct.claude_report.VM, ct.claude_report.locate = Down, lambda: {"port": "18428", "var": cr.Path("/nonexistent")}
         try:
-            self.assertEqual(ct.prices(30), ({}, 0.0, "2 VictoriaMetrics queries failed (TimeoutError)"))
+            self.assertEqual(ct.prices(30), ({}, 0.0, "4 VictoriaMetrics queries failed (TimeoutError)"))
         finally:
             ct.claude_report.VM, ct.claude_report.locate = real_vm, real_locate
 
@@ -499,7 +500,7 @@ class Tune(unittest.TestCase):
         self.assertEqual(ct.replay(same)["m"]["5m"], ct.replay(same)["m"]["paid"])
         n = ct.replay(switch)["n"]
         # A minute later, but on another model: written again (bar the shared floor), as paid.
-        self.assertAlmostEqual(n["5m"], 0.0 * ct.WEIGHTS["cache_read"] + 5000 * ct.WEIGHTS["cache_write_5m"])
+        self.assertAlmostEqual(n["5m"], 5000 * ct.WEIGHTS["cache_write_5m"])
         self.assertAlmostEqual(n["5m"], n["paid"])
         # Back to the first model within its lifetime: its cache is still warm.
         back = {"c": [(0.0, floor, 0, 0, 0, "m"), (60.0, 5000.0, 0, 0, 0, "m"),
@@ -572,6 +573,11 @@ class Tune(unittest.TestCase):
         self.assertIsNone(ct.after_size(conv, {}))
         self.assertEqual(ct.replay_window(conv, bounds, None, 0)[1], [(0, False)])
 
+    def test_barographs_own_skills_are_never_advised_off(self):
+        inv = {"skills": {"barograph-optimize", "mine"}, "plugins": {}, "servers": set()}
+        self.assertEqual(ct.decide({}, "barograph-optimize", "skill", inv, set()), (None, ct.KEEP))
+        self.assertEqual(ct.decide({}, "mine", "skill", inv, set())[0], {"skillOverrides": {"mine": "off"}})
+
     def test_a_conversation_already_deep_when_the_window_opens_compacts_once(self):
         conv = {("p", "old"): [(i * 60.0, 150000.0 + i * 1000, 0.0, 1000.0, 10.0, "m") for i in range(5)]}
         self.assertEqual(ct.replay_window(conv, {}, 100000, 40000)[1], [(1, True)])
@@ -600,7 +606,7 @@ class Tune(unittest.TestCase):
     def test_after_a_compaction_the_rewrite_costs_the_conversations_own_write_rate(self):
         reqs = [(0.0, 0.0, 300000.0, 0.0, 0.0, "m"), (60.0, 300000.0, 0.0, 0.0, 0.0, "m")]
         cost = ct.replay_window({("p", "s"): reqs}, {}, 200000, 40000)[0]["m"]
-        compaction = 300000 * ct.WEIGHTS["cache_read"] + 40000 * ct.OUTPUT_WEIGHT   # floor 0: all 40K written
+        compaction = 300000 * 0.1 + 40000 * ct.OUTPUT_WEIGHT   # floor 0: all 40K written
         second = 40000 * ct.WEIGHTS["cache_write_1h"]
         self.assertAlmostEqual(cost, 300000 * ct.WEIGHTS["cache_write_1h"] + compaction + second)
 
@@ -652,10 +658,10 @@ class Tune(unittest.TestCase):
         s.request("r3", read=100, write=1100, w1h=1100, inp=0, dt=4000)  # past an hour: written again
         self.f.session(s)
         k = self.f.build(rates=DOWN)["cache_lifetime"]
-        self.assertAlmostEqual(k["paid"], (10 + 2000) + (110 + 200) + (10 + 2200))
+        self.assertAlmostEqual(k["paid"], (5 + 2000) + (55 + 200) + (5 + 2200))
         # 5 minutes: r2 writes all but the shared prefix again; r3 too.
-        self.assertAlmostEqual(k["5m"], (10 + 1250) + (10 + 1100 * 1.25) + (10 + 1100 * 1.25))
-        self.assertAlmostEqual(k["1h"], (10 + 2000) + (110 + 200) + (10 + 2200))
+        self.assertAlmostEqual(k["5m"], (5 + 1250) + (5 + 1100 * 1.25) + (5 + 1100 * 1.25))
+        self.assertAlmostEqual(k["1h"], (5 + 2000) + (55 + 200) + (5 + 2200))
         self.assertEqual((k["gaps_over_5m"], k["gaps_over_1h"]), (2, 1))
         self.assertIn("plan usage, not a bill", ct.to_markdown(self.f.build(rates=DOWN)))
 

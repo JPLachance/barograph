@@ -157,6 +157,93 @@ class Report(unittest.TestCase):
         self.assertEqual([t["rejected"] for t in r["tools"]], [0, 12])
         self.assertTrue(any("WebFetch was refused 12 times" in f["finding"] for f in r["flags"]))
 
+    def test_a_cache_read_is_priced_by_model(self):
+        # The same table as cacheReadsArePricedByModel in ContextTrackerTests.swift.
+        for model, weight in (
+                ("claude-opus-5-6", 0.05),
+                ("claude-opus-5-5", 0.05),
+                ("claude-opus-5-5[1m]", 0.05),
+                ("anthropic/claude-opus-5.6", 0.05),
+                ("claude-opus-4.8", 0.1),
+                ("global.anthropic.claude-opus-5-6", 0.05),
+                ("claude-sonnet-5-6", 0.05),
+                ("claude-sonnet-5-5", 0.05),
+                ("claude-opus-6", 0.05),
+                ("claude-opus-5", 0.1),
+                ("claude-opus-4-8", 0.1),
+                ("claude-sonnet-4-20250514", 0.1),
+                ("claude-sonnet-4-5@20250929", 0.1),
+                ("claude-3-5-sonnet-20241022", 0.1),
+                ("claude-fable-5-2", 0.025),
+                ("claude-mythos-5-1", 0.025),
+                ("claude-fable-5", 0.1),
+                ("claude-haiku-5-5", 0.1),
+                ("unknown", 0.1),
+                ("", 0.1)):
+            self.assertEqual(cr.cache_read_weight(model), weight, model)
+
+    def test_data_recorded_at_a_tenth_and_at_the_models_own_price_give_the_same_dollars(self):
+        # One request kind mix: 1M tokens read from the cache, 100k priced tokens of output, $3.
+        def report(read_weight):
+            a = collector()
+            a.update(inc("cost_usd_total", [({}, 3.0)]))
+            a.update(inc("cost_usd_total", [({"model": "claude-opus-5-6"}, 3.0)], ("model",)))
+            a.update(inc("priced_tokens_total", [
+                ({"category": "tool_results", "model": "claude-opus-5-6", "size": "over_200k", "source": "main"}, 1e6 * read_weight),
+                ({"category": "output_claude_thinking", "model": "claude-opus-5-6", "size": "over_200k", "source": "main"}, 100e3)],
+                ("category", "model", "size", "source")))
+            a.update(inc("priced_tokens_by_kind_total", [
+                ({"kind": "cache_read", "model": "claude-opus-5-6"}, 1e6 * read_weight),
+                ({"kind": "output", "model": "claude-opus-5-6"}, 100e3)], ("kind", "model")))
+            a.update(inc("tool_priced_tokens_total", [
+                ({"tool": "Bash", "server": "builtin", "part": "result"}, 1e6 * read_weight)], ("tool", "server", "part")))
+            reads = 'request_tokens_total{kind="cache_read"}'
+            for by in (("model",), ("category", "model", "source")):
+                a["sum by (%s) (increase(%s%s[%s]))" % (", ".join(by), P, reads, W)] = [
+                    ({"category": "tool_results", "model": "claude-opus-5-6", "source": "main"}, 1e6)]
+            a["sum by (model, source) (increase(%spriced_tokens_by_kind_total{kind=\"cache_read\"}[%s]))" % (P, W)] = [
+                ({"model": "claude-opus-5-6", "source": "main"}, 1e6 * read_weight)]
+            r = run(a)
+            return ({x["part"]: x["spend_usd"] for x in r["context"]["spend_by_part"]},
+                    {x["kind"]: x["spend_usd"] for x in r["context"]["spend_by_billing"]},
+                    [x["results_usd"] for x in r["tool_costs"]])
+        old, new = report(0.1), report(0.05)
+        self.assertEqual(old, new)
+        # 50k priced tokens read, 100k of output: a third and two thirds of $3.
+        self.assertEqual(old, ({"tool_results": 1.0, "output_claude_thinking": 2.0}, {"cache_read": 1.0, "output": 2.0}, [1.0]))
+
+    def test_sources_recorded_at_different_weights_are_corrected_apart(self):
+        m = "claude-opus-5-6"
+
+        class Q:
+            def inc(self, metric, by=(), where=""):
+                if metric == cr.REQUEST_TOKENS:
+                    return {("tool_results", m, "main"): 1e6, ("tool_results", m, "subagent"): 1e6}
+                return {(m, "main"): 100e3, (m, "subagent"): 50e3}   # before and after the update
+        priced = {("tool_results", m, "over_200k", "main"): 100e3, ("tool_results", m, "over_200k", "subagent"): 50e3}
+        self.assertEqual([round(v) for v in cr.repriced(Q(), priced)[0].values()], [50000, 50000])
+
+    def test_a_category_cut_at_zero_keeps_the_models_total(self):
+        m = "claude-fable-5-2"
+
+        class Q:
+            def inc(self, metric, by=(), where=""):
+                if metric == cr.REQUEST_TOKENS:
+                    return {("a", m, "main"): 3e6, ("b", m, "main"): 1e6}
+                return {(m, "main"): 325e3}   # a before the update, b after it
+        out, _ = cr.repriced(Q(), {("a", m, "z", "main"): 300e3, ("b", m, "z", "main"): 25e3})
+        self.assertAlmostEqual(sum(out.values()), 100e3)
+
+    def test_a_failed_repricing_query_marks_the_report_incomplete(self):
+        a = collector()
+        a.update(inc("cost_usd_total", [({}, 3.0)]))
+        a.update(inc("priced_tokens_total", [
+            ({"category": "tool_results", "model": "claude-opus-5-6", "size": "over_200k", "source": "main"}, 1e5)],
+            ("category", "model", "size", "source")))
+        q = 'sum by (category, model, source) (increase(%srequest_tokens_total{kind="cache_read"}[%s]))' % (P, W)
+        self.assertNotIn("incomplete", run(a))
+        self.assertIn("incomplete", run(a, failing={q}))
+
     def test_request_makeup_becomes_dollars_and_levers(self):
         a = collector()
         a.update(inc("cost_usd_total", [({}, 10.0)]))

@@ -2,7 +2,7 @@
 """barograph claude tune apply, revert, pin and unpin: the only part of barograph
 tune that changes anything.
 
-  claude_tune_apply.py apply [--project LABEL]... [--everywhere] [--days N] [--yes]
+  claude_tune_apply.py apply [--project LABEL]... [--everywhere] [--days N] [--yes [--plan CODE]]
   claude_tune_apply.py revert (ID | --all) [--yes]
   claude_tune_apply.py pin ITEM
   claude_tune_apply.py unpin ITEM
@@ -10,7 +10,8 @@ tune that changes anything.
 apply writes the settings barograph claude tune recommends (claude_tune.py, which
 stays read-only): a project's into its .claude/settings.local.json, "off
 everywhere" into settings.json in Claude Code's folder. Without --yes it only
-prints what it would change. Every change goes into one record,
+prints what it would change, and a code: with --plan CODE nothing is written
+unless the edits are still the ones that preview printed. Every change goes into one record,
 $BAROGRAPH_VAR/tune/changes.json, before the settings file is written, with what
 each key held before; revert undoes a change from it. Whether a change is in effect
 is read from the settings file each time, never stored, so a crash between the two
@@ -37,6 +38,7 @@ do), 1 error, 2 usage, 3 refused for some target (the others were done).
 """
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import shlex
@@ -228,6 +230,8 @@ def project_file(entry, home, create):
     cwd, folder = entry.get("cwd"), entry.get("folder")
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or not isinstance(folder, str):
         raise Refused("its session files name no project folder")
+    if entry.get("ambiguous"):
+        raise Refused("two project folders share its session folder's name")
     if ct.folder_name(cwd) != folder:
         raise Refused("its session files name another folder (%s)" % cwd)
     real, home_real = os.path.realpath(cwd), os.path.realpath(home)
@@ -339,7 +343,17 @@ def plan(rep, projects, everywhere):
     return out, sorted(labels)
 
 
-def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rates=None, say=print):
+def plan_code(targets):
+    """A short code for exactly these edits, [(file, ops)], each op with what it replaces."""
+    # Sorted: the report's order follows spend, which any new request can change.
+    text = json.dumps(sorted([path, sorted(json.dumps(op, sort_keys=True) for op in ops)]
+                             for path, ops in targets))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
+def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rates=None, say=print, expected=None):
+    """Every edit is worked out before the first write. With expected (the code a
+    preview printed), nothing is written unless the edits are the ones it showed."""
     now = time.time() if now is None else now
     claude_dir = cs.claude_folder(claude_dir)
     refused = 0
@@ -351,11 +365,12 @@ def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rate
             refused += 1
         if not todo:
             say("Nothing to apply.")
+        ready = []
         for scope, entry, settings, items in todo:
             name = entry["project"] if entry else "everywhere (your user settings)"
             try:
                 if entry:
-                    path = project_file(entry, home, yes)
+                    path = project_file(entry, home, False)
                     busy = running_here(claude_dir, entry["folder"], entry["cwd"], now)
                 else:
                     path = os.path.join(claude_dir, "settings.json")
@@ -373,10 +388,19 @@ def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rate
             if not ops:
                 say("%s: already applied" % name)
                 continue
-            say("%s: %s %s" % (name, "changing" if yes else "would change", path))
+            ready.append((scope, entry, name, path, seen, data, ops, items))
+        code = plan_code([(r[3], r[6]) for r in ready])
+        write_now = yes and (expected is None or expected == code)
+        for scope, entry, name, path, seen, data, ops, items in ready:
+            say("%s: %s %s" % (name, "changing" if write_now else "would change", path))
             for op in ops:
                 say("    " + describe(op))
-            if not yes:
+            if not write_now:
+                continue
+            busy = running_here(claude_dir, entry and entry["folder"], entry and entry["cwd"], now)
+            if busy:   # one that started while the other targets were checked
+                say("%s: refused, %s: run apply again when it has ended" % (name, busy))
+                refused += 1
                 continue
             change = {"id": "c%d" % (1 + max([int(c["id"][1:]) for c in rec.data["changes"]
                                                 if isinstance(c.get("id"), str) and c["id"][1:].isdigit()] or [0])),
@@ -389,6 +413,8 @@ def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rate
             rec.data["changes"].append(change)
             rec.save()   # the record first: a crash after it leaves a change that is not in effect
             try:
+                if entry:
+                    project_file(entry, home, True)   # makes its .claude folder when missing
                 write(path, with_ops(data, ops), seen)
             except (cs.Refused, OSError) as e:
                 rec.data["changes"].remove(change)
@@ -397,8 +423,11 @@ def apply(claude_dir, home, var, days, projects, everywhere, yes, now=None, rate
                 refused += 1
                 continue
             say("    done: change %s. Undo it with barograph claude tune revert %s" % (change["id"], change["id"]))
-        if todo and not yes:
-            say("Nothing was changed. Run it again with --yes to apply.")
+        if ready and yes and not write_now:
+            say("No setting was changed: this is not what preview %s showed. Check it, then use --yes --plan %s." % (expected, code))
+            return 3
+        if ready and not yes:
+            say("Nothing was changed. Run it again with --yes --plan %s to apply exactly this." % code)
     return 3 if refused else 0
 
 
@@ -438,7 +467,8 @@ def without_hook(data, command):
     return data
 
 
-def experiment_start(claude_dir, home, var, label, key, value, yes, days=30, now=None, rates=None, say=print):
+def experiment_start(claude_dir, home, var, label, key, value, yes, days=30, now=None, rates=None, say=print,
+                     expected=None):
     now = time.time() if now is None else now
     claude_dir = cs.claude_folder(claude_dir)
     if not ct.experiment_value(key, value):
@@ -458,12 +488,16 @@ def experiment_start(claude_dir, home, var, label, key, value, yes, days=30, now
             if any(c.get("reverted") is None and c.get("experiment") is not None and c.get("folder") == entry["folder"]
                    for c in rec.data["changes"]):
                 raise Refused("an experiment already runs here: stop it first")
-            path = project_file(entry, home, yes)
+            path = project_file(entry, home, False)
             busy = running_here(claude_dir, entry["folder"], entry["cwd"], now)
             if busy:
                 raise Refused(busy + ": start it when it has ended")
             seen = cs.file_state(path)
             data = cs.load_object(path)
+            blocked = ct.experiment_overridden(key, ct.project_files(entry["cwd"]) + [
+                ct.read_json(os.path.join(claude_dir, "settings.json"))])
+            if blocked:
+                raise Refused(blocked)
             if key in data:
                 raise Refused("%s is set in %s already: an experiment needs it unset" % (key, path))
             hooks = data.get("hooks", {})
@@ -473,11 +507,17 @@ def experiment_start(claude_dir, home, var, label, key, value, yes, days=30, now
             say("%s: refused, %s" % (label, e))
             return 3
         hook = hook_entry()
-        say("%s: %s %s" % (label, "changing" if yes else "would change", path))
+        # The usual value and the project come from the report, which new sessions can change.
+        code = plan_code([(path, [{"key": key, "a": a, "b": value, "hook": hook}])])
+        other = yes and expected is not None and expected != code
+        say("%s: %s %s" % (label, "changing" if yes and not other else "would change", path))
         say("    %s = %s (then each session's end switches it between %s and %s)" % (key, json.dumps(value), a, value))
         say("    hooks.SessionEnd += %s" % json.dumps(hook, sort_keys=True))
+        if other:
+            say("No setting was changed: this is not what preview %s showed. Check it, then use --yes --plan %s." % (expected, code))
+            return 3
         if not yes:
-            say("Nothing was changed. Run it again with --yes to start.")
+            say("Nothing was changed. Run it again with --yes --plan %s to start exactly this." % code)
             return 0
         change = {"id": "c%d" % (1 + max([int(c["id"][1:]) for c in rec.data["changes"]
                                             if isinstance(c.get("id"), str) and c["id"][1:].isdigit()] or [0])),
@@ -490,6 +530,7 @@ def experiment_start(claude_dir, home, var, label, key, value, yes, days=30, now
         new.setdefault("hooks", {}).setdefault("SessionEnd", []).append(hook)
         new[key] = value
         try:
+            project_file(entry, home, True)   # makes its .claude folder when missing
             write(path, new, seen)
         except (cs.Refused, OSError) as e:
             rec.data["changes"].remove(change)
@@ -647,6 +688,7 @@ def main():
     a.add_argument("--everywhere", action="store_true", help="also apply the off-everywhere settings to your user settings")
     a.add_argument("--days", type=int, default=30)
     a.add_argument("--yes", action="store_true", help="write; without it, only show what would change")
+    a.add_argument("--plan", metavar="CODE", help="with --yes: write only if the edits are the ones the preview with this code showed")
     r = sub.add_parser("revert")
     r.add_argument("id", nargs="?")
     r.add_argument("--all", action="store_true")
@@ -659,6 +701,7 @@ def main():
     s.add_argument("setting", help="effortLevel=VALUE or model=VALUE")
     s.add_argument("--days", type=int, default=30)
     s.add_argument("--yes", action="store_true")
+    s.add_argument("--plan", metavar="CODE", help="with --yes: start only what the preview with this code showed")
     t = x.add_parser("stop")
     t.add_argument("id")
     t.add_argument("--keep", choices=("a", "b"), help="keep this arm's value instead of unsetting it")
@@ -669,9 +712,12 @@ def main():
     try:
         var = ct.claude_report.locate()["var"]
         if args.cmd == "apply":
+            if args.plan is not None and not args.yes:
+                p.error("--plan goes with --yes")
             if not 1 <= args.days <= 400:
                 p.error("--days must be between 1 and 400")
-            return apply(claude_dir, os.path.expanduser("~"), var, args.days, args.project, args.everywhere, args.yes)
+            return apply(claude_dir, os.path.expanduser("~"), var, args.days, args.project, args.everywhere, args.yes,
+                         expected=args.plan)
         if args.cmd == "revert":
             if bool(args.id) == args.all:
                 p.error("give a change id, or --all")
@@ -680,10 +726,12 @@ def main():
             return flip(claude_dir, var, sys.stdin.read(MAX_HOOK_INPUT + 1))
         if args.cmd == "experiment" and args.action == "start":
             key, eq, value = args.setting.partition("=")
+            if args.plan is not None and not args.yes:
+                p.error("--plan goes with --yes")
             if not eq or not 1 <= args.days <= 400:
                 p.error("give effortLevel=VALUE or model=VALUE, and --days between 1 and 400")
             return experiment_start(claude_dir, os.path.expanduser("~"), var, args.project, key, value, args.yes,
-                                    days=args.days)
+                                    days=args.days, expected=args.plan)
         if args.cmd == "experiment" and args.action == "stop":
             return revert(claude_dir, var, args.id, args.yes, keep=args.keep)
         if args.cmd in ("pin", "unpin"):
