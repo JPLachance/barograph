@@ -12,7 +12,13 @@ rest on, and the settings outside this repository that make that true.
 
 `.coderabbit.yaml` can't do this alone. By default CodeRabbit reviews a branch of this
 repository with that branch's copy of the file, and it doesn't wait for GitHub Actions
-before it approves. So `auto_approvals.enabled` stays `false` until 1 and 2 are set up.
+before it approves. So `auto_approvals.enabled` is `true` only while the settings below
+are in place.
+
+On its own, it approves when the latest commit is reviewed, no major or critical finding is open, merge
+risk is moderate or lower and the error-mode checks in `.coderabbit.yaml` pass. It never
+approves a change to the paths in the YAML below, and authors can't tell it to approve
+their own pull request.
 
 | Layer | Where | Holds | If it is lost |
 |---|---|---|---|
@@ -23,7 +29,8 @@ before it approves. So `auto_approvals.enabled` stays `false` until 1 and 2 are 
 
 ## Set up, in this order
 
-`main` needs its own `.coderabbit.yaml` (with approvals off) before step 2 pins it.
+These steps are done for this repository. To redo them, or to set up a fork or another
+account, first set `enabled: false` in `.coderabbit.yaml` on `main`.
 
 1. **Require the checks from everyone.** In
    [Rules](https://github.com/JPLachance/barograph/settings/rules), choose
@@ -35,56 +42,82 @@ before it approves. So `auto_approvals.enabled` stays `false` until 1 and 2 are 
 2. **Pin the configuration.** In [CodeRabbit](https://app.coderabbit.ai), open
    Review > Review settings, select barograph, then Configuration source. Choose
    "Default branch", turn off "Allow configuration changes from trusted PRs" and save.
-3. **Add the global overrides.** In Review > Review settings > Organization defaults, set
-   View mode to "Global overrides" and add the YAML below. It applies to every repository
-   of the account and can only withhold an approval, never give one. CodeRabbit puts it on
-   top of any file, comment or description.
-4. **Confirm.** On an open pull request, comment `@coderabbitai configuration`. The lines
-   below must name "Organization global overrides" as their source. In the next review,
-   "Run configuration" must say `Source mode: Default branch`.
+3. **Add the global overrides.** In Review > Review settings > Organization defaults, open
+   Global overrides > Policy YAML and paste the YAML below (it is in CodeRabbit's V3 format;
+   `.coderabbit.yaml` is V2, where the same keys sit one level higher). It applies to
+   every repository of the account and can only withhold an approval, never give one.
+   CodeRabbit puts it on top of any file, comment or description.
+4. **Confirm.** On an open pull request, comment `@coderabbitai configuration` and nothing
+   else. The lines below must name "Organization global overrides" as their source. In the
+   next review, "Run configuration" must say `Source mode: Default branch`.
 5. **Turn approvals on.** Only then set `enabled: true` in `.coderabbit.yaml`, on `main`
    through a pull request, with the new checksum (`CR_SHA`) in
    `scripts/tests/security-invariants.sh`.
 
 ```yaml
+version: 3
 reviews:
-  auto_approvals:
-    allow_author_approval: false
-    overrides:
-      - enabled: false
-        paths:
-          - "**/.*"
-          - "**/.*/**"
-          - .github/**
-          - .githooks/**
-          - .coderabbit.yaml
-          - "**/AGENTS.md"
-          - "**/AGENT.md"
-          - "**/CLAUDE.md"
-          - "**/GEMINI.md"
-          - "**/REVIEW.md"
-          - "**/SKILL.md"
-          - CONTRIBUTING.md
-          - SECURITY.md
-          - docs/security/**
-          - scripts/install-hooks.sh
-          - scripts/sbom_audit.py
-          - scripts/tests/common-test.sh
-          - scripts/tests/e2e-stack.sh
-          - scripts/tests/local-ci.sh
-          - scripts/tests/mutation-test.sh
-          - scripts/tests/security-invariants.sh
-          - scripts/tests/semgrep.sh
-          - sbom/reviewed.json
+  behavior:
+    auto_approvals:
+      allow_author_approval: false
+      overrides:
+        - enabled: false
+          paths:
+            - "**/.*"
+            - "**/.*/**"
+            - .github/**
+            - .githooks/**
+            - .coderabbit.yaml
+            - "**/AGENTS.md"
+            - "**/AGENT.md"
+            - "**/CLAUDE.md"
+            - "**/GEMINI.md"
+            - "**/REVIEW.md"
+            - "**/SKILL.md"
+            - CONTRIBUTING.md
+            - SECURITY.md
+            - docs/security/**
+            - scripts/install-hooks.sh
+            - scripts/sbom_audit.py
+            - scripts/tests/common-test.sh
+            - scripts/tests/e2e-stack.sh
+            - scripts/tests/local-ci.sh
+            - scripts/tests/mutation-test.sh
+            - scripts/tests/security-invariants.sh
+            - scripts/tests/semgrep.sh
+            - sbom/reviewed.json
 ```
 
-If a review ever says `Source mode: Auto`, set `enabled` back to `false` (and `CR_SHA` with it)
-and repeat step 2.
+If a review ever says `Source mode: Auto`, branches supply their own rules again, and
+turning approvals off on `main` doesn't reach them. In this order:
+
+1. Add `enabled: false` under `auto_approvals` in the global overrides. It stops new
+   approvals everywhere.
+2. Dismiss the approvals CodeRabbit already gave on open pull requests.
+3. Repeat steps 2 and 4 above, then remove that line.
+
+## Who can cost money
+
+CodeRabbit has no setting that lets only one person start its work on a repository owned by
+a user account, and its docs don't say that strangers can't. So the limit is on the money:
+
+- Keep "Pay as you go file reviews" off in
+  [Usage-based add-on](https://app.coderabbit.ai/settings/subscription?tab=usage), and
+  don't activate billing or paid Agent usage. Reviews of public repositories need neither.
+- During a trial, going over the review limit can turn pay-as-you-go to "Automatic", with
+  no cap. It bills once a paid plan starts, so check it before choosing one.
+- For paid reviews, use "On demand" with a spending cap: only people with a seat can
+  approve one. Give out seats by hand.
 
 ## What remains
 
 - CodeRabbit has no setting that makes it wait for GitHub Actions. An approval can show
   while a check is still running or has failed. A required check then still stops the merge.
+- Someone other than the author can comment `@coderabbitai approve`, and the docs don't
+  say that it takes write access. It resolves CodeRabbit's findings and skips its error-mode
+  checks; the merge-risk limit and the paths above still hold. A review started with
+  `--with-config` may also change settings that the global overrides don't hold. So an
+  approval is a hint, never a reason to skip the maintainer's review.
 - The two CodeRabbit settings live in its web app. Nothing in this repository can enforce
   them; step 4 is how to look.
 - An admin can still edit or disable a ruleset. That takes a deliberate change in
@@ -96,6 +129,9 @@ and repeat step 2.
   again on `main` after each merge.
 
 Sources, read 2026-12-24:
+[review commands](https://docs.coderabbit.ai/reference/review-commands),
+[usage-based reviews](https://docs.coderabbit.ai/management/usage-based-addon),
+[plans](https://docs.coderabbit.ai/management/plans),
 [configuration branch](https://docs.coderabbit.ai/configuration/branch),
 [code guidelines](https://docs.coderabbit.ai/knowledge-base/code-guidelines),
 [enforcing settings](https://docs.coderabbit.ai/configuration/guides/enforce),

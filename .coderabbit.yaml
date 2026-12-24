@@ -5,7 +5,7 @@
 # (.github/CODEOWNERS), which a bot can't give. Keep that rule on.
 # By default a branch of this repository is reviewed with its own copy of this file, so
 # this file alone can't limit what CodeRabbit approves: docs/security/CODERABBIT.md
-# has the settings that do, and approvals stay off here until they are confirmed.
+# has the settings that do.
 # scripts/tests/security-invariants.sh holds this file's checksum: update both together.
 #
 # Everything CodeRabbit offers is on, even where Aikido or CI also looks: a setting
@@ -17,9 +17,9 @@ reviews:
   profile: assertive
 
   auto_approvals:
-    # Turn on only after the steps in docs/security/CODERABBIT.md. From
+    # On only while the settings in docs/security/CODERABBIT.md are in place. From
     # allow_author_approval down, CodeRabbit's global overrides hold the same lines.
-    enabled: false
+    enabled: true
     # Minor findings stay as advice; major and critical ones request changes.
     min_blocking_severity: major
     max_merge_risk: moderate

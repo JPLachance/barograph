@@ -296,7 +296,8 @@ mutations=(
   ".coderabbit.yaml|/^          - .github\/\*\*/d"
   ".coderabbit.yaml|s/^    custom_checks:/    unused_checks:/"
   ".coderabbit.yaml|s/^reviews:/unused:/"
-  "docs/security/CODERABBIT.md|/^          - docs\/security\/\*\*/d"
+  "docs/security/CODERABBIT.md|/^            - docs\/security\/\*\*/d"
+  "docs/security/CODERABBIT.md|s/^  behavior:/  other:/"
   "docs/security/CODERABBIT.md|/- sbom\/reviewed.json/{p;s/sbom.*/x/;}"
   ".github/rulesets/main-checks.json|s/\"bypass_actors\": \[\]/\"bypass_actors\": [{}]/"
 )

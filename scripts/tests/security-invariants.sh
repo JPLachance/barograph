@@ -465,12 +465,14 @@ fi
 # YAML has too many ways to write or hide a setting for a text search, so any change to
 # the file fails here until someone has looked at it: shasum -a 256 .coderabbit.yaml
 # This catches a slip. What stops a branch is outside the repository: docs/security/CODERABBIT.md
-CR=.coderabbit.yaml CR_SHA=eddfca0c6b3482ec0d09a9cf0b55d1543d4f98c1f6e13fc6d4efdfc6443d5d65
+CR=.coderabbit.yaml CR_SHA=e8f0d055e97b4d7881ef57ffd7303094819e1973451aa018f556dae4ecc86396
 [[ "$(shasum -a 256 < $CR 2>/dev/null)" == "$CR_SHA "* ]] || bad "$CR: changed (check that no approval rule got looser, then update CR_SHA here)"
-# What to paste into CodeRabbit's global overrides is what the file has.
+# What to paste into CodeRabbit's global overrides (its V3 format) is what the file has.
 CRD=docs/security/CODERABBIT.md
-limits() { awk '/^    allow_author_approval:/ {on = 1} on && !/^    / {exit} on && !/^ *#/' "$1"; }
-[[ -n "$(limits $CR)" && "$(limits $CR)" == "$(limits $CRD)" ]] || bad "$CRD: the global overrides differ from $CR (a lost pin would loosen approvals)"
+want="$(printf 'version: 3\nreviews:\n  behavior:\n    auto_approvals:\n'
+  awk '/^    allow_author_approval:/ {on = 1} on && !/^    / {exit} on && !/^ *#/ {print "  " $0}' $CR)"
+[[ "$want" == *"sbom/reviewed.json" && "$(sed -n '/^```yaml$/,/^```$/p' $CRD | grep -v '^```')" == "$want" ]] ||
+  bad "$CRD: the global overrides differ from $CR (a lost pin would loosen approvals)"
 # The ruleset to import, so that failed or pending checks stop an admin's merge too. Its
 # checks are ci.yml's: CodeQL's don't run on forks, and nobody could merge one.
 RS=.github/rulesets/main-checks.json RS_SHA=1f7446a202f86260ba141bde7d387f5ebcfc95e6ddd4e29fff0fbc9dbdb70796
