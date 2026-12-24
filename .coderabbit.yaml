@@ -1,0 +1,267 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit reviews pull requests, and approves the clean ones. Its approval is
+# a signal, not a merge: the `main` ruleset also asks for a code owner's review
+# (.github/CODEOWNERS), which a bot can't give. Keep that rule on.
+# By default a branch of this repository is reviewed with its own copy of this file, so
+# this file alone can't limit what CodeRabbit approves: docs/security/CODERABBIT.md
+# has the settings that do, and approvals stay off here until they are confirmed.
+# scripts/tests/security-invariants.sh holds this file's checksum: update both together.
+#
+# Everything CodeRabbit offers is on, even where Aikido or CI also looks: a setting
+# that isn't here is already on by default (every linter and scanner, for one).
+language: en-US
+early_access: true
+
+reviews:
+  profile: assertive
+
+  auto_approvals:
+    # Turn on only after the steps in docs/security/CODERABBIT.md. From
+    # allow_author_approval down, CodeRabbit's global overrides hold the same lines.
+    enabled: false
+    # Minor findings stay as advice; major and critical ones request changes.
+    min_blocking_severity: major
+    max_merge_risk: moderate
+    # Authors can't use "@coderabbitai approve" or "resolve" on their own work.
+    allow_author_approval: false
+    overrides:
+      # Reviewed but never approved by a bot: whatever judges a change or instructs
+      # the reviewer. That is CI, the Git hook, this file and every other dotfile,
+      # the security checks and tests, the scanners' exclusions and the guidelines
+      # CodeRabbit reads. Other tests change with every feature, so they aren't here.
+      - enabled: false
+        paths:
+          - "**/.*"
+          - "**/.*/**"
+          - .github/**
+          - .githooks/**
+          - .coderabbit.yaml
+          - "**/AGENTS.md"
+          - "**/AGENT.md"
+          - "**/CLAUDE.md"
+          - "**/GEMINI.md"
+          - "**/REVIEW.md"
+          - "**/SKILL.md"
+          - CONTRIBUTING.md
+          - SECURITY.md
+          - docs/security/**
+          - scripts/install-hooks.sh
+          - scripts/sbom_audit.py
+          - scripts/tests/common-test.sh
+          - scripts/tests/e2e-stack.sh
+          - scripts/tests/local-ci.sh
+          - scripts/tests/mutation-test.sh
+          - scripts/tests/security-invariants.sh
+          - scripts/tests/semgrep.sh
+          - sbom/reviewed.json
+  merge_risk_instructions: >-
+    High or above: a change that removes or weakens a check in
+    scripts/tests/security-invariants.sh without saying why; moves a password or
+    key onto a command line or into output; opens a service beyond 127.0.0.1;
+    deletes or rewrites recorded history; writes Claude Code settings outside
+    scripts/claude_settings.py and `barograph claude tune apply`; or changes what
+    runs as root. Low or minimal: documentation, changelog, version bumps, and
+    tests that only add coverage.
+
+  security_risk_instructions: >-
+    Everything runs on one Mac and listens on 127.0.0.1 only. The adversaries are
+    other local accounts, web pages (DNS rebinding, cross-site requests), untrusted
+    pull requests and hostile file contents. VictoriaMetrics needs a password that
+    travels through files; its admin key can delete the history. One optional
+    exporter runs as root, from a root-owned copy. Recorded metrics and Claude Code
+    session files are private. docs/security/THREAT-MODEL.md has the details.
+
+  # Every push, drafts and stacked pull requests included, with no pause. While the
+  # repository has fewer than 10 stars, CodeRabbit starts none of these by itself:
+  # comment "@coderabbitai review" (see AGENTS.md).
+  auto_review:
+    drafts: true
+    auto_pause_after_reviewed_commits: 0
+    base_branches:
+      - ".*"
+
+  path_instructions:
+    - path: "**/*.sh"
+      instructions: >-
+        These run on macOS's own bash 3.2 and BSD tools: flag bash 4+ syntax and
+        GNU-only flags. Secrets travel through files, never argv or output.
+        Check quoting, failures that go unnoticed, and what a crash leaves behind.
+    - path: scripts/barograph
+      instructions: >-
+        A bash script, with the same rules as the *.sh files: bash 3.2, BSD
+        tools, no secrets in argv or output.
+    - path: "**/*.py"
+      instructions: >-
+        Standard library only, and it must run on macOS's Python 3.9. Check that
+        JSON booleans aren't taken for 0 and 1.
+    - path: exporter/**/*.swift
+      instructions: >-
+        Apple frameworks only, no packages. Swift's `is Bool` also accepts JSON 0
+        and 1. For state: check crash, retry and restart paths, that each request
+        is counted once, and that limits hold. The usage reader keeps sizes and
+        tool names only, never text, paths, emails or account ids.
+    - path: scripts/tests/security-invariants.sh
+      instructions: >-
+        A new invariant needs a line in scripts/tests/mutation-test.sh that proves
+        it catches the removal. A removed or loosened one needs a stated reason.
+    - path: scripts/tests/**
+      instructions: >-
+        Check that each test fails without the change it covers, and that limits,
+        retries and interrupted writes are tested, not only the normal path.
+    - path: dashboards/generate.py
+      instructions: >-
+        Check each query against the metric names and labels the exporter writes,
+        its cost over long ranges, and units and legends.
+    - path: dashboards/*.json
+      instructions: >-
+        Generated by dashboards/generate.py. Put a finding on the generator, and
+        flag a change here that the generator doesn't make.
+    - path: sbom/**
+      instructions: >-
+        The *.cdx.json files are generated: look for vulnerable or unexpected
+        components, not style. reviewed.json holds license exemptions written by
+        hand: question every new entry, above all a prefix ending in *.
+    - path: .github/workflows/**
+      instructions: >-
+        Actions are pinned to a commit SHA and permissions are the least needed.
+        Flag any use of pull_request_target, or of untrusted input in a script.
+    - path: skills/**/*.md
+      instructions: >-
+        Instructions for an AI agent. Check that commands exist as written and
+        that nothing tells the agent to change settings without asking first.
+
+  # Error mode withholds the approval; it does not block the merge by itself.
+  pre_merge_checks:
+    # A pull request's author can't wave a failed check through. If a verdict is
+    # wrong, say why in the description and comment "@coderabbitai run pre-merge checks".
+    override_requested_reviewers_only: true
+    title:
+      mode: warning
+      requirements: >-
+        Imperative mood ("Add ...", "Fix ..."), one topic, understandable without
+        opening the pull request: it becomes the commit message.
+    description:
+      mode: warning
+    issue_assessment:
+      mode: warning
+    custom_checks:
+      - name: Security measures stay guarded
+        mode: error
+        uses_linked_issues: false
+        instructions: >-
+          Pass if the pull request does not remove or weaken a security measure (a
+          check in scripts/tests/security-invariants.sh, a Grafana or
+          VictoriaMetrics hardening setting, a file permission, a loopback-only
+          address). If it does, pass only if security-invariants.sh is updated to
+          match and the description says why. If it adds a security measure, pass
+          only if security-invariants.sh gains a check for it. If it adds an
+          invariant, pass only if scripts/tests/mutation-test.sh also gains a line
+          that covers it.
+      - name: No private metrics
+        mode: error
+        uses_linked_issues: false
+        instructions: >-
+          Fail if the diff or the description contains data recorded on a real Mac
+          beyond aggregate numbers: a list of running processes, a timeline of
+          activity, session text, home folder paths with a real user name, or an
+          email address other than a noreply one. Made-up test fixtures pass.
+      - name: Tests come with the change
+        mode: warning
+        uses_linked_issues: false
+        instructions: >-
+          Fail if behaviour changes in exporter/Sources, scripts or skills/*/scripts
+          and no test in exporter/Tests or scripts/tests changes with it. Pass for
+          documentation, comments, version bumps and changes to tests only.
+      - name: Stays on this Mac
+        mode: warning
+        uses_linked_issues: false
+        instructions: >-
+          Fail if the change makes a service listen beyond 127.0.0.1, sends data off
+          the Mac, or adds a third-party dependency to the exporter, barograph-usage,
+          scripts/claude_settings.py or a skill's scripts.
+
+  # These run only when someone ticks their box or asks in a comment.
+  finishing_touches:
+    simplify:
+      enabled: true
+    custom:
+      - name: guard security
+        instructions: >-
+          For each security measure this pull request adds or changes, add or update
+          its check in scripts/tests/security-invariants.sh and a line in
+          scripts/tests/mutation-test.sh that removes the measure, following the
+          existing ones. Change nothing else.
+      - name: update changelog
+        instructions: >-
+          Add what a user would notice in this pull request under Unreleased in
+          CHANGELOG.md, in the file's own style. Change no other file.
+
+  post_merge_actions:
+    - name: Follow-ups
+      prompt: >-
+        Reply with a short text report and change no files: review findings that were
+        still open at merge, and any statement in README.md, AGENTS.md,
+        CONTRIBUTING.md, SECURITY.md, docs or skills that this change made wrong,
+        with file and line. If there are none, say so in one line.
+
+  review_details: true
+  fail_commit_status: true
+  poem: true
+  auto_apply_labels: true
+  labeling_instructions:
+    - label: bug
+      instructions: Something does not work as documented, or the change fixes that.
+    - label: enhancement
+      instructions: Adds or improves something a user would notice.
+    - label: documentation
+      instructions: Only about documentation.
+    - label: accessibility
+      instructions: About a barrier for people with disabilities.
+    - label: github_actions
+      instructions: Changes the GitHub Actions workflows.
+    - label: dependencies
+      instructions: Updates a dependency.
+
+issue_enrichment:
+  auto_enrich:
+    enabled: true
+  planning:
+    enabled: true
+    auto_planning:
+      enabled: true
+      labels:
+        - bug
+        - enhancement
+  labeling:
+    auto_apply_labels: true
+    labeling_instructions:
+      - label: bug
+        instructions: Something does not work as documented.
+      - label: enhancement
+        instructions: Asks for something new or better.
+      - label: documentation
+        instructions: Only about documentation.
+      - label: accessibility
+        instructions: About a barrier for people with disabilities.
+      - label: question
+        instructions: Asks how something works.
+
+code_generation:
+  unit_tests:
+    path_instructions:
+      - path: exporter/**/*.swift
+        instructions: >-
+          Swift Testing, in exporter/Tests, no third-party packages. Set limits tiny
+          and inject a failure at each write, send and restart.
+      - path: "**/*.py"
+        instructions: >-
+          A plain script in scripts/tests, run with python3 -I: standard library
+          only, Python 3.9, made-up data, never real settings or metrics.
+
+# AGENTS.md and CLAUDE.md are read by default.
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - files: CONTRIBUTING.md, SECURITY.md, docs/security/THREAT-MODEL.md
+        applyTo: "**"

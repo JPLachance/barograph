@@ -37,7 +37,7 @@ expect_ini() {   # <file> <section> <key> <value> <why>
 # Before anything is read: a link in place of a file (to /dev/zero, a FIFO, a
 # terminal) hangs the checks, or makes them read something that is not committed.
 # Only what the checks read: other worktrees and ignored folders may hold links.
-special="$(find .githooks .github .gitignore ./*.md config dashboards docs exporter scripts skills -name .build -prune -o ! -type f ! -type d -print 2>/dev/null)"
+special="$(find .githooks .github .gitignore .coderabbit.yaml ./*.md config dashboards docs exporter scripts skills -name .build -prune -o ! -type f ! -type d -print 2>/dev/null)"
 if [[ -n "$special" ]]; then bad "links or special files in the repository: $special"; exit 1; fi
 skill=.claude/skills/barograph-health
 [[ ! -L $skill || "$(readlink $skill)" == ../../skills/barograph-health ]] || bad "$skill: links outside the repository's skill"
@@ -456,6 +456,25 @@ RW=.github/workflows/release.yml
 require $RW 'git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main' "any pushed tag publishes a release (tags cannot be protected on GitHub Free)"
 require scripts/sbom_audit.py 'return name == root or name.startswith(root + "/")' "a reviewed prefix approves unrelated packages that start the same"
 require .gitignore '.claude-security/' "private security notes could be committed"
+# A CodeRabbit approval must not be enough to merge, or be something an author can grant.
+# The last matching line wins in CODEOWNERS, so every line needs the owner.
+if ! grep -qE '^\*[[:space:]]+@JPLachance$' .github/CODEOWNERS ||
+  grep -vE '^[[:space:]]*(#|$)|[[:space:]]@JPLachance$' .github/CODEOWNERS >/dev/null; then
+  bad ".github/CODEOWNERS: files without an owner (a bot's approval could be enough to merge them)"
+fi
+# YAML has too many ways to write or hide a setting for a text search, so any change to
+# the file fails here until someone has looked at it: shasum -a 256 .coderabbit.yaml
+# This catches a slip. What stops a branch is outside the repository: docs/security/CODERABBIT.md
+CR=.coderabbit.yaml CR_SHA=eddfca0c6b3482ec0d09a9cf0b55d1543d4f98c1f6e13fc6d4efdfc6443d5d65
+[[ "$(shasum -a 256 < $CR 2>/dev/null)" == "$CR_SHA "* ]] || bad "$CR: changed (check that no approval rule got looser, then update CR_SHA here)"
+# What to paste into CodeRabbit's global overrides is what the file has.
+CRD=docs/security/CODERABBIT.md
+limits() { awk '/^    allow_author_approval:/ {on = 1} on && !/^    / {exit} on && !/^ *#/' "$1"; }
+[[ -n "$(limits $CR)" && "$(limits $CR)" == "$(limits $CRD)" ]] || bad "$CRD: the global overrides differ from $CR (a lost pin would loosen approvals)"
+# The ruleset to import, so that failed or pending checks stop an admin's merge too. Its
+# checks are ci.yml's: CodeQL's don't run on forks, and nobody could merge one.
+RS=.github/rulesets/main-checks.json RS_SHA=1f7446a202f86260ba141bde7d387f5ebcfc95e6ddd4e29fff0fbc9dbdb70796
+[[ "$(shasum -a 256 < $RS 2>/dev/null)" == "$RS_SHA "* ]] || bad "$RS: changed (check that it still binds everyone on main, update RS_SHA here, then import it again)"
 [[ -f SECURITY.md ]] || bad "SECURITY.md is missing (vulnerability reporting)"
 
 if (( failures )); then
