@@ -241,7 +241,10 @@ if [[ "$BAROGRAPH_MENUBAR" == on ]]; then
   mkdir -p "$menubar_app/Contents/MacOS"
   install -m 0600 "$BAROGRAPH_HOME/config/menubar/Info.plist" "$menubar_app/Contents/Info.plist"
   install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-menubar" "$menubar_app/Contents/MacOS/barograph-menubar"
-  codesign --force --sign - "$menubar_app" 2>/dev/null || die "could not sign $menubar_app"
+  problem="$(codesign --force --sign - "$menubar_app" 2>&1)" ||
+    { warn "the menu bar view is left out, it could not be signed: $problem"; rm -rf "$menubar_app"; }
+fi
+if [[ -d "$menubar_app" ]]; then
   PLIST_QUITTABLE=1
   write_plist menubar menubar \
     "$menubar_app/Contents/MacOS/barograph-menubar" \

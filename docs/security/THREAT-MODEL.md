@@ -200,7 +200,7 @@ barograph's own code (dependency-free Swift), so Telegraf keeps no listener (T3)
 |---|---|---|
 | B1 | It holds VictoriaMetrics' password, which can also write metrics | **fixed**: it can only run queries. The connection's other requests are internal to `BarographCore`, so the app does not compile if it uses them, and it listens on nothing |
 | B2 | The password leaves the Mac, or shows in `ps` | **fixed**: the address is `127.0.0.1` in the code, never an option; the password comes from its file with the exporter's checks (E3), through the same connection (no proxy, no redirect) |
-| B3 | A query from the items file (`menubar.json`) overloads VictoriaMetrics | **limited**: at most 20 items, 2 series an answer and 3 seconds without an answer. Whoever can change that file already runs as you |
+| B3 | A query from the items file (`menubar.json`) overloads VictoriaMetrics | **limited**: at most 20 items, 2 series an answer, and no new query after 3 seconds of a slow refresh. Whoever can change that file already runs as you |
 | B4 | Someone looking at your screen reads your process or project names | **fixed**: the built-in metrics show numbers only; an item of your own shows the label you give it |
 
 ## Security regression tests
@@ -208,7 +208,7 @@ barograph's own code (dependency-free Swift), so Telegraf keeps no listener (T3)
 | Layer | What it proves | Where it runs |
 |---|---|---|
 | `scripts/tests/security-invariants.sh` | Every measure above is still in the config and scripts | pre-commit (a copy installed from `main`), CI |
-| `scripts/tests/mutation-test.sh` | Removing any one of 265 measures makes the invariants fail | CI |
+| `scripts/tests/mutation-test.sh` | Removing any one of 289 measures makes the invariants fail | CI |
 | `scripts/tests/common-test.sh` | Validation, secrets, `install.env`, `paths.env`, the purge guard, XML escaping, ACL parsing and proxy bypass, with hostile input | CI, `local-ci.sh` |
 | `scripts/tests/claude-tune-test.py`, `claude-tune-apply-test.py` | tune reads without writing, bounded and private; apply writes only its three files, refuses links, running sessions, files git would commit and a changed file, survives a crash at each write, and revert keeps what others changed | CI, `local-ci.sh` |
 | `scripts/tests/claude-settings-test.py` | `barograph claude` never takes the export from another setup (managed settings, MDM, shell, launchd, foreign keys), changes only its six keys, refuses links and broken files | CI, `local-ci.sh` |

@@ -344,19 +344,24 @@ require exporter/Sources/barograph-exporter/ProcessCollector.swift 'admission.ad
 require exporter/Sources/barograph-exporter/KeyAdmission.swift '} else if tokens >= 1 {' "new process names are admitted without a rate limit"
 require exporter/Sources/barograph-exporter/PowerMetricsCollector.swift 'buffer.count > 16 << 20' "unbounded memory as root"
 
-# --- Claude Code usage (barograph-usage, barograph claude) --------------------------
-# A listener that web pages, other programs and Claude Code's own settings can
-# reach: see THREAT-MODEL.md section 8.
+# --- Menu bar view (barograph-menubar) ----------------------------------------------
 # The menu bar view: a client of this Mac's VictoriaMetrics that can only query.
-MB=exporter/Sources/barograph-menubar
+MB=exporter/Sources/barograph-menubar MI=exporter/Sources/MetricItems
 require $MB/main.swift 'guard geteuid() != 0 else' "the menu bar view runs what the user's folders hold; as root it would do it for them"
 require $MB/main.swift 'url: URL(string: "http://127.0.0.1:\(options.port)")!' "the menu bar view sends the VictoriaMetrics password off the Mac"
 require $MB/main.swift 'readSecretFile(options.passwordFile)' "password file read without permission checks"
-for f in "$MB"/*.swift exporter/Sources/MetricItems/*.swift; do
+for f in "$MB"/*.swift "$MI"/*.swift; do
   forbid "$f" 'Pusher\(|URLSession|NWConnection|NWListener' "the menu bar view can do more than query VictoriaMetrics"
 done
 require $I '--password-file "$VM_PASSWORD_FILE"' "the menu bar view has no password, or gets it on argv"
+require $MI/ItemsFile.swift 'static let maxItems = 20' "an items file can ask for any number of queries at each refresh"
+require $MI/MetricReader.swift 'query("limitk(2, (' "a query's answer can hold every series of the store"
+require $MI/MetricReader.swift 'patience: TimeInterval = 3' "a slow VictoriaMetrics is asked without end"
+require $MB/main.swift 'timeout: 3)' "a slow VictoriaMetrics is asked without end"
 
+# --- Claude Code usage (barograph-usage, barograph claude) --------------------------
+# A listener that web pages, other programs and Claude Code's own settings can
+# reach: see THREAT-MODEL.md section 8.
 US=exporter/Sources/barograph-usage
 require $US/main.swift 'guard geteuid() != 0 else' "run as root, it would read any account's Claude Code files and listen for it"
 require $US/main.swift 'validatePushURL(options.pushURL, allowRemote: false)' "Claude Code usage can be pushed off the Mac"

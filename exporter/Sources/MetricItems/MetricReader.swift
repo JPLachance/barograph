@@ -1,4 +1,5 @@
 import BarographCore
+import Foundation
 
 /// What a metric is right now. Three different things to see: a missing or stale
 /// value, and a failure, never look like a zero.
@@ -12,14 +13,25 @@ package enum Reading: Equatable, Sendable {
 package struct MetricReader: Sendable {
     package typealias Query = @Sendable (String) -> Result<[Double], PushError>
     private let query: Query
+    private let patience: TimeInterval
 
-    package init(query: @escaping Query) { self.query = query }
+    /// `patience`: seconds after which the metrics still to read are failures, so that
+    /// a server that hangs can't leave old values on screen.
+    package init(patience: TimeInterval = 3, query: @escaping Query) {
+        self.patience = patience
+        self.query = query
+    }
 
-    package func current(_ metric: Metric) -> Reading { read(metric.query) }
+    package func current(_ metrics: [Metric]) -> [Reading] { read(metrics.map(\.query)) }
 
-    /// What is usual: the average over the last day.
-    package func dayAverage(_ metric: Metric) -> Reading {
-        read("avg_over_time((\(metric.query)\n)[24h:5m])")
+    /// What is usual: the averages over the last day.
+    package func dayAverages(_ metrics: [Metric]) -> [Reading] {
+        read(metrics.map { "avg_over_time((\($0.query)\n)[24h:5m])" })
+    }
+
+    private func read(_ queries: [String]) -> [Reading] {
+        let deadline = Date() + patience
+        return queries.map { Date() < deadline ? read($0) : .failed("VictoriaMetrics is slow to answer") }
     }
 
     /// Two series are enough to know that a query is not one number, however many it

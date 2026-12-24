@@ -10,7 +10,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
     private let reader: MetricReader
     private let command: String
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let queue = DispatchQueue(label: "dev.barograph.menubar.queries")
+    private let queue = DispatchQueue(label: "dev.barograph.menubar.readings")
+    private let averagesQueue = DispatchQueue(label: "dev.barograph.menubar.averages")
 
     /// The last items that could be read, and why the file can't be now.
     private var items = ItemsFile.defaults
@@ -51,7 +52,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let metrics = items.map(\.metric), reader = reader
         refreshing += 1
         queue.async {
-            let readings = metrics.map(reader.current)
+            let readings = reader.current(metrics)
             DispatchQueue.main.async {
                 self.refreshing -= 1
                 self.shown = zip(metrics, readings).map { ($0, $1) }
@@ -70,7 +71,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
 
     private func drawTitle() {
-        statusItem.button?.title = shown.map { $0.metric.title($0.reading) }.joined(separator: "  ")
+        statusItem.button?.title = MenuBarTitle.text(shown)
         // Something to click on when there is no text.
         statusItem.button?.image = shown.isEmpty
             ? NSImage(systemSymbolName: "barometer", accessibilityDescription: "barograph") : nil
@@ -100,8 +101,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let rows = shown, reader = reader
         let lines = rows.map { note($0.metric.detail($0.reading)) }
         lines.forEach(menu.addItem)
-        queue.async {
-            let averages = rows.map { reader.dayAverage($0.metric) }
+        averagesQueue.async {
+            let averages = reader.dayAverages(rows.map(\.metric))
             DispatchQueue.main.async {
                 for (line, (row, average)) in zip(lines, zip(rows, averages)) {
                     line.title = row.metric.detail(row.reading, dayAverage: average)

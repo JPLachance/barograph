@@ -64,7 +64,7 @@ import Testing
 
 @Suite struct Readings {
     let metric = Metric(label: "CPU", query: "up # mine", unit: .percent)
-    private func read(_ answer: Result<[Double], PushError>) -> Reading { MetricReader { _ in answer }.current(metric) }
+    private func read(_ answer: Result<[Double], PushError>) -> Reading { MetricReader { _ in answer }.current([metric])[0] }
 
     @Test func aZeroMissingDataAndAFailureLookDifferent() {
         #expect(metric.title(read(.success([0]))) == "CPU \u{2007}0%")
@@ -79,8 +79,23 @@ import Testing
 
     @Test func aTrailingCommentDoesNotSwallowTheQuery() {
         let echo = MetricReader { .failure(PushError($0)) }
-        #expect(echo.current(metric) == .failed("limitk(2, (up # mine\n))"))
-        #expect(echo.dayAverage(metric) == .failed("limitk(2, (avg_over_time((up # mine\n)[24h:5m])\n))"))
+        #expect(echo.current([metric]) == [.failed("limitk(2, (up # mine\n))")])
+        #expect(echo.dayAverages([metric]) == [.failed("limitk(2, (avg_over_time((up # mine\n)[24h:5m])\n))")])
+    }
+
+    @Test func aServerThatHangsFailsTheMetricsStillToRead() {
+        let slow = MetricReader(patience: 0.05) { _ in Thread.sleep(forTimeInterval: 0.1); return .success([1]) }
+        #expect(slow.current([metric, metric, metric])
+            == [.value(1), .failed("VictoriaMetrics is slow to answer"), .failed("VictoriaMetrics is slow to answer")])
+    }
+
+    @Test func theMenuBarOnlyHoldsWholeItemsThatFit() {
+        let row = (metric: metric, reading: Reading.value(38))   // "CPU 38%", then two spaces
+        #expect(MenuBarTitle.text([row, row]) == "CPU 38%  CPU 38%")
+        #expect(MenuBarTitle.text(Array(repeating: row, count: 20)) == Array(repeating: "CPU 38%", count: 5).joined(separator: "  ") + "…")
+        let endless = Metric(label: String(repeating: "x", count: 500), query: "up", unit: .number)
+        #expect(MenuBarTitle.text([(endless, .noData)]) == "…")
+        #expect(MenuBarTitle.text([]).isEmpty)
     }
 
     @Test func theAverageJoinsTheValueOnlyWhenThereIsOne() {

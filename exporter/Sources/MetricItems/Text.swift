@@ -1,4 +1,20 @@
 /// The words of the menu bar and its menu.
+package enum MenuBarTitle {
+    /// macOS hides an item that is too wide, and its menu with it: past this many
+    /// characters, the rest is only in the menu.
+    static let maxLength = 50
+
+    package static func text(_ shown: [(metric: Metric, reading: Reading)]) -> String {
+        var title = ""
+        for (metric, reading) in shown {
+            let longer = title + (title.isEmpty ? "" : "  ") + metric.title(reading)
+            guard longer.count <= maxLength else { return title + "…" }
+            title = longer
+        }
+        return title
+    }
+}
+
 extension Metric {
     /// Short, for the menu bar: "CPU 38%", "CPU –" without data, "CPU ⚠" on a failure.
     package func title(_ reading: Reading) -> String {

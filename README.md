@@ -389,7 +389,8 @@ the order. The menu bar follows at its next reading, with no restart:
 A query must give one number (use `sum()`, `max()` or a label filter); try it in Grafana's
 Explore first. Units are `number`, `percent`, `bytes`, `bytes/s`, `watts` and `usd`. A `–`
 means no recent data and `⚠` a failure, which the menu explains. Values are as fresh as the
-sampling interval, so they lag by up to about 15 seconds with the default one.
+sampling interval, so they lag by up to about 15 seconds with the default one. macOS hides
+an item that is too wide, so metrics that don't fit are only in the menu (`…`).
 
 Nothing in the menu bar? macOS 26 and later ask you to allow each app under
 **System Settings → Menu Bar**.

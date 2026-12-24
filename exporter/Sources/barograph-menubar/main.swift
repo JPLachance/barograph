@@ -21,10 +21,10 @@ let server = VictoriaMetrics(url: URL(string: "http://127.0.0.1:\(options.port)"
                              user: "barograph", password: password, timeout: 3)
 
 MainActor.assumeIsolated {   // top-level code runs on the main thread
+    NSApplication.shared.setActivationPolicy(.accessory)   // no Dock icon; before the status item, which needs it
     let menuBar = MenuBar(file: ItemsFile(path: options.itemsFile),
                           reader: MetricReader { server.query($0, lookback: options.lookback) },
                           command: options.command)
-    NSApplication.shared.setActivationPolicy(.accessory)   // no Dock icon
     menuBar.start(every: options.interval)
     NSApplication.shared.run()
 }
