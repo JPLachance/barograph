@@ -85,8 +85,8 @@ round, and list the review threads again a few minutes after pushing.
 
 CodeRabbit (`.coderabbit.yaml`) reviews at full depth. It may approve a pull
 request, but only while the settings in `docs/security/CODERABBIT.md` are in place: if a
-review says `Source mode: Auto`, tell the maintainer and follow the steps there. It never approves a pull
-request that touches the paths under `overrides` (CI, the Git hook, the checks, the
+review's `Source mode` is `Auto` or `Trusted PR override`, tell the maintainer and follow
+the steps there. It never approves a pull request that touches the paths under `overrides` (CI, the Git hook, the checks, the
 guidelines, its own rules). It doesn't start by itself while the repository has fewer
 than 10 stars: after each push, once CI is green, comment `@coderabbitai review`. Its
 approval never replaces the maintainer's review.
