@@ -3,8 +3,9 @@
 # CodeRabbit reviews pull requests, and approves the clean ones. Its approval is
 # a signal, not a merge: the `main` ruleset also asks for a code owner's review
 # (.github/CODEOWNERS), which a bot can't give. Keep that rule on.
-# A fork's pull request is reviewed with main's copy of this file. A branch of this
-# repository uses its own copy, unless CodeRabbit's web settings pin the default branch.
+# By default a branch of this repository is reviewed with its own copy of this file, so
+# this file alone can't limit what CodeRabbit approves: docs/security/CODERABBIT.md
+# has the settings that do, and approvals stay off here until they are confirmed.
 # scripts/tests/security-invariants.sh holds this file's checksum: update both together.
 #
 # Everything CodeRabbit offers is on, even where Aikido or CI also looks: a setting
@@ -16,28 +17,44 @@ reviews:
   profile: assertive
 
   auto_approvals:
-    enabled: true
+    # Turn on only after the steps in docs/security/CODERABBIT.md. From
+    # allow_author_approval down, CodeRabbit's global overrides hold the same lines.
+    enabled: false
     # Minor findings stay as advice; major and critical ones request changes.
     min_blocking_severity: major
     max_merge_risk: moderate
     # Authors can't use "@coderabbitai approve" or "resolve" on their own work.
     allow_author_approval: false
     overrides:
-      # Reviewed but never approved by a bot: the workflows, the Git hook, the
-      # scanners' exclusions, the license exemptions and this file. The security
-      # checks and AGENTS.md change in half the pull requests, so the pre-merge
-      # check below covers them instead.
+      # Reviewed but never approved by a bot: whatever judges a change or instructs
+      # the reviewer. That is CI, the Git hook, this file and every other dotfile,
+      # the security checks and tests, the scanners' exclusions and the guidelines
+      # CodeRabbit reads. Other tests change with every feature, so they aren't here.
       - enabled: false
         paths:
+          - "**/.*"
+          - "**/.*/**"
           - .github/**
           - .githooks/**
           - .coderabbit.yaml
+          - "**/AGENTS.md"
+          - "**/AGENT.md"
+          - "**/CLAUDE.md"
+          - "**/GEMINI.md"
+          - "**/REVIEW.md"
+          - "**/SKILL.md"
+          - CONTRIBUTING.md
+          - SECURITY.md
+          - docs/security/**
           - scripts/install-hooks.sh
-          - scripts/tests/semgrep.sh
-          - .gitleaks.toml
-          - .shellcheckrc
-          - sbom/reviewed.json
           - scripts/sbom_audit.py
+          - scripts/tests/common-test.sh
+          - scripts/tests/e2e-stack.sh
+          - scripts/tests/local-ci.sh
+          - scripts/tests/mutation-test.sh
+          - scripts/tests/security-invariants.sh
+          - scripts/tests/semgrep.sh
+          - sbom/reviewed.json
   merge_risk_instructions: >-
     High or above: a change that removes or weakens a check in
     scripts/tests/security-invariants.sh without saying why; moves a password or

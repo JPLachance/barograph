@@ -1,0 +1,46 @@
+{
+  "name": "main checks",
+  "target": "branch",
+  "source_type": "Repository",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "exclude": [],
+      "include": [
+        "~DEFAULT_BRANCH"
+      ]
+    }
+  },
+  "rules": [
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "do_not_enforce_on_create": false,
+        "required_status_checks": [
+          {
+            "context": "Security invariants",
+            "integration_id": 15368
+          },
+          {
+            "context": "Lint (shellcheck, dashboards, licenses)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Workflow security (zizmor)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Secret scan (TruffleHog)",
+            "integration_id": 15368
+          },
+          {
+            "context": "Static analysis (Semgrep community rules)",
+            "integration_id": 15368
+          }
+        ]
+      }
+    }
+  ],
+  "bypass_actors": []
+}
