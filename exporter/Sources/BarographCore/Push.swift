@@ -88,39 +88,21 @@ package enum SecretFileError: Error, CustomStringConvertible {
     }
 }
 
-/// Never follows redirects: a redirect could carry the password, or the
-/// recorded process history, to another server.
-final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(nil)
-    }
-}
-
 /// Pushes batches to VictoriaMetrics. While VictoriaMetrics is unreachable,
 /// unsent batches are kept in memory (bounded by bytes, oldest dropped first)
 /// and drained in small requests once it is back, so short outages and
 /// restarts leave no gaps.
 package final class Pusher {
-    private let url: URL
+    private let server: VictoriaMetrics
     private var pending: [Data] = []
     private var pendingBytes = 0
     private let maxPendingBytes = 64 << 20        // ~2 hours at default settings
     private let maxRequestBytes = 4 << 20
     private let maxRequestsPerTick = 8
-    private let session: URLSession
-    private let authorization: String?
     private var failing = false
 
     package init(url: URL, user: String, password: String?) {
-        self.url = url
-        authorization = password.map { "Basic " + Data("\(user):\($0)".utf8).base64EncodedString() }
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 10
-        cfg.connectionProxyDictionary = [:]          // never send metrics through a system proxy
-        cfg.httpShouldSetCookies = false
-        cfg.urlCache = nil
-        session = URLSession(configuration: cfg, delegate: NoRedirects(), delegateQueue: nil)
+        server = VictoriaMetrics(url: url, user: user, password: password)
     }
 
     package func push(_ body: String) {
@@ -161,19 +143,7 @@ package final class Pusher {
     /// The value of an instant query to the same VictoriaMetrics (nil when the
     /// query has no result), or an error.
     package func query(_ promql: String) -> Result<Double?, PushError> {
-        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return .failure(PushError("bad URL")) }
-        c.path = "/api/v1/query"
-        c.queryItems = [URLQueryItem(name: "query", value: promql)]
-        guard let target = c.url else { return .failure(PushError("bad URL")) }
-        let (data, error) = exchange(nil, to: target)
-        if let error { return .failure(PushError(error)) }
-        guard let data, let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              obj["status"] as? String == "success", let result = (obj["data"] as? [String: Any])?["result"] as? [[String: Any]] else {
-            return .failure(PushError("unexpected answer"))
-        }
-        guard let value = result.first?["value"] as? [Any], value.count == 2,
-              let text = value[1] as? String, let v = Double(text), v.isFinite else { return .success(nil) }
-        return .success(v)
+        server.query(promql).map(\.first)
     }
 
     /// Asks VictoriaMetrics to drop its cache of query results, after samples
@@ -181,10 +151,7 @@ package final class Pusher {
     /// `authKey` comes from a file and only travels in this request. It is the
     /// cache reset's own key, never the admin key: whatever listens there gets it.
     package func resetCache(authKey: String) -> String? {
-        guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "bad URL" }
-        c.path = "/internal/resetRollupResultCache"
-        c.queryItems = [URLQueryItem(name: "authKey", value: authKey)]
-        guard let reset = c.url else { return "bad URL" }
+        guard let reset = server.endpoint("/internal/resetRollupResultCache", ["authKey": authKey]) else { return "bad URL" }
         return post(Data(), to: reset)   // VictoriaMetrics answers 405 to a GET here
     }
 
@@ -200,33 +167,8 @@ package final class Pusher {
     }
 
     /// Returns nil on success, or an error description.
-    private func post(_ body: Data?, to target: URL? = nil) -> String? {
-        exchange(body, to: target).1
-    }
-
-    /// Sends a request (POST with a body, GET without) and returns the answer's
-    /// body on success, or an error description.
-    private func exchange(_ body: Data?, to target: URL? = nil) -> (Data?, String?) {
-        var req = URLRequest(url: target ?? url)
-        req.httpMethod = body == nil ? "GET" : "POST"
-        if body != nil { req.setValue("text/plain", forHTTPHeaderField: "Content-Type") }
-        if let authorization { req.setValue(authorization, forHTTPHeaderField: "Authorization") }
-        req.httpBody = body
-
-        let done = DispatchSemaphore(value: 0)
-        var result: String? = "no response"
-        var answer: Data?
-        session.dataTask(with: req) { data, resp, err in
-            if let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
-                result = nil
-                answer = data
-            } else {
-                result = err?.localizedDescription ?? "HTTP \((resp as? HTTPURLResponse)?.statusCode ?? -1)"
-            }
-            done.signal()
-        }.resume()
-        done.wait()
-        return (answer, result)
+    private func post(_ body: Data, to target: URL? = nil) -> String? {
+        if case .failure(let error) = server.exchange(body, to: target) { return error.description }
+        return nil
     }
 }
-

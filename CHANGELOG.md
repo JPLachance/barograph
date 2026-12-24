@@ -8,6 +8,12 @@ change is listed under **Changed**.
 
 ## [Unreleased]
 
+### Added
+
+- A menu bar view: `BAROGRAPH_MENUBAR=on barograph install` shows the metrics you pick,
+  built-in or any PromQL query of your own, in the menu bar. Its menu adds each one's
+  24-hour average and opens the dashboards.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

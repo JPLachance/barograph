@@ -363,6 +363,37 @@ it, and it stops by itself after 30 idle minutes. Recording is never interrupted
 BAROGRAPH_GRAFANA_MODE=on-demand barograph install
 ```
 
+### Metrics in the menu bar
+
+```bash
+BAROGRAPH_MENUBAR=on barograph install      # off removes it
+```
+
+The menu bar then shows CPU use and memory pressure. Click it to compare each value with
+its 24-hour average, to open the dashboards, or to pick other metrics under **Show in
+Menu Bar**: memory, swap, GPU, power, battery, free disk space, network, Claude Code spend.
+
+**Any metric barograph records** can be there too. **Edit Items…** opens
+`~/Library/Application Support/barograph/menubar.json`, where you add a query, or change
+the order. The menu bar follows at its next reading, with no restart:
+
+```json
+{
+  "items": [
+    "cpu",
+    { "label": "Docker", "query": "sum(barograph_process_cpu_percent{app=~\"Docker.*\"})", "unit": "percent" }
+  ]
+}
+```
+
+A query must give one number (use `sum()`, `max()` or a label filter); try it in Grafana's
+Explore first. Units are `number`, `percent`, `bytes`, `bytes/s`, `watts` and `usd`. A `–`
+means no recent data and `⚠` a failure, which the menu explains. Values are as fresh as the
+sampling interval, so they lag by up to about 15 seconds with the default one.
+
+Nothing in the menu bar? macOS 26 and later ask you to allow each app under
+**System Settings → Menu Bar**.
+
 ## Configuration
 
 Set any of these when you run the installer. The installer remembers them for later runs:
@@ -375,6 +406,7 @@ inside the data folder.
 | `BAROGRAPH_INTERVAL` | `10` | Sampling interval of the exporter, in seconds (1 to 3600; decimals such as `2.5` allowed) |
 | `BAROGRAPH_GRAFANA_MODE` | `always` | `always`, or `on-demand` to run Grafana only while used |
 | `BAROGRAPH_GRAFANA_IDLE_MINUTES` | `30` | On-demand mode: stop Grafana after this many idle minutes |
+| `BAROGRAPH_MENUBAR` | `off` | `on` to show metrics in the menu bar (see [above](#metrics-in-the-menu-bar)) |
 | `BAROGRAPH_HOST` | `mac.localhost` | The name in URLs (lowercased); must end in `.localhost`, or be `127.0.0.1` |
 | `BAROGRAPH_GRAFANA_PORT` | `13000` | Grafana port |
 | `BAROGRAPH_VM_PORT` | `18428` | VictoriaMetrics port |
@@ -415,6 +447,7 @@ Each runs as a `launchd` agent under your user account:
 | [Telegraf](https://www.influxdata.com/time-series-platform/telegraf/) | Standard system metrics: CPU, load, disk space, network | (none) |
 | `barograph-exporter` | macOS-specific and per-process metrics (this repository) | (none, it pushes) |
 | `barograph-usage` | Claude Code usage, once enabled (this repository) | `127.0.0.1:14318` with the OpenTelemetry source, otherwise nothing |
+| `barograph-menubar` | Metrics in the menu bar, once enabled (this repository) | (none) |
 | [Grafana](https://grafana.com/oss/grafana/) | Dashboards and ad-hoc exploration | `127.0.0.1:13000` |
 
 VictoriaMetrics, Telegraf and Grafana are installed unmodified from Homebrew. The
@@ -617,6 +650,9 @@ exporter/                       Swift package: barograph-exporter
     IOKitCollector.swift        disk, GPU, battery, power
     PowerMetricsCollector.swift powermetrics (root only)
     main.swift                  sampling loop, buffering push to VictoriaMetrics
+  Sources/BarographCore/        the connection to VictoriaMetrics, shared by every program
+  Sources/MetricItems/          which metrics to show and how: no interface, fully tested
+  Sources/barograph-menubar/    the menu bar view
 config/
   telegraf.conf
   grafana/                      grafana.ini + provisioning (data source, dashboards)

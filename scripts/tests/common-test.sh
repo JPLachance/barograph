@@ -73,6 +73,8 @@ refuse "a relative BAROGRAPH_VAR is refused"        settings BAROGRAPH_VAR=relat
 refuse "a relative BAROGRAPH_LOGS is refused"       settings BAROGRAPH_LOGS=logs
 refuse "BAROGRAPH_VAR with a newline is refused"    settings $'BAROGRAPH_VAR=/tmp/a\nBAROGRAPH_HOST=evil'
 refuse "BAROGRAPH_GRAFANA_MODE=sometimes is refused" settings BAROGRAPH_GRAFANA_MODE=sometimes
+check  "BAROGRAPH_MENUBAR=on is valid"               settings BAROGRAPH_MENUBAR=on
+refuse "BAROGRAPH_MENUBAR=yes is refused"            settings BAROGRAPH_MENUBAR=yes
 refuse "BAROGRAPH_GRAFANA_IDLE_MINUTES=0 is refused" settings BAROGRAPH_GRAFANA_IDLE_MINUTES=0
 
 # install.env is read with an allow-list, never executed.
