@@ -457,14 +457,42 @@ require $RW 'git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
 require scripts/sbom_audit.py 'return name == root or name.startswith(root + "/")' "a reviewed prefix approves unrelated packages that start the same"
 require .gitignore '.claude-security/' "private security notes could be committed"
 # A CodeRabbit approval must not be enough to merge, or be something an author can grant.
-grep -qE '^\*[[:space:]]+@JPLachance$' .github/CODEOWNERS || bad ".github/CODEOWNERS: no owner for every file (a bot's approval could be enough to merge)"
+# The last matching line wins in CODEOWNERS, so every line needs the owner.
+if ! grep -qE '^\*[[:space:]]+@JPLachance$' .github/CODEOWNERS ||
+  grep -vE '^[[:space:]]*(#|$)|[[:space:]]@JPLachance$' .github/CODEOWNERS >/dev/null; then
+  bad ".github/CODEOWNERS: files without an owner (a bot's approval could be enough to merge them)"
+fi
+# The whole block, comments aside: a rule that is commented out, moved to another
+# override or repeated further down doesn't pass.
 CR=.coderabbit.yaml
-require $CR '    allow_author_approval: false' "a pull request's author can have the bot approve it"
-require $CR '    override_requested_reviewers_only: true' "a pull request's author can dismiss a failed check"
-for p in '.github/**' '.githooks/**' .coderabbit.yaml scripts/install-hooks.sh; do
-  require $CR "          - $p" "a bot can approve changes to CI, the Git hook or its own rules"
+cr_block() { awk -v key="  $1:" '/^[[:space:]]*(#|$)/ { next } /^ ? ?[^ ]/ { on = ($0 == key) } on' $CR; }
+forbid $CR "^[[:space:]]*[\"'{?]" "a key written another way hides a second copy of a setting from these checks"
+[[ "$(cr_block auto_approvals)" == '  auto_approvals:
+    enabled: true
+    min_blocking_severity: major
+    max_merge_risk: moderate
+    allow_author_approval: false
+    overrides:
+      - enabled: false
+        paths:
+          - .github/**
+          - .githooks/**
+          - .coderabbit.yaml
+          - scripts/install-hooks.sh
+          - scripts/tests/semgrep.sh
+          - .gitleaks.toml
+          - .shellcheckrc
+          - sbom/reviewed.json' ]] || bad "$CR: auto_approvals changed (an author, or a bot alone, could approve risky changes, CI, the Git hook or the review rules)"
+forbid $CR '^  (request_changes_workflow|allow_author_approval):' "an old name for the approval settings sits next to auto_approvals"
+checks="$(cr_block pre_merge_checks)"
+[[ "$checks" == '  pre_merge_checks:
+    override_requested_reviewers_only: true
+'* ]] || bad "$CR: a pull request's author can dismiss a failed check"
+for check in 'Security measures stay guarded' 'No private metrics'; do
+  [[ "$checks" == *"      - name: $check
+        mode: error
+"* ]] || bad "$CR: the check '$check' no longer withholds the bot's approval"
 done
-require $CR '      - enabled: false' "the paths a bot must not approve are listed but approved"
 [[ -f SECURITY.md ]] || bad "SECURITY.md is missing (vulnerability reporting)"
 
 if (( failures )); then
