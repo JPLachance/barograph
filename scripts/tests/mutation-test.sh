@@ -293,21 +293,9 @@ mutations=(
   ".github/CODEOWNERS|/^\*/d"
   ".github/CODEOWNERS|s/^\(\/scripts\/\) .*/\1/"
   ".coderabbit.yaml|s/allow_author_approval: false/allow_author_approval: true/"
-  ".coderabbit.yaml|s/^    allow_author_approval: false/#   allow_author_approval: false/"
-  ".coderabbit.yaml|s/^    override_requested_reviewers_only/#   override_requested_reviewers_only/"
-  ".coderabbit.yaml|s/^      - enabled: false/      - max_merge_risk: critical/"
   ".coderabbit.yaml|/^          - .github\/\*\*/d"
-  ".coderabbit.yaml|/^          - .githooks\/\*\*/d"
-  ".coderabbit.yaml|/^          - .coderabbit.yaml/d"
-  ".coderabbit.yaml|/^          - scripts\/install-hooks.sh/d"
-  ".coderabbit.yaml|/^          - scripts\/tests\/semgrep.sh/d"
-  ".coderabbit.yaml|/^          - .gitleaks.toml/d"
-  ".coderabbit.yaml|/^          - .shellcheckrc/d"
-  ".coderabbit.yaml|/^          - sbom\/reviewed.json/d"
-  ".coderabbit.yaml|/name: Security measures stay guarded/,/mode:/s/mode: error/mode: warning/"
-  ".coderabbit.yaml|/name: No private metrics/,/mode:/s/mode: error/mode: \"off\"/"
-  ".coderabbit.yaml|s/^  profile: assertive/  \"auto_approvals\": {}/"
-  ".coderabbit.yaml|s/^  profile: assertive/  request_changes_workflow: false/"
+  ".coderabbit.yaml|s/^    custom_checks:/    unused_checks:/"
+  ".coderabbit.yaml|s/^reviews:/unused:/"
 )
 
 copy_repo() {

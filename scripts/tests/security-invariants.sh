@@ -462,37 +462,11 @@ if ! grep -qE '^\*[[:space:]]+@JPLachance$' .github/CODEOWNERS ||
   grep -vE '^[[:space:]]*(#|$)|[[:space:]]@JPLachance$' .github/CODEOWNERS >/dev/null; then
   bad ".github/CODEOWNERS: files without an owner (a bot's approval could be enough to merge them)"
 fi
-# The whole block, comments aside: a rule that is commented out, moved to another
-# override or repeated further down doesn't pass.
-CR=.coderabbit.yaml
-cr_block() { awk -v key="  $1:" '/^[[:space:]]*(#|$)/ { next } /^ ? ?[^ ]/ { on = ($0 == key) } on' $CR; }
-forbid $CR "^[[:space:]]*[\"'{?]" "a key written another way hides a second copy of a setting from these checks"
-[[ "$(cr_block auto_approvals)" == '  auto_approvals:
-    enabled: true
-    min_blocking_severity: major
-    max_merge_risk: moderate
-    allow_author_approval: false
-    overrides:
-      - enabled: false
-        paths:
-          - .github/**
-          - .githooks/**
-          - .coderabbit.yaml
-          - scripts/install-hooks.sh
-          - scripts/tests/semgrep.sh
-          - .gitleaks.toml
-          - .shellcheckrc
-          - sbom/reviewed.json' ]] || bad "$CR: auto_approvals changed (an author, or a bot alone, could approve risky changes, CI, the Git hook or the review rules)"
-forbid $CR '^  (request_changes_workflow|allow_author_approval):' "an old name for the approval settings sits next to auto_approvals"
-checks="$(cr_block pre_merge_checks)"
-[[ "$checks" == '  pre_merge_checks:
-    override_requested_reviewers_only: true
-'* ]] || bad "$CR: a pull request's author can dismiss a failed check"
-for check in 'Security measures stay guarded' 'No private metrics'; do
-  [[ "$checks" == *"      - name: $check
-        mode: error
-"* ]] || bad "$CR: the check '$check' no longer withholds the bot's approval"
-done
+# What the bot may approve, and the checks that hold an approval back. YAML has too many
+# ways to write or hide a setting for a text search, so any change to the file fails here
+# until someone has looked at it: shasum -a 256 .coderabbit.yaml
+CR=.coderabbit.yaml CR_SHA=206b02e8d9366e32d2f0aab3b3f1d6d022247e95c04287239356e69a691dce35
+[[ "$(shasum -a 256 < $CR 2>/dev/null)" == "$CR_SHA "* ]] || bad "$CR: changed (check that no approval rule got looser, then update CR_SHA here)"
 [[ -f SECURITY.md ]] || bad "SECURITY.md is missing (vulnerability reporting)"
 
 if (( failures )); then

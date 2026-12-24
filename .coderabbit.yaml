@@ -5,6 +5,7 @@
 # (.github/CODEOWNERS), which a bot can't give. Keep that rule on.
 # A fork's pull request is reviewed with main's copy of this file. A branch of this
 # repository uses its own copy, unless CodeRabbit's web settings pin the default branch.
+# scripts/tests/security-invariants.sh holds this file's checksum: update both together.
 #
 # Everything CodeRabbit offers is on, even where Aikido or CI also looks: a setting
 # that isn't here is already on by default (every linter and scanner, for one).
@@ -23,8 +24,9 @@ reviews:
     allow_author_approval: false
     overrides:
       # Reviewed but never approved by a bot: the workflows, the Git hook, the
-      # scanners' exclusions and this file. The security checks and AGENTS.md change
-      # in half the pull requests, so the pre-merge check below covers them instead.
+      # scanners' exclusions, the license exemptions and this file. The security
+      # checks and AGENTS.md change in half the pull requests, so the pre-merge
+      # check below covers them instead.
       - enabled: false
         paths:
           - .github/**
@@ -35,6 +37,7 @@ reviews:
           - .gitleaks.toml
           - .shellcheckrc
           - sbom/reviewed.json
+          - scripts/sbom_audit.py
   merge_risk_instructions: >-
     High or above: a change that removes or weakens a check in
     scripts/tests/security-invariants.sh without saying why; moves a password or

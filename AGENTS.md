@@ -85,10 +85,11 @@ round, and list the review threads again a few minutes after pushing.
 
 CodeRabbit (`.coderabbit.yaml`) reviews at full depth. It may approve a pull request
 once the latest commit is reviewed, nothing major is open, merge risk is moderate or
-lower and its error-mode checks pass; never one that touches CI, the Git hook or its
-own rules. It doesn't start by itself while the repository has fewer than 10 stars:
-after each push, once CI is green, comment `@coderabbitai review`. Its approval never
-replaces the maintainer's review.
+lower and its error-mode checks pass; never one that touches the paths under
+`overrides` there (CI, the Git hook, its own rules and more). It doesn't start by
+itself while the repository has fewer than 10 stars: after each push, once CI is
+green, comment `@coderabbitai review`. Its approval never replaces the maintainer's
+review.
 
 ## Questions about a Mac's health, barograph's overhead or Claude Code usage
 
