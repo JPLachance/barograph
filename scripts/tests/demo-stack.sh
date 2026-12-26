@@ -9,7 +9,8 @@
 # Usage: scripts/tests/demo-stack.sh COMMAND [ARGUMENT...]
 #   scripts/tests/demo-stack.sh python3 -I skills/barograph-health/scripts/health_report.py --hours 6
 #   scripts/tests/demo-stack.sh bash      (BAROGRAPH_URL is the address of the dashboards)
-# BAROGRAPH_DEMO_HOURS is how much history it has: 6 if not set.
+# BAROGRAPH_DEMO_HOURS is how much history it has: 6 if not set. BAROGRAPH_DEMO_DATA is a program to
+# use in place of docs/images/demo_data.py, for example a changed copy with a gap in the data.
 set -euo pipefail
 (( $# )) || { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -64,7 +65,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 $ready || { for c in "${containers[@]}"; do docker logs --tail 20 "$c"; done; echo "the demo stack did not start" >&2; exit 1; }
-python3 -I "$repo/docs/images/demo_data.py" "$(date +%s)" "${BAROGRAPH_DEMO_HOURS:-6}" | vm_curl -fsS --data-binary @- "$vm/api/v1/import/prometheus"
+python3 -I "${BAROGRAPH_DEMO_DATA:-$repo/docs/images/demo_data.py}" "$(date +%s)" "${BAROGRAPH_DEMO_HOURS:-6}" | vm_curl -fsS --data-binary @- "$vm/api/v1/import/prometheus"
 # VictoriaMetrics shows new data after a moment.
 for _ in $(seq 1 30); do
   [[ "$(vm_curl -fs "$vm/api/v1/query?query=count(barograph_process_count)" || true)" == *'"value"'* ]] && break

@@ -34,7 +34,9 @@ its command ends. It needs Docker on Linux: on a Mac, do these checks in a cloud
 
 ## 3. Run every check
 
-`scripts/tests/local-ci.sh`. On Linux it leaves out what needs a Mac, and says so.
+`scripts/tests/local-ci.sh`. It leaves out what the computer does not have, and says
+so. In a cloud session, that is the Mac's part, Semgrep and the search for secrets: CI does these on the
+pull request.
 
 ## 4. Use a Mac
 
