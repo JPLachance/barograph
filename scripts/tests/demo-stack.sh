@@ -15,6 +15,11 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 if [[ "$(uname)" != Linux ]] || ! docker info >/dev/null 2>&1; then echo "needs Docker on Linux" >&2; exit 1; fi
 
+ports=(28428 23000)   # VictoriaMetrics, Grafana
+for port in "${ports[@]}"; do
+  if (: <"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then echo "port $port is in use: does another demo run?" >&2; exit 1; fi
+done
+
 tmp="$(mktemp -d)"
 containers=()
 cleanup() { (( ${#containers[@]} )) && docker rm -f "${containers[@]}" >/dev/null 2>&1; rm -rf "$tmp"; }
@@ -22,7 +27,7 @@ trap cleanup EXIT
 
 real_home="$HOME"
 export DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"   # Docker finds its server there
-export HOME="$tmp/home" BAROGRAPH_VM_PORT=28428 BAROGRAPH_GRAFANA_PORT=23000 BAROGRAPH_HOST=mac.localhost
+export HOME="$tmp/home" BAROGRAPH_VM_PORT="${ports[0]}" BAROGRAPH_GRAFANA_PORT="${ports[1]}" BAROGRAPH_HOST=mac.localhost
 unset BAROGRAPH_VAR BAROGRAPH_LOGS
 mkdir -p "$HOME"
 # shellcheck source=../common.sh
@@ -67,4 +72,4 @@ for _ in $(seq 1 30); do
 done
 
 # The command keeps the real home folder: tools find their settings there.
-BAROGRAPH_VAR="$BAROGRAPH_VAR" BAROGRAPH_URL="$BAROGRAPH_URL" HOME="$real_home" "$@"
+BAROGRAPH_VAR="$BAROGRAPH_VAR" BAROGRAPH_LOGS="$BAROGRAPH_LOGS" BAROGRAPH_URL="$BAROGRAPH_URL" HOME="$real_home" "$@"

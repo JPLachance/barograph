@@ -21,7 +21,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-BAROGRAPH_APPS = "victoria-metrics|grafana|telegraf|barograph-exporter|barograph-usage|barograph-menubar|powermetrics"
+# The menu bar view runs inside barograph.app, so its app is "barograph".
+BAROGRAPH_APPS = "victoria-metrics|grafana|telegraf|barograph-exporter|barograph-usage|barograph|powermetrics"
 FOLDED = "_other"  # the exporter folds processes beyond its cap into this key
 
 
@@ -318,7 +319,7 @@ def build(hours):
     per_day = vm_mb / rec_days if vm_mb and rec_days >= 0.5 else None
     rep["barograph_cost"] = {
         "cpu_pct_of_one_core_by_app": top(vm, "sum by (app) (sum_over_time(%s{%s}[%s])) / %s" % (pc, sel, W, n), 8),
-        "memory_mb_avg_by_app": top(vm, "sum by (app) (avg_over_time(%s{%s}[%s]))" % (fp, sel, W), 8, 1e-6),
+        "memory_mb_avg_by_app": top(vm, "sum by (app) (sum_over_time(%s{%s}[%s])) / %s" % (fp, sel, W, n), 8, 1e-6),
         "memory_mb_peak_total": vm.scalar("max_over_time(sum(%s{%s})[%s:%s])/1e6" % (fp, sel, W, sub)),
         "disk_write_kb_per_s": vm.scalar("sum(sum_over_time(barograph_process_disk_write_bytes_per_second{%s}[%s])) / %s / 1e3"
                                          % (sel, W, n)),

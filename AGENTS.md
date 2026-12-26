@@ -40,6 +40,6 @@ Read the page for your task, and only that page.
 
 ## Done means
 
-1. You ran what you changed and looked at the result. A new behavior has a test.
+1. You ran what you changed and looked at the result. A new behavior has a test, and the tests pass.
 2. Each page that your change made wrong is correct.
 3. `CHANGELOG.md` has a line under `Unreleased`, if a user would notice the change.

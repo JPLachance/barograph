@@ -51,7 +51,7 @@ def minutes(start, end):
 
 
 def ci_values(runs, jobs, main_runs):
-    """runs, main_runs: workflow runs, newest first. jobs: every attempt of their jobs, with "workflow"."""
+    """runs, main_runs: workflow runs, the newest of each workflow first. jobs: every attempt of their jobs, with "workflow"."""
     done = [r for r in runs if r["status"] == "completed"]
     ci = [minutes(r["run_started_at"], r["updated_at"]) for r in done
           if r["name"] == "CI" and r["conclusion"] == "success"]
@@ -95,9 +95,13 @@ def measure_ci():
         return [dict(job, workflow=run["name"]) for job in jobs if job["status"] == "completed"]
 
     interesting = [r for r in runs if r["name"] == "macOS" or r["run_attempt"] > 1]
+    def main_runs_of(workflow):   # each one apart: a rare workflow is not among the newest runs of all
+        return github("actions/workflows/%d/runs?branch=main&per_page=100" % workflow)["workflow_runs"]
+
     with ThreadPoolExecutor(8) as pool:
-        return ci_values(runs, [job for jobs in pool.map(jobs_of, interesting) for job in jobs],
-                         github("actions/runs?branch=main&per_page=100")["workflow_runs"])
+        jobs = [job for some in pool.map(jobs_of, interesting) for job in some]
+        main_runs = [run for some in pool.map(main_runs_of, workflows.values()) for run in some]
+    return ci_values(runs, jobs, main_runs)
 
 
 def measure_mac():

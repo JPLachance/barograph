@@ -32,6 +32,7 @@ PROCESSES = {
     "victoria-metrics": (1, 260 * MB, 0.02 * MB, 60),
     "telegraf": (0.4, 30 * MB, 0, 20),
     "barograph-exporter": (0.4, 10 * MB, 0, 10),
+    "barograph": (0.2, 30 * MB, 0, 5),   # the menu bar view
 }
 
 

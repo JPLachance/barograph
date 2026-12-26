@@ -20,7 +20,8 @@ When two of these disagree, the first one in the list wins.
 3. **Light.** A tool that measures what uses your Mac must not be the answer. We have
    [targets](improve.md#the-targets).
 4. **An answer, not only data.** A chart, a report or a skill must help a person decide what to do.
-5. **Easy to start, easy to leave.** One command installs it, and one removes it completely.
+5. **Easy to start, easy to leave.** One command installs it, and one removes it. [What
+   stays](../use/update-or-uninstall.md) is written down.
 6. **Small.** Each feature must be worth what it costs to maintain. We prefer to remove one.
 
 ## What it does not do

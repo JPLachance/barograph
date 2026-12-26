@@ -497,6 +497,9 @@ require $IM '**No data from a real Mac** leaves' "a scheduled task publishes rec
 require $IM '**A security problem that you find is private.**' "a scheduled task publishes a weakness before its fix"
 require scripts/tests/python-compat.sh 'for test in scripts/tests/*-test.py; do "$py" -I "$test"; done' "a Python test could stop running unseen"
 require $IM '**Never** merge, approve, publish a version, push a tag, change a setting on GitHub, or weaken' "a scheduled task could ship its own change"
+require scripts/tests/linux-swift.sh '--network none' "the Swift tests could reach the network"
+require scripts/tests/linux-swift.sh ':/repo:ro"' "the Swift tests could change your files"
+require scripts/tests/demo-stack.sh 'umask 077' "other accounts could read the demo's password"
 RW=.github/workflows/release.yml
 require $RW 'git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main' "any pushed tag publishes a release (tags cannot be protected on GitHub Free)"
 require scripts/sbom_audit.py 'return name == root or name.startswith(root + "/")' "a reviewed prefix approves unrelated packages that start the same"

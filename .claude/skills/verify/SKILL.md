@@ -22,14 +22,14 @@ export PATH="/tmp/checks/bin:$PATH"
 | You changed | Do this | Then look at |
 |---|---|---|
 | Swift for Claude Code usage or metric items | `scripts/tests/linux-swift.sh` | The test that you added |
-| A dashboard | `scripts/tests/demo-stack.sh python3 -I scripts/tests/dashboard-check.py`, then `scripts/tests/demo-stack.sh node scripts/tests/screenshot.js barograph-overview /tmp/dashboard.png` | The picture: open it, and read each panel that you changed |
+| A dashboard | `scripts/tests/demo-stack.sh python3 -I scripts/tests/dashboard-check.py`, then `scripts/tests/demo-stack.sh node scripts/tests/screenshot.js UID /tmp/dashboard.png`. UID is the changed dashboard: `barograph-overview`, `barograph-processes` or `barograph-claude` | The picture: open it, and read each panel that you changed |
 | The health report | `scripts/tests/demo-stack.sh python3 -I skills/barograph-health/scripts/health_report.py --hours 6` | The numbers, against `docs/images/demo_data.py` |
 | Another Python script | Its test in `scripts/tests/`, then the script itself | Its output |
 | A skill's instructions | Its cases in `evals/`: [how](../improve/tasks/skills.md) | The answer that a user gets |
 | Something that these cannot show | A real Mac, step 4 | |
 
 `demo-stack.sh` runs barograph's real dashboards with made-up data, and deletes everything when
-its command ends. If the made-up data does not have what you need, add it to
+its command ends. It needs Docker on Linux: on a Mac, do these checks in a cloud session. If the made-up data does not have what you need, add it to
 `docs/images/demo_data.py`.
 
 ## 3. Run every check
@@ -42,6 +42,9 @@ Linux cannot run `barograph-exporter`, the menu bar view, the installation or `b
 For these, run `scripts/tests/local-ci.sh` on a Mac, from a separate copy of the branch. It uses
 its own ports and a temporary home folder. Never run `barograph install` for a test: it restarts
 the user's barograph.
+
+`local-ci.sh` does not run the installer or the uninstaller. If you changed one, say in step 5 that it is
+not tested, and ask the maintainer to try it.
 
 ## 5. Say what you saw
 

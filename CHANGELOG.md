@@ -20,6 +20,12 @@ change is listed under **Changed**.
   complete reference pages, a comparison with other tools, a guide for maintainers and the
   records of past decisions. Start at [docs/README.md](docs/README.md).
 
+### Fixed
+
+- The health report's cost of barograph itself now includes `barograph-usage` and the menu
+  bar view. Its memory is the average over the whole period: a Grafana that runs only
+  sometimes counted as if it ran all the time.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

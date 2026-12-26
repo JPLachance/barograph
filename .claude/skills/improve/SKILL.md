@@ -41,7 +41,10 @@ List the open pull requests, and the bundles in the project's `improve/` files. 
 - **Your task has one open:** do not start another. Correct its failed checks and answer its
   reviews, then finish. If it waits for an answer, do not ask again.
 - **Two or more are open, from any task:** the maintainer has enough to read. Finish.
-- **One was closed without a merge:** read why, and do not propose the same thing again.
+- **One was closed without a merge, or the maintainer said no:** read why, and do not propose the same thing
+  again.
+- **A bundle is finished** when the maintainer said no, when its pull request is open, or after 30 days
+  without an answer. Delete it with its `.diff`: it does not count.
 
 ## 2. Find one thing
 
@@ -65,7 +68,8 @@ opens, also a small one.
 1. Save the branch as a Git bundle, `improve/NAME.bundle`, and the change as `improve/NAME.diff`, in the
    project's files. Do not push it.
 2. Report (step 5), attach the change, and ask: *May I test it on your Mac?* Then stop.
-3. After the yes, do verify's step 4 on the Mac, and also run `scorecard.py --mac` there. Then push the
+3. After the yes, do verify's step 4 on the Mac, and also run `scorecard.py --mac` there. It measures the
+   barograph that is installed, not your change: write it as the cost today. Then push the
    branch and open the pull request. Delete the bundle and what you put on the Mac.
 
 A bundle that waits counts as an open pull request in step 1.

@@ -17,5 +17,6 @@ If nothing in `skills/` changed since the last run, and no new Claude model is a
 5. If a rule fails, run the case two more times. Correct the skill only if it fails again.
 6. Also ask: does each instruction in the skill change the answer? Remove those that do not.
 
-On a Mac with Claude Code, `claude plugin eval skills/NAME` does steps 3 and 4. It uses the maintainer's
+On a Mac with Claude Code, `claude plugin eval skills/NAME` does steps 3 and 4, if it lets the skill run its
+scripts. Otherwise do them as above. It uses the maintainer's
 plan, so ask first.
