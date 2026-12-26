@@ -13,6 +13,7 @@ Each page helps you do one thing.
 | Know why my Mac was slow, hot or low on battery | [Find the cause](use/find-the-cause.md) |
 | Understand what the charts tell me | [Read the dashboards](use/read-dashboards.md) |
 | Run barograph on a Mac with 16 GB of memory or less | [Use a small Mac](use/small-mac.md) |
+| See live values in the menu bar | [Show metrics in the menu bar](use/menu-bar.md) |
 | See system processes, and CPU and GPU power | [Record every process](use/root-exporter.md) |
 | Ask an AI agent about my Mac | [Ask an AI agent](use/ask-an-agent.md) |
 | Write my own queries | [Query the data](use/query-data.md) |

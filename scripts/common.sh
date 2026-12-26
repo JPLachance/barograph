@@ -31,7 +31,7 @@ BAROGRAPH_MARKER=".barograph-folder"
 if [[ -f "$BAROGRAPH_VAR/install.env" ]]; then
   while IFS='=' read -r key value; do
     case "$key" in
-      BAROGRAPH_HOST|BAROGRAPH_VM_PORT|BAROGRAPH_GRAFANA_PORT|BAROGRAPH_RETENTION|BAROGRAPH_INTERVAL|BAROGRAPH_GRAFANA_MODE|BAROGRAPH_GRAFANA_IDLE_MINUTES|BAROGRAPH_OTLP_PORT|BAROGRAPH_CLAUDE_DIR)
+      BAROGRAPH_HOST|BAROGRAPH_VM_PORT|BAROGRAPH_GRAFANA_PORT|BAROGRAPH_RETENTION|BAROGRAPH_INTERVAL|BAROGRAPH_GRAFANA_MODE|BAROGRAPH_GRAFANA_IDLE_MINUTES|BAROGRAPH_MENUBAR|BAROGRAPH_OTLP_PORT|BAROGRAPH_CLAUDE_DIR)
         [[ -z "${!key:-}" ]] && printf -v "$key" '%s' "$value" ;;
     esac
   done < "$BAROGRAPH_VAR/install.env"
@@ -44,6 +44,7 @@ BAROGRAPH_RETENTION="${BAROGRAPH_RETENTION:-30d}"
 BAROGRAPH_INTERVAL="${BAROGRAPH_INTERVAL:-10}"
 BAROGRAPH_GRAFANA_MODE="${BAROGRAPH_GRAFANA_MODE:-always}"        # always | on-demand
 BAROGRAPH_GRAFANA_IDLE_MINUTES="${BAROGRAPH_GRAFANA_IDLE_MINUTES:-30}"
+BAROGRAPH_MENUBAR="${BAROGRAPH_MENUBAR:-off}"                       # on | off
 # Claude Code usage (barograph claude enable): the port Claude Code sends its
 # OpenTelemetry export to, never an OpenTelemetry collector's own (4317, 4318,
 # 9464), and Claude Code's folder (CLAUDE_CONFIG_DIR moves it).
@@ -59,7 +60,7 @@ BAROGRAPH_HOST="$(printf '%s' "$BAROGRAPH_HOST" | LC_ALL=C tr '[:upper:]' '[:low
 
 LABEL_PREFIX="dev.barograph"
 AGENTS_DIR="$HOME/Library/LaunchAgents"
-USER_SERVICES=(victoriametrics telegraf grafana exporter grafana-idle usage)
+USER_SERVICES=(victoriametrics telegraf grafana exporter grafana-idle usage menubar)
 
 ROOT_EXPORTER_BIN="/usr/local/libexec/barograph/barograph-exporter"
 ROOT_EXPORTER_PLIST="/Library/LaunchDaemons/$LABEL_PREFIX.exporter.plist"
@@ -129,6 +130,10 @@ validate_settings() {
   case "$BAROGRAPH_GRAFANA_MODE" in
     always|on-demand) ;;
     *) die "BAROGRAPH_GRAFANA_MODE must be 'always' or 'on-demand' (got '$BAROGRAPH_GRAFANA_MODE')" ;;
+  esac
+  case "$BAROGRAPH_MENUBAR" in
+    on|off) ;;
+    *) die "BAROGRAPH_MENUBAR must be 'on' or 'off' (got '$BAROGRAPH_MENUBAR')" ;;
   esac
   # One or more labels before .localhost (earlier versions accepted any *.localhost,
   # such as dev.mac.localhost or my_mac.localhost).

@@ -20,6 +20,13 @@ forbid() {
   local hits; hits="$(grep -nE -- "$2" "$1" 2>/dev/null | grep -v '^[0-9]*:[[:space:]]*#')"
   if [[ -n "$hits" ]]; then bad "$1: must not match '$2' ($3)"; fi
 }
+# forbid_in_all <extended-regex> <why> <file>...: like forbid, for many files at once
+# (the mutation test runs these checks hundreds of times).
+forbid_in_all() {
+  local pattern="$1" why="$2" hits; shift 2
+  hits="$(grep -nHE -- "$pattern" "$@" 2>/dev/null | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | cut -d: -f1 | sort -u | tr '\n' ' ')"
+  if [[ -n "$hits" ]]; then bad "$hits: must not match '$pattern' ($why)"; fi
+}
 # ini <file> <section> <key>: the value of key in [section], comments ignored.
 ini() {
   awk -v sec="[$2]" -v key="$3" '
@@ -106,10 +113,10 @@ require $I 'umask 077' "recorded history and secrets readable by other accounts"
 require $I 'validate_settings' "unvalidated settings reach plists"
 require $I '"$BREW/opt/telegraf/bin/telegraf" --strict-env-handling' "Telegraf may substitute environment values into non-string settings"
 # No launcher, test or documented command may opt out of strict handling (with both flags, Telegraf won't start).
-while IFS= read -r f; do
-  forbid "$f" 'non-strict-env-handling' "Telegraf may substitute environment values into non-string settings"
-done < <(find scripts config .github .githooks README.md docs -type f ! -path 'docs/security/*' \
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(find scripts config .github .githooks README.md docs -type f ! -path 'docs/security/*' \
            ! -path scripts/tests/security-invariants.sh ! -path scripts/tests/mutation-test.sh 2>/dev/null)
+forbid_in_all 'non-strict-env-handling' "Telegraf may substitute environment values into non-string settings" "${files[@]}"
 require $I 'ensure_secrets' "VictoriaMetrics has no password"
 require $I '<key>GF_METRICS_BASIC_AUTH_PASSWORD</key><string>\$__file{' "on-demand mode opens Grafana's /metrics with no password, or puts the password in the plist"
 require scripts/common.sh '"$GRAFANA_METRICS_PASSWORD_FILE" "$OTLP_TOKEN_FILE"; do' "Grafana's /metrics password or Claude Code's OTLP token is never created"
@@ -169,11 +176,11 @@ for f in AGENTS.md CONTRIBUTING.md .githooks/pre-commit; do
   require "$f" 'git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s' "the documented setup runs the branch's installer, before anything is checked"
 done
 # Any page may show the setup, so no page may show an unsafe one (docs/security names these on purpose).
-while IFS= read -r f; do
-  forbid "$f" 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree"
-  forbid "$f" 'git show (origin/)?main:' "a fetched tag named main runs its own installer"
-  forbid "$f" '(^|[` ])scripts/install-hooks\.sh( |`|"|$)' "the documented setup runs the branch's installer, before anything is checked"
-done < <(printf '%s\n' .githooks/pre-commit; find . \( -name .build -o -name .claude-security -o -name 'CLAUDE-SECURITY-*' -o -path ./docs/security \) -prune -o -name '*.md' -type f -print)
+files=(.githooks/pre-commit)
+while IFS= read -r f; do files+=("$f"); done < <(find . \( -name .build -o -name .claude-security -o -name 'CLAUDE-SECURITY-*' -o -path ./docs/security \) -prune -o -name '*.md' -type f -print)
+forbid_in_all 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree" "${files[@]}"
+forbid_in_all 'git show (origin/)?main:' "a fetched tag named main runs its own installer" "${files[@]}"
+forbid_in_all '(^|[` ])scripts/install-hooks\.sh( |`|"|$)' "the documented setup runs the branch's installer, before anything is checked" "${files[@]}"
 
 forbid scripts/grafana-idle.sh 'source "\$state"|\. "\$state"' "the state file must be parsed, never executed"
 
@@ -330,13 +337,15 @@ forbid $P '\.package\(' "third-party Swift dependencies are not allowed (supply 
 M=exporter/Sources/barograph-exporter/main.swift
 require $M 'if let problem = validatePushURL(options.pushURL, allowRemote: options.allowRemotePush) {' "metrics can be pushed off the Mac"
 require $M 'readSecretFile(path)' "password file read without permission checks"
-# The push and the password file, shared by barograph-exporter and barograph-usage.
+# The connection to VictoriaMetrics and the password file, shared by barograph's programs.
+VC=exporter/Sources/BarographCore/VictoriaMetrics.swift
+require $VC 'delegate: NoRedirects()' "a redirect can carry the password and history elsewhere"
+require $VC 'connectionProxyDictionary = [:]' "metrics can go through a system proxy"
+forbid $VC '(package|public|open) func (exchange|endpoint)' "any program can send VictoriaMetrics any request with the password; only Pusher writes"
 BC=exporter/Sources/BarographCore/Push.swift
-require $BC 'delegate: NoRedirects()' "a redirect can carry the password and history elsewhere"
 require $BC 'O_RDONLY | O_NOFOLLOW' "the password file can be swapped for a symlink between the checks and the read"
 require $BC 'fstat(fd, &st)' "the password file is checked by path, then read by path (swap in between)"
 forbid $BC 'hasSuffix\("\.localhost"\)' "*.localhost may go to DNS on macOS: metrics and the password leave the Mac"
-require $BC 'connectionProxyDictionary = [:]' "metrics can go through a system proxy"
 require exporter/Sources/barograph-exporter/ProcessCollector.swift 'Self.maxProcessKeys' "unbounded series from attacker-chosen process names"
 require exporter/Sources/barograph-exporter/ProcessCollector.swift 'let kept = min(live.count, Self.maxScannedPids)' "a flood of processes makes the root exporter's work and memory unbounded"
 require exporter/Sources/barograph-exporter/ProcessCollector.swift 'return (Array(live.suffix(kept))' "a flood of new processes pushes the real ones out of the scan"
@@ -344,6 +353,21 @@ require exporter/Sources/barograph-exporter/ProcessCollector.swift 'listed.first
 require exporter/Sources/barograph-exporter/ProcessCollector.swift 'admission.admit(' "fresh process names every sample exhaust VictoriaMetrics' hourly series limit"
 require exporter/Sources/barograph-exporter/KeyAdmission.swift '} else if tokens >= 1 {' "new process names are admitted without a rate limit"
 require exporter/Sources/barograph-exporter/PowerMetricsCollector.swift 'buffer.count > 16 << 20' "unbounded memory as root"
+
+# --- Menu bar view (barograph-menubar) ----------------------------------------------
+# The menu bar view: a client of this Mac's VictoriaMetrics that can only query.
+MB=exporter/Sources/barograph-menubar MI=exporter/Sources/MetricItems
+require $MB/main.swift 'guard geteuid() != 0 else' "the menu bar view runs what the user's folders hold; as root it would do it for them"
+require $MB/main.swift 'url: URL(string: "http://127.0.0.1:\(options.port)")!' "the menu bar view sends the VictoriaMetrics password off the Mac"
+require $MB/main.swift 'readSecretFile(options.passwordFile)' "password file read without permission checks"
+for f in "$MB"/*.swift "$MI"/*.swift; do
+  forbid "$f" 'Pusher\(|URLSession|NWConnection|NWListener' "the menu bar view can do more than query VictoriaMetrics"
+done
+require $I '--password-file "$VM_PASSWORD_FILE"' "the menu bar view has no password, or gets it on argv"
+require $MI/ItemsFile.swift 'static let maxItems = 20' "an items file can ask for any number of queries at each refresh"
+require $MI/MetricReader.swift 'query("limitk(2, (' "a query's answer can hold every series of the store"
+require $MI/MetricReader.swift 'patience: TimeInterval = 3' "a slow VictoriaMetrics is asked without end"
+require $MB/main.swift 'timeout: 3)' "a slow VictoriaMetrics is asked without end"
 
 # --- Claude Code usage (barograph-usage, barograph claude) --------------------------
 # A listener that web pages, other programs and Claude Code's own settings can

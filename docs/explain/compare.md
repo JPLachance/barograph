@@ -8,7 +8,7 @@ look at it *later*. Use this page to select the right tool, also if it is not ba
 | You want to… | Use |
 |---|---|
 | Look at your Mac now, with nothing to install | Activity Monitor, which is part of macOS |
-| See live values in the menu bar, for free | [Stats](https://github.com/exelban/stats) |
+| See live values in the menu bar, for free, and nothing more | [Stats](https://github.com/exelban/stats) |
 | See live values, control the fans and get alerts | [iStat Menus](https://bjango.com/mac/istatmenus/) (paid) |
 | Record history with an app, not a browser | [Mac Performance Monitor](https://github.com/Zesty0wl/mac-performance-monitor) |
 | See the power and the clock speed of an Apple chip in Terminal | [macmon](https://github.com/vladkens/macmon) |
@@ -20,7 +20,7 @@ You can use barograph together with any of them.
 
 | Tool | Where you see it | How much history | For AI agents | Works on | License |
 |---|---|---|---|---|---|
-| **barograph** | Grafana, in your browser | 30 days, or the time that you set | Skills and queries that read the history | macOS 13 or later | MIT |
+| **barograph** | Grafana, in your browser; also [the menu bar](../use/menu-bar.md) | 30 days, or the time that you set | Skills and queries that read the history | macOS 13 or later | MIT |
 | **Activity Monitor** | App | Now, and the last 12 hours for energy | Nothing | Every Mac | Part of macOS |
 | **Stats** | Menu bar | [24 hours](https://redirect.github.com/exelban/stats/issues/3820) | Nothing on its page | macOS 12 or later | MIT |
 | **iStat Menus** | Menu bar | Graphs; its page does not say how long | Nothing on its page | macOS 13.5 or later | Paid |
@@ -33,7 +33,7 @@ wrong or out of date? [Open an issue](https://github.com/JPLachance/barograph/is
 ## What you give up with barograph
 
 - You install it from Terminal, and it needs Homebrew.
-- It runs a database and Grafana in the background. This uses more memory than a menu bar app:
+- It runs a database and Grafana in the background. This uses more memory than a tool that shows only live values:
   see [What it costs](costs.md).
 - Values are up to 15 seconds old.
 - It does not send alerts, control the fans or record network traffic for each app.

@@ -44,4 +44,4 @@ release.
    after the update.
 
 The release contains `barograph-exporter` only. Users install from the source, and `install.sh`
-builds both programs.
+builds all three programs.

@@ -39,6 +39,13 @@ case "$claude_source" in
   *) ok "claude code" "off (barograph claude enable)" ;;
 esac
 
+if [[ "$BAROGRAPH_MENUBAR" == on ]]; then
+  state="$(service_state "gui/$(id -u)" "$LABEL_PREFIX.menubar")"
+  if [[ "$state" == running* ]]; then ok "menu bar" "user agent, $state (not visible? allow it in System Settings > Menu Bar)"
+  elif [[ "$state" == "not running"* ]]; then ok "menu bar" "quit; starts again at login, or now with: launchctl kickstart gui/$(id -u)/$LABEL_PREFIX.menubar"
+  else bad "menu bar" "${state:-not loaded}; see $BAROGRAPH_LOGS/menubar.log"; fi
+fi
+
 built="$BAROGRAPH_HOME/exporter/.build/release/barograph-exporter"
 if [[ -f "$ROOT_EXPORTER_PLIST" && -f "$built" ]] && ! cmp -s "$built" "$ROOT_EXPORTER_BIN"; then
   bad "exporter" "root daemon runs an older build; update it: sudo $BAROGRAPH_HOME/scripts/install-root-exporter.sh"

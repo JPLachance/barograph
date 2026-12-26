@@ -9,7 +9,9 @@ works](../explain/how-it-works.md) first: it shows the parts and how data moves 
 |---|---|
 | What barograph measures | `exporter/Sources/barograph-exporter/` |
 | Claude Code usage | `exporter/Sources/barograph-usage/` |
-| How values are written and sent to the database | `exporter/Sources/BarographCore/`, which both programs use |
+| The menu bar view | `exporter/Sources/barograph-menubar/`, which only draws |
+| What the menu bar can show, and how it reads | `exporter/Sources/MetricItems/`, which is tested without a screen |
+| The connection to the database | `exporter/Sources/BarographCore/`, which all our programs use |
 | What Telegraf measures | `config/telegraf.conf` |
 | Grafana's settings | `config/grafana/` |
 | A chart | `dashboards/generate.py`. The JSON files are its output: do not edit them. |
@@ -66,7 +68,7 @@ Each rule has the decision that explains it.
   [ADR 3](../adr/0003-keep-everything-on-this-mac.md)
 - **Root never runs a file that the user can change.** [ADR
   4](../adr/0004-make-root-optional.md)
-- **Our code has no third-party dependencies.** This applies to the two Swift programs, the
+- **Our code has no third-party dependencies.** This applies to the Swift programs, the
   skills' scripts and `claude_settings.py`. [ADR
   2](../adr/0002-combine-proven-tools-with-a-native-exporter.md)
 - **Each security measure has a test that fails without it.** [ADR

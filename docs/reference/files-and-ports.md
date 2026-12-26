@@ -4,7 +4,8 @@ What barograph puts on your Mac, with the [default settings](configuration.md).
 
 ## Services
 
-Each service is a *launchd* job: macOS starts it at login and restarts it if it stops. All of
+Each service is a *launchd* job: macOS starts it at login and restarts it if it stops (the menu bar
+view stays closed if you quit it). All of
 them run as you, except the root exporter.
 
 | Service | Program | Listens on |
@@ -14,6 +15,7 @@ them run as you, except the root exporter.
 | `dev.barograph.telegraf` | Telegraf, which measures the system | Nothing |
 | `dev.barograph.exporter` | `barograph-exporter`, which measures processes. It runs as you, or as root with the [root exporter](../use/root-exporter.md). | Nothing |
 | `dev.barograph.usage` | `barograph-usage`, for [Claude Code](../use/claude-code.md), if you turned it on | `127.0.0.1:14318` with telemetry, nothing with session files |
+| `dev.barograph.menubar` | `barograph-menubar`, the [menu bar view](../use/menu-bar.md), if you turned it on | Nothing |
 | `dev.barograph.grafana-idle` | A check every minute that stops Grafana, only in [on-demand mode](../use/small-mac.md) | Nothing |
 
 `127.0.0.1` is the address that a computer uses for itself. Other computers cannot reach it.
@@ -28,6 +30,7 @@ them run as you, except the root exporter.
 | … `/grafana` | Your Grafana dashboards and preferences |
 | … `/secrets` | The passwords that barograph created |
 | … `/usage` and `/tune` | The state of Claude Code usage and of its changes |
+| … `/menubar.json` | The metrics in your menu bar, after you change them |
 | … `/bin` | The programs that barograph built |
 | `~/Library/Logs/barograph` | The logs |
 | `~/Library/LaunchAgents/dev.barograph.*.plist` | The services |

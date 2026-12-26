@@ -194,6 +194,15 @@ barograph's own code (dependency-free Swift), so Telegraf keeps no listener (T3)
 | O20 | **Trimming a skill's description** (`barograph claude tune trim`) leaks prompts, changes a skill, or spends more than it saves | **fixed**: it runs `claude -p` only with `--yes` and only when the saving over 30 days is ten times the check's priced cost; prompts read from session files stay in memory and reach `claude -p` on standard input, never its command line or a file; replays run with `--no-session-persistence` (no session file for tune to read back), your own settings (so your skills compete as they do, with your login and model) overridden by `--settings` with `disableAllHooks` and telemetry off, no MCP servers and only the Skill tool, and each stops at Claude's first message or after two minutes; it writes only a copy of the skill's frontmatter inside its own temporary folder (0700), removed when it ends, never the skill itself (it prints the proposal); only the copy firing counts as a pass. **accepted**: the prompts go to Claude, as they did when you first typed them; hooks from managed settings still run (only a managed setting can turn them off); where telemetry is forced on outside barograph, a replay may count as one request of usage |
 | O21 | **The status line** (`scripts/claude_statusline.py`, run by Claude Code after each reply) reads files a crafted `transcript_path` names, writes, reaches the network, or breaks Claude Code's status row | **fixed**: it uses only the JSON Claude Code gives it on stdin (at most 1 MiB) and reads no file; it imports nothing of barograph's, has no network code and writes no file; on any unexpected input it prints a plain word and exits 0; numbers that are booleans are ignored. barograph never writes the `statusLine` setting: `barograph claude statusline` prints it |
 
+### 9. Menu bar view (`barograph-menubar`, opt-in)
+
+| # | Threat | Now |
+|---|---|---|
+| B1 | It holds VictoriaMetrics' password, which can also write metrics | **fixed**: it can only run queries. The connection's other requests are internal to `BarographCore`, so the app does not compile if it uses them, and it listens on nothing |
+| B2 | The password leaves the Mac, or shows in `ps` | **fixed**: the address is `127.0.0.1` in the code, never an option; the password comes from its file with the exporter's checks (E3), through the same connection (no proxy, no redirect) |
+| B3 | A query from the items file (`menubar.json`) overloads VictoriaMetrics | **limited**: at most 20 items, 2 series an answer, 3 seconds of work for each query, and no new query after 3 seconds of a slow refresh. Whoever can change that file already runs as you |
+| B4 | Someone looking at your screen reads your process or project names | **fixed**: the built-in metrics show numbers only; an item of your own shows the label you give it |
+
 ## Security regression tests
 
 | Layer | What it proves | Where it runs |

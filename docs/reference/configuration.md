@@ -24,6 +24,12 @@ This restarts barograph and keeps your data. barograph remembers your settings, 
 | `BAROGRAPH_GRAFANA_IDLE_MINUTES` | `30` | In `on-demand` mode, how many minutes without use before Grafana stops |
 | `BAROGRAPH_HOST` | `mac.localhost` | The name in the dashboards' address. It must end in `.localhost`, or be `127.0.0.1`. |
 
+## Menu bar
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BAROGRAPH_MENUBAR` | `off` | `on` shows [metrics in the menu bar](../use/menu-bar.md) |
+
 ## Ports
 
 Each port must be from 1025 to 65535, and each one must be different.

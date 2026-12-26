@@ -23,8 +23,7 @@ Activity Monitor shows you *now*. barograph answers questions about the past:
 You can [find the answers in the dashboards](docs/use/find-the-cause.md), or
 [ask an AI agent](docs/use/ask-an-agent.md) on your Mac to find them.
 
-**Is it the right tool for you?** For live values in the menu bar, fan control or alerts, other
-tools are better. [Compare barograph with Activity Monitor, Stats, iStat Menus and
+**Is it the right tool for you?** For fan control or alerts, other tools are better. [Compare barograph with Activity Monitor, Stats, iStat Menus and
 others](docs/explain/compare.md).
 
 ## Install
@@ -62,6 +61,7 @@ each time you log in.
 |---|---|
 | Know why my Mac was slow, hot or low on battery | [Find the cause](docs/use/find-the-cause.md) |
 | Understand the charts | [Read the dashboards](docs/use/read-dashboards.md) |
+| See live values in the menu bar | [Show metrics in the menu bar](docs/use/menu-bar.md) |
 | See system processes, and CPU and GPU power | [Record every process](docs/use/root-exporter.md) |
 | Know where my Claude Code tokens go | [Record Claude Code usage](docs/use/claude-code.md) |
 | Keep more history, or change another setting | [Configuration](docs/reference/configuration.md) |

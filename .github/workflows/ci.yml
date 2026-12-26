@@ -17,7 +17,7 @@ jobs:
   security-invariants:
     name: Security invariants
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

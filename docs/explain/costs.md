@@ -21,6 +21,9 @@ holds up to one month more than the 30 days that you keep. Plan for 2 to 4 GB.
 **On a MacBook Air**, expect barograph to use 1 to 3% of the battery in light use. This is an
 estimate.
 
+**The [menu bar view](../use/menu-bar.md)** is off by default. With two metrics, it adds about 0.3%
+of one core and 14 MB of memory.
+
 ## Make it lighter
 
 | Change | Effect |

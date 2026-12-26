@@ -30,6 +30,8 @@ and never point `core.hooksPath` at `.githooks`.
   and CI. If a change weakens one on purpose, update that invariant in the same
   commit and say why. A new measure needs a new invariant plus a line in
   `mutation-test.sh` that proves the invariant catches its removal.
+- The menu bar view (`barograph-menubar`) only draws. What to show and how it reads belongs
+  in `MetricItems`, which has no interface code and is tested without a screen.
 - Dashboard JSON is generated: edit `dashboards/generate.py`, never the JSON.
 - The VictoriaMetrics password only ever travels through files
   (`curl --netrc-file "$BAROGRAPH_VAR/secrets/vm.netrc"`), never argv or output.

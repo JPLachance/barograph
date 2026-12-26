@@ -21,6 +21,14 @@ let package = Package(
             dependencies: ["BarographCore"],
             path: "Sources/barograph-usage"
         ),
+        // Which metrics to show and what they read, without any interface.
+        .target(name: "MetricItems", dependencies: ["BarographCore"], path: "Sources/MetricItems"),
+        // The menu bar view (AppKit). A user agent, never root.
+        .executableTarget(
+            name: "barograph-menubar",
+            dependencies: ["BarographCore", "MetricItems"],
+            path: "Sources/barograph-menubar"
+        ),
         .testTarget(
             name: "barograph-exporterTests",
             dependencies: ["barograph-exporter", "BarographCore"],
@@ -30,6 +38,11 @@ let package = Package(
             name: "barograph-usageTests",
             dependencies: ["barograph-usage", "BarographCore"],
             path: "Tests/barograph-usageTests"
+        ),
+        .testTarget(
+            name: "MetricItemsTests",
+            dependencies: ["BarographCore", "MetricItems"],
+            path: "Tests/MetricItemsTests"
         ),
     ]
 )
