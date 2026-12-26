@@ -200,7 +200,7 @@ barograph's own code (dependency-free Swift), so Telegraf keeps no listener (T3)
 |---|---|---|
 | B1 | It holds VictoriaMetrics' password, which can also write metrics | **fixed**: it can only run queries. The connection's other requests are internal to `BarographCore`, so the app does not compile if it uses them, and it listens on nothing |
 | B2 | The password leaves the Mac, or shows in `ps` | **fixed**: the address is `127.0.0.1` in the code, never an option; the password comes from its file with the exporter's checks (E3), through the same connection (no proxy, no redirect) |
-| B3 | A query from the items file (`menubar.json`) overloads VictoriaMetrics | **limited**: at most 20 items, 2 series an answer, and no new query after 3 seconds of a slow refresh. Whoever can change that file already runs as you |
+| B3 | A query from the items file (`menubar.json`) overloads VictoriaMetrics | **limited**: at most 20 items, 2 series an answer, 3 seconds of work for each query, and no new query after 3 seconds of a slow refresh. Whoever can change that file already runs as you |
 | B4 | Someone looking at your screen reads your process or project names | **fixed**: the built-in metrics show numbers only; an item of your own shows the label you give it |
 
 ## Security regression tests

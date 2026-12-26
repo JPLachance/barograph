@@ -244,7 +244,9 @@ if [[ "$BAROGRAPH_MENUBAR" == on ]]; then
   problem="$(codesign --force --sign - "$menubar_app" 2>&1)" ||
     { warn "the menu bar view is left out, it could not be signed: $problem"; rm -rf "$menubar_app"; }
 fi
+menubar_line="off  (turn it on: BAROGRAPH_MENUBAR=on barograph install)"
 if [[ -d "$menubar_app" ]]; then
+  menubar_line="on"
   PLIST_QUITTABLE=1
   write_plist menubar menubar \
     "$menubar_app/Contents/MacOS/barograph-menubar" \
@@ -340,7 +342,7 @@ VictoriaMetrics:  127.0.0.1:$BAROGRAPH_VM_PORT  (password protected; query it in
 Data:             $BAROGRAPH_VAR  (retention $BAROGRAPH_RETENTION)
 Logs:             $BAROGRAPH_LOGS
 Claude Code:      $claude_line
-Menu bar:         $BAROGRAPH_MENUBAR$([[ "$BAROGRAPH_MENUBAR" == off ]] && printf '  (turn it on: BAROGRAPH_MENUBAR=on barograph install)')
+Menu bar:         $menubar_line
 
 EOF
 if [[ ! -f "$ROOT_EXPORTER_PLIST" ]]; then

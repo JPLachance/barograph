@@ -37,11 +37,12 @@ package struct ItemsFile: Sendable {
         try encoder.encode(Content(items: items)).write(to: URL(fileURLWithPath: path), options: .atomic)
     }
 
-    /// Adds a built-in metric at the end, or removes it.
-    package func toggle(_ builtIn: BuiltIn) throws {
+    /// Adds a built-in metric at the end, or removes it. Says what is wanted instead of
+    /// "the other way round", so a change made elsewhere in between is never reversed.
+    package func set(_ builtIn: BuiltIn, shown: Bool) throws {
         let items = try load()
-        let others = items.filter { $0 != .builtIn(builtIn) }
-        try save(others.count < items.count ? others : items + [.builtIn(builtIn)])
+        guard items.contains(.builtIn(builtIn)) != shown else { return }
+        try save(shown ? items + [.builtIn(builtIn)] : items.filter { $0 != .builtIn(builtIn) })
     }
 
     private struct Content: Codable { let items: [Item] }

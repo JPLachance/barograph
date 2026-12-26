@@ -18,12 +18,18 @@ package final class VictoriaMetrics: Sendable {
     private let url: URL
     private let session: URLSession
     private let authorization: String?
+    private let timeout: TimeInterval?
 
-    package init(url: URL, user: String, password: String?, timeout: TimeInterval = 10) {
+    /// `timeout`: the most seconds a request may take, answer included, and
+    /// VictoriaMetrics may work on a query. Without it, a request only fails after 10
+    /// seconds of silence.
+    package init(url: URL, user: String, password: String?, timeout: TimeInterval? = nil) {
         self.url = url
+        self.timeout = timeout
         authorization = password.map { "Basic " + Data("\(user):\($0)".utf8).base64EncodedString() }
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForRequest = timeout ?? 10
+        if let timeout { cfg.timeoutIntervalForResource = timeout }
         cfg.connectionProxyDictionary = [:]          // never send metrics through a system proxy
         cfg.httpShouldSetCookies = false
         cfg.urlCache = nil
@@ -36,6 +42,7 @@ package final class VictoriaMetrics: Sendable {
     package func query(_ promql: String, lookback: Int? = nil) -> Result<[Double], PushError> {
         var parameters = ["query": promql]
         if let lookback { parameters["step"] = "\(lookback)s" }
+        if let timeout { parameters["timeout"] = "\(timeout)s" }
         guard let target = endpoint("/api/v1/query", parameters) else { return .failure(PushError("bad URL")) }
         return exchange(nil, to: target).flatMap { data in
             guard let values = Self.values(in: data) else { return .failure(PushError("unexpected answer")) }

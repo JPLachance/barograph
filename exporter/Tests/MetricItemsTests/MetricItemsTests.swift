@@ -28,12 +28,19 @@ import Testing
         #expect(try file.load() == [load, .builtIn(.cpu)])
     }
 
-    @Test func togglingAddsAtTheEndAndRemoves() throws {
+    @Test func pickingAddsAtTheEndAndRemoves() throws {
         try file.save([load, .builtIn(.cpu)])
-        try file.toggle(.disk)
+        try file.set(.disk, shown: true)
         #expect(try file.load() == [load, .builtIn(.cpu), .builtIn(.disk)])
-        try file.toggle(.cpu)
+        try file.set(.cpu, shown: false)
         #expect(try file.load() == [load, .builtIn(.disk)])
+    }
+
+    @Test func pickingWhatIsAlreadySoChangesNothing() throws {
+        try file.save([load, .builtIn(.cpu)])
+        try file.set(.cpu, shown: true)
+        try file.set(.disk, shown: false)
+        #expect(try file.load() == [load, .builtIn(.cpu)])
     }
 
     @Test func anEmptyListStaysEmpty() throws {
@@ -51,13 +58,13 @@ import Testing
 
     @Test func aFullListIsNeverSavedPastTheLimit() throws {
         try file.save(Array(repeating: load, count: ItemsFile.maxItems))
-        #expect(throws: ItemsError.self) { try file.toggle(.disk) }
+        #expect(throws: ItemsError.self) { try file.set(.disk, shown: true) }
         #expect(try file.load().count == ItemsFile.maxItems)
     }
 
     @Test func aFileWithAMistakeIsNeverOverwritten() throws {
         try write(#"{"items": ["cpuu"]}"#)
-        #expect(throws: ItemsError.self) { try file.toggle(.disk) }
+        #expect(throws: ItemsError.self) { try file.set(.disk, shown: true) }
         #expect(try String(contentsOfFile: file.path, encoding: .utf8) == #"{"items": ["cpuu"]}"#)
     }
 }

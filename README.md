@@ -374,8 +374,9 @@ its 24-hour average, to open the dashboards, or to pick other metrics under **Sh
 Menu Bar**: memory, swap, GPU, power, battery, free disk space, network, Claude Code spend.
 
 **Any metric barograph records** can be there too. **Edit Items…** opens
-`~/Library/Application Support/barograph/menubar.json`, where you add a query, or change
-the order. The menu bar follows at its next reading, with no restart:
+`menubar.json` in the data folder (`~/Library/Application Support/barograph` by default),
+where you add a query, or change the order. The menu bar follows at its next reading,
+with no restart:
 
 ```json
 {
@@ -388,9 +389,9 @@ the order. The menu bar follows at its next reading, with no restart:
 
 A query must give one number (use `sum()`, `max()` or a label filter); try it in Grafana's
 Explore first. Units are `number`, `percent`, `bytes`, `bytes/s`, `watts` and `usd`. A `–`
-means no recent data and `⚠` a failure, which the menu explains. Values are as fresh as the
-sampling interval, so they lag by up to about 15 seconds with the default one. macOS hides
-an item that is too wide, so metrics that don't fit are only in the menu (`…`).
+means no recent data and `⚠` a failure, which the menu explains. A value can be up to
+two sampling intervals old: 20 seconds by default. macOS hides an item that is too wide,
+so metrics that don't fit are only in the menu (`…`).
 
 With two metrics, it uses about 0.3% of one core and 14 MB of memory.
 

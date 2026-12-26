@@ -19,6 +19,11 @@ final class MenuBar: NSObject, NSMenuDelegate {
     private var shown: [(metric: Metric, reading: Reading)] = []
     private var refreshing = 0
 
+    /// The menu's line for each metric shown, and the averages by query.
+    private var lines: [NSMenuItem] = []
+    private var averages: [String: Reading] = [:]
+    private var averaging = false
+
     init(file: ItemsFile, reader: MetricReader, command: String) {
         self.file = file
         self.reader = reader
@@ -56,6 +61,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
             refreshing -= 1
             shown = zip(metrics, readings).map { ($0, $1) }
             drawTitle()
+            drawLines()   // the menu may be open
         }
     }
 
@@ -101,15 +107,29 @@ final class MenuBar: NSObject, NSMenuDelegate {
     /// One line per metric. The averages take longer to compute, so they are asked for
     /// only now, and join their line when they arrive.
     private func addReadings(to menu: NSMenu) {
-        let rows = shown, reader = reader
-        let lines = rows.map { note($0.metric.detail($0.reading)) }
+        lines = shown.map { _ in note("") }
         lines.forEach(menu.addItem)
+        drawLines()
+        refreshAverages()
+    }
+
+    private func drawLines() {
+        guard lines.count == shown.count else { return }   // items changed: the next opening shows them
+        for (line, row) in zip(lines, shown) {
+            write(row.metric.detail(row.reading, dayAverage: averages[row.metric.query]), on: line)
+        }
+    }
+
+    /// One batch at a time, however often the menu opens.
+    private func refreshAverages() {
+        guard !averaging else { return }
+        averaging = true
+        let metrics = shown.map(\.metric), reader = reader
         Task {
-            let metrics = rows.map(\.metric)
-            let averages = await onQueue(averagesQueue) { reader.dayAverages(metrics) }
-            for (line, (row, average)) in zip(lines, zip(rows, averages)) {
-                write(row.metric.detail(row.reading, dayAverage: average), on: line)
-            }
+            let readings = await onQueue(averagesQueue) { reader.dayAverages(metrics) }
+            averaging = false
+            averages = Dictionary(zip(metrics.map(\.query), readings)) { first, _ in first }
+            drawLines()
         }
     }
 
@@ -151,7 +171,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
 
     @objc private func toggle(_ sender: NSMenuItem) {
         guard let name = sender.representedObject as? String, let builtIn = BuiltIn(rawValue: name) else { return }
-        attempt { try file.toggle(builtIn) }
+        attempt { try file.set(builtIn, shown: sender.state == .off) }
         refresh()
     }
 
