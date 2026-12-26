@@ -26,6 +26,8 @@ barograph_memory_pressure > 0
 topk(5, sum by (process) (barograph_process_wakeups_per_second))
 ```
 
+*No data* can be a good answer: memory was never short.
+
 [Metrics](../reference/metrics.md) lists every name that you can use. The [query reference of
 the health skill](../../skills/barograph-health/references/queries.md) has more examples and the
 common mistakes.

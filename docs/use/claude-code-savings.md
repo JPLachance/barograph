@@ -29,19 +29,21 @@ one. This command only reads.
 
 ### 2. Switch it off
 
+First close the Claude Code sessions of the projects that you want to change. barograph leaves a
+project alone while a session runs in it, or if its folder no longer exists.
+
 ```bash
 barograph claude tune apply
 ```
 
-This shows the changes and a code. It writes nothing. To make exactly these changes, run it
-again with the code:
+This writes nothing. It shows the changes that it can make, and a code for them. To make exactly
+these changes, run it again with the code:
 
 ```bash
 barograph claude tune apply --yes --plan CODE
 ```
 
-The changes go in each project's `.claude/settings.local.json`. barograph refuses to write while
-a Claude Code session runs in that project, so close it first.
+The changes go in each project's `.claude/settings.local.json`.
 
 ### 3. Check, and undo if necessary
 
@@ -81,7 +83,8 @@ Claude reads the description of each skill in every request.
 barograph claude tune trim
 ```
 
-This lists the descriptions that are worth a change. To get a shorter one:
+This lists the skills in `~/.claude/skills` that Claude used. The column *worth it* says if a
+shorter description saves enough. To get one:
 
 ```bash
 barograph claude tune trim --skill NAME --yes

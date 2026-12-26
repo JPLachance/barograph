@@ -26,6 +26,8 @@ Data:
   ● process metrics    last sample 4s ago
   ● coverage           your processes only (run install-root-exporter.sh for all)
   storage            12M on disk
+
+Security: run 'barograph doctor' for a full check.
 ```
 
 *Services* are the programs that barograph runs. *Data* shows when each one last sent a value. A

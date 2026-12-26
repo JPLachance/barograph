@@ -1,10 +1,10 @@
 # Commands
 
-`barograph` works from any folder. `barograph help` prints a short version of this page.
+`barograph` works from any folder. `barograph help` prints a summary.
 
 | Command | What it does |
 |---|---|
-| `barograph` | Opens the dashboards. Starts Grafana first if it is stopped. |
+| `barograph` | Opens the dashboards. Starts Grafana first if it is stopped. `barograph open` does the same. |
 | `barograph start` | Starts Grafana but does not open the browser |
 | `barograph stop` | Stops Grafana. Works only in [on-demand mode](../use/small-mac.md). Recording continues. |
 | `barograph status` | Shows if each service runs and when data last arrived |
@@ -39,16 +39,17 @@ write at once.
 | Command | What it does |
 |---|---|
 | `tune [--days N] [--json]` | Reports what each project does not use, and what it costs. Default: 30 days. |
-| `tune apply [--project NAME] [--everywhere] [--yes]` | Writes that advice in the settings of each project. `--project` limits it to one project; you can repeat it. `--everywhere` also changes your user settings. |
+| `tune apply [--days N] [--project NAME] [--everywhere] [--yes]` | Writes that advice in the settings of each project. `--project` limits it to one project; you can repeat it. `--everywhere` also changes your user settings. |
 | `tune revert ID [--yes]` | Undoes one change. `--all` in place of the ID undoes all of them. |
 | `tune pin ITEM` | Always keeps an item, used or not |
 | `tune unpin ITEM` | Lets the report propose the item again |
-| `tune experiment start --project NAME SETTING=VALUE [--yes]` | Compares a value with the usual one. `SETTING` is `effortLevel` or `model`. |
+| `tune experiment start [--days N] --project NAME SETTING=VALUE [--yes]` | Compares a value with the usual one. `SETTING` is `effortLevel` or `model`. |
 | `tune experiment stop ID [--keep a\|b] [--yes]` | Ends the experiment. `a` keeps the usual value, `b` keeps the new one. Without `--keep`, the setting is removed. |
-| `tune trim [--skill NAME] [--yes]` | Lists long skill descriptions. With `--skill` and `--yes`, asks Claude for a shorter one, which uses tokens. |
+| `tune trim [--days N] [--json] [--skill NAME] [--yes]` | Lists the descriptions of your own skills, and what a shorter one saves. With `--skill` and `--yes`, asks Claude for a shorter one, which uses tokens. |
 
 `apply` and `experiment start` print a code with their preview. Add `--plan CODE` to `--yes` to
-write only what that preview showed.
+write only what that preview showed. If barograph refuses a project, it gives the reason,
+continues with the others and exits with status 3.
 
 ## Scripts
 
