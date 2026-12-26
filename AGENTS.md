@@ -1,7 +1,7 @@
 # barograph: notes for AI agents
 
 barograph records a Mac's per-process and system metrics into a local VictoriaMetrics
-and shows them in Grafana. Users read the README; this file is only what an agent
+and shows them in Grafana. Users read the README and `docs/`; this file is only what an agent
 can't easily work out from the code.
 
 ## Commands
@@ -13,6 +13,7 @@ scripts/tests/common-test.sh                                                    
 scripts/tests/local-ci.sh                                                          # everything CI runs, plus zizmor online, actionlint, Semgrep
 shellcheck -x scripts/*.sh scripts/barograph scripts/tests/*.sh .githooks/pre-commit  # lint
 python3 dashboards/generate.py                                                     # regenerate dashboards
+python3 -I scripts/tests/docs-check.py                                             # links, index, reference pages against the code
 python3 -I skills/barograph-health/scripts/health_report.py --hours 24               # health report, live data
 python3 -I skills/barograph-health/scripts/claude_report.py --hours 168              # Claude Code usage report, live data
 ```
@@ -63,6 +64,12 @@ and never point `core.hooksPath` at `.githooks`.
   sources when a model ships). `scripts/skills.sh` links both skills on
   `barograph claude enable`. Test with `python3 -I scripts/tests/claude-optimize-test.py`.
 
+- Documentation is part of the change: `docs/maintain/write-docs.md` says where each fact
+  goes and how to write it. Each fact has one page. Commands, settings and metrics must
+  match `docs/reference/` (`docs-check.py`, in CI).
+- Read `docs/adr/README.md` before you change a design. A decision that is hard to
+  reverse needs a new record in the same pull request; never rewrite an accepted one.
+
 ## Design before code, then one review
 
 Review loops come from design flaws found after the code exists. Before coding a
@@ -94,4 +101,4 @@ approval never replaces the maintainer's review.
 ## Questions about a Mac's health, barograph's overhead or Claude Code usage
 
 Follow `skills/barograph-health/SKILL.md`. On Macs with 16 GB of memory or less,
-recommend the README's memory-limited install (on-demand Grafana, 30 s interval).
+recommend the settings in `docs/use/small-mac.md` (on-demand Grafana, 30 s interval).

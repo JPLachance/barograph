@@ -8,6 +8,12 @@ change is listed under **Changed**.
 
 ## [Unreleased]
 
+### Changed
+
+- New documentation. The README is shorter, and `docs/` has a guide for each task,
+  complete reference pages, a guide for maintainers and the records of past decisions.
+  Start at [docs/README.md](docs/README.md).
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

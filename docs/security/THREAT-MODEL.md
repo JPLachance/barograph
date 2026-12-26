@@ -14,7 +14,7 @@ added in December 2026.
 | **Process history** (30 days by default) | Every process name, app, owning account and resource use. It shows what someone ran and when: apps, VPNs, security tools, other accounts' activity. Sensitive personal data under GDPR-like rules. |
 | **The VictoriaMetrics password** | Read and write access to that history. |
 | **Integrity of the history** | People use it to explain incidents ("what ran at 3:14?"); forged or deleted data misleads them. |
-| **The promise that nothing leaves the Mac** | A product claim in the README. |
+| **The promise that nothing leaves the Mac** | A product claim in the README and in [Privacy](../explain/privacy.md). |
 | **Claude Code usage history** (opt-in) | Which projects you worked on with Claude Code, when, with which tools, MCP servers and skills, and what it cost. |
 | **A company's own Claude Code telemetry** | Many companies collect Claude Code's OpenTelemetry export. barograph must never redirect it, break it or receive the company's credentials. |
 
@@ -89,7 +89,7 @@ Status: **fixed** = changed in this review and guarded by tests;
 | G4 | Injected script exfiltrates data (a Grafana XSS, e.g. through a process name rendered in a panel) | No CSP | **fixed**: CSP with no third-party hosts, `img-src 'self'`, `frame-ancestors 'none'` |
 | G5 | Plugins installed from the UI run as the user | Admin only, but admin was reachable (G1) | **fixed**: `plugin_admin_enabled = false` |
 | G6 | SSRF through a new data source | Admin only | **configured**: `data_source_proxy_whitelist` pins VictoriaMetrics. Defence in depth behind G1; not probed, because no account can add a data source |
-| G7 | Anonymous Editor: any local account can read dashboards and edit them | By design | **accepted** on single-user Macs (README says so). **follow-up**: `BAROGRAPH_GRAFANA_AUTH=login` for shared Macs |
+| G7 | Anonymous Editor: any local account can read dashboards and edit them | By design | **accepted** on single-user Macs ([Privacy](../explain/privacy.md) says so). **follow-up**: `BAROGRAPH_GRAFANA_AUTH=login` for shared Macs |
 | G8 | Version disclosure helps exploit targeting | Shown | **fixed**: `hide_version` |
 | G9 | Grafana CVEs (frequent, AGPL, large surface) | Homebrew | **accepted**: smallest feature set; doctor warns on updates |
 | G10 | **Grafana's `/metrics` is open**: it shows the exact version (bypassing G8) and when the dashboards are in use. Grafana serves it before the `enforce_domain` Host check, so any local account and any web page (DNS rebinding) can read it (issue 7) | Open, no login | **fixed**: `[metrics] enabled = false`. On-demand mode needs it for `grafana-idle.sh`, so there it requires a password that Grafana reads from `secrets/grafana-metrics-password` (`$__file{}`, never in the plist) and `grafana-idle.sh` sends from `grafana.netrc`. `barograph doctor` checks it |
@@ -199,7 +199,7 @@ barograph's own code (dependency-free Swift), so Telegraf keeps no listener (T3)
 | Layer | What it proves | Where it runs |
 |---|---|---|
 | `scripts/tests/security-invariants.sh` | Every measure above is still in the config and scripts | pre-commit (a copy installed from `main`), CI |
-| `scripts/tests/mutation-test.sh` | Removing any one of 259 measures makes the invariants fail | CI |
+| `scripts/tests/mutation-test.sh` | Removing any one of the measures makes the invariants fail | CI |
 | `scripts/tests/common-test.sh` | Validation, secrets, `install.env`, `paths.env`, the purge guard, XML escaping, ACL parsing and proxy bypass, with hostile input | CI, `local-ci.sh` |
 | `scripts/tests/claude-tune-test.py`, `claude-tune-apply-test.py` | tune reads without writing, bounded and private; apply writes only its three files, refuses links, running sessions, files git would commit and a changed file, survives a crash at each write, and revert keeps what others changed | CI, `local-ci.sh` |
 | `scripts/tests/claude-settings-test.py` | `barograph claude` never takes the export from another setup (managed settings, MDM, shell, launchd, foreign keys), changes only its six keys, refuses links and broken files | CI, `local-ci.sh` |

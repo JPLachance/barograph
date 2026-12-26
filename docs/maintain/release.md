@@ -1,0 +1,47 @@
+# Release
+
+Only an administrator of the repository can publish a version, because only administrators can
+push `v*` tags.
+
+## 1. Prepare the version
+
+1. Update your `main`, and run `scripts/tests/local-ci.sh` on a Mac.
+2. Create a branch.
+3. Change `let version` in both files: `exporter/Sources/barograph-exporter/main.swift` and
+   `exporter/Sources/barograph-usage/main.swift`.
+4. In [CHANGELOG.md](../../CHANGELOG.md), rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`. Add a
+   new, empty `[Unreleased]` above it. Update the links at the end of the file.
+5. If Homebrew has new versions of VictoriaMetrics, Telegraf or Grafana, run `scripts/sbom.sh`
+   to update the [license audit](../../sbom/LICENSE-AUDIT.md). It needs `brew install syft`.
+6. Open a pull request with the title `Release X.Y.Z`, and merge it.
+
+Until 1.0.0, a minor version can change metric names, settings or options. List each such change
+under **Changed**.
+
+## 2. Publish it
+
+Create a signed tag on the merged commit, then push it:
+
+```bash
+git switch main && git pull
+git tag -s vX.Y.Z -m "barograph X.Y.Z"
+git push origin vX.Y.Z
+```
+
+**You cannot take this back.** GitHub's rules block changes to a `v*` tag. The tag also shows
+your Git email address to everyone, so use [your GitHub noreply
+address](https://docs.github.com/en/account-and-profile/reference/email-addresses-reference#your-noreply-email-address).
+
+The tag starts `.github/workflows/release.yml`. It makes sure that the commit is on `main`, runs
+the tests, builds `barograph-exporter`, signs a proof of where it was built, and publishes the
+release.
+
+## 3. Finish it
+
+1. Make sure that the workflow passed.
+2. [Verify the file](../../SECURITY.md#verifying-a-release) as a user would.
+3. Replace the notes that GitHub generated. Say what is new for users, and what they must do
+   after the update.
+
+The release contains `barograph-exporter` only. Users install from the source, and `install.sh`
+builds both programs.

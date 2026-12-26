@@ -108,7 +108,7 @@ require $I '"$BREW/opt/telegraf/bin/telegraf" --strict-env-handling' "Telegraf m
 # No launcher, test or documented command may opt out of strict handling (with both flags, Telegraf won't start).
 while IFS= read -r f; do
   forbid "$f" 'non-strict-env-handling' "Telegraf may substitute environment values into non-string settings"
-done < <(find scripts config .github .githooks README.md -type f \
+done < <(find scripts config .github .githooks README.md docs -type f ! -path 'docs/security/*' \
            ! -path scripts/tests/security-invariants.sh ! -path scripts/tests/mutation-test.sh 2>/dev/null)
 require $I 'ensure_secrets' "VictoriaMetrics has no password"
 require $I '<key>GF_METRICS_BASIC_AUTH_PASSWORD</key><string>\$__file{' "on-demand mode opens Grafana's /metrics with no password, or puts the password in the plist"
@@ -165,12 +165,15 @@ require scripts/install-hooks.sh 'git show "$spec$f"' "the hook is installed fro
 require scripts/install-hooks.sh 'git show-ref --verify --quiet "refs/heads/$branch"; then src="refs/heads/$branch"' "a fetched tag named main replaces the hook (code execution on commit)"
 require scripts/install-hooks.sh 'src=refs/remotes/origin/main' "a fetched tag named origin/main replaces the hook (code execution on commit)"
 require scripts/install-hooks.sh '! "$src" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$' "a fetched tag named like a short SHA or main~1's base replaces the hook"
-forbid README.md 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree"
-for f in README.md AGENTS.md CONTRIBUTING.md .githooks/pre-commit; do
+for f in AGENTS.md CONTRIBUTING.md .githooks/pre-commit; do
   require "$f" 'git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s' "the documented setup runs the branch's installer, before anything is checked"
+done
+# Any page may show the setup, so no page may show an unsafe one (docs/security names these on purpose).
+while IFS= read -r f; do
+  forbid "$f" 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree"
   forbid "$f" 'git show (origin/)?main:' "a fetched tag named main runs its own installer"
   forbid "$f" '(^|[` ])scripts/install-hooks\.sh( |`|"|$)' "the documented setup runs the branch's installer, before anything is checked"
-done
+done < <(printf '%s\n' .githooks/pre-commit; find . \( -name .build -o -path ./docs/security \) -prune -o -name '*.md' -type f -print)
 
 forbid scripts/grafana-idle.sh 'source "\$state"|\. "\$state"' "the state file must be parsed, never executed"
 
