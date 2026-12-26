@@ -20,15 +20,20 @@ forbid() {
   local hits; hits="$(grep -nE -- "$2" "$1" 2>/dev/null | grep -v '^[0-9]*:[[:space:]]*#')"
   if [[ -n "$hits" ]]; then bad "$1: must not match '$2' ($3)"; fi
 }
-# forbid_in_all <extended-regex> <why> <file>...: like forbid, for many files at once
-# (the mutation test runs these checks hundreds of times). In Markdown, # is a heading, not a comment.
+# forbid_in_all <extended-regex> <why> <file>...: like forbid, for many files. One grep finds
+# the files that match (the mutation test runs these checks hundreds of times); only those
+# are then checked one by one. In Markdown, # is a heading, not a comment: any match is bad.
 forbid_in_all() {
-  local pattern="$1" why="$2" lines status hits; shift 2
-  lines="$(grep -nHE -- "$pattern" "$@" 2>/dev/null)"; status=$?
-  if (( status > 1 )); then bad "could not search all files for '$pattern' ($why)"; return; fi
-  hits="$(awk -F: '$1 ~ /\.md$/ || $3 !~ /^[[:space:]]*#/ { print $1 }' <<<"$lines" | sort -u | tr '\n' ' ')"
-  hits="${hits# }"
-  if [[ -n "$hits" ]]; then bad "$hits: must not match '$pattern' ($why)"; fi
+  local pattern="$1" why="$2" matching f; shift 2
+  matching="$(grep -lE -- "$pattern" "$@" 2>/dev/null)"
+  if (( $? > 1 )); then bad "could not search all files for '$pattern' ($why)"; fi
+  while IFS= read -r f; do
+    case "$f" in
+      '') ;;
+      *.md) bad "$f: must not match '$pattern' ($why)" ;;
+      *) forbid "$f" "$pattern" "$why" ;;
+    esac
+  done <<<"$matching"
 }
 # ini <file> <section> <key>: the value of key in [section], comments ignored.
 ini() {

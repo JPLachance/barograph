@@ -114,7 +114,7 @@ settings and metrics that the reference pages do not list. CI runs it too.
 
    ```bash
    python3 -I docs/images/demo_data.py |
-     curl --fail --netrc-file FOLDER/secrets/vm.netrc --data-binary @- http://127.0.0.1:28428/api/v1/import/prometheus
+     curl --fail --noproxy '*' --netrc-file "FOLDER/secrets/vm.netrc" --data-binary @- http://127.0.0.1:28428/api/v1/import/prometheus
    ```
 
 3. Take the pictures of *macOS Overview* and *macOS Process Explorer*, over the last six hours.
