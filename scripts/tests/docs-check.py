@@ -8,7 +8,7 @@
   - Every decision record has a valid status and a matching row in the index.
 
 Standard library only; reads files, writes nothing.
-Usage: python3 -I scripts/tests/docs-check.py [repo-root]
+Usage: python3 -I scripts/tests/docs-check.py
 """
 import re
 import sys
@@ -144,7 +144,7 @@ def check(root):
 
 
 def main():
-    root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).parents[2]).resolve()
+    root = Path(__file__).resolve().parents[2]
     problems = check(root)
     for problem in problems:
         print("  ✘ " + problem)
