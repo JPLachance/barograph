@@ -10,7 +10,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
     private let reader: MetricReader
     private let command: String
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let queue = DispatchQueue(label: "dev.barograph.menubar.readings")
+    private let readingsQueue = DispatchQueue(label: "dev.barograph.menubar.readings")
     private let averagesQueue = DispatchQueue(label: "dev.barograph.menubar.averages")
 
     /// The last items that could be read, and why the file can't be now.
@@ -51,14 +51,17 @@ final class MenuBar: NSObject, NSMenuDelegate {
         loadItems()
         let metrics = items.map(\.metric), reader = reader
         refreshing += 1
-        queue.async {
-            let readings = reader.current(metrics)
-            DispatchQueue.main.async {
-                self.refreshing -= 1
-                self.shown = zip(metrics, readings).map { ($0, $1) }
-                self.drawTitle()
-            }
+        Task {
+            let readings = await onQueue(readingsQueue) { reader.current(metrics) }
+            refreshing -= 1
+            shown = zip(metrics, readings).map { ($0, $1) }
+            drawTitle()
         }
+    }
+
+    /// Queries block, so they never run on the main thread.
+    private func onQueue(_ queue: DispatchQueue, _ ask: @escaping @Sendable () -> [Reading]) async -> [Reading] {
+        await withCheckedContinuation { answer in queue.async { answer.resume(returning: ask()) } }
     }
 
     private func loadItems() {
@@ -101,12 +104,11 @@ final class MenuBar: NSObject, NSMenuDelegate {
         let rows = shown, reader = reader
         let lines = rows.map { note($0.metric.detail($0.reading)) }
         lines.forEach(menu.addItem)
-        averagesQueue.async {
-            let averages = reader.dayAverages(rows.map(\.metric))
-            DispatchQueue.main.async {
-                for (line, (row, average)) in zip(lines, zip(rows, averages)) {
-                    line.title = row.metric.detail(row.reading, dayAverage: average)
-                }
+        Task {
+            let metrics = rows.map(\.metric)
+            let averages = await onQueue(averagesQueue) { reader.dayAverages(metrics) }
+            for (line, (row, average)) in zip(lines, zip(rows, averages)) {
+                line.title = row.metric.detail(row.reading, dayAverage: average)
             }
         }
     }
