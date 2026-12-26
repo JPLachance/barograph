@@ -30,10 +30,12 @@ Select one:
 
 | What you want | Command |
 |---|---|
-| Stop barograph and **keep** your data | `~/barograph/scripts/uninstall.sh` |
-| Stop barograph and **delete** your data and logs | `~/barograph/scripts/uninstall.sh --purge` |
-| The same, and also remove the root exporter | `sudo ~/barograph/scripts/uninstall.sh --purge` |
-| Remove **only** the root exporter | `sudo ~/barograph/scripts/uninstall.sh --root-only` |
+| Remove barograph and **keep** your data | `~/barograph/scripts/uninstall.sh` |
+| Remove barograph and **delete** your data and logs | `~/barograph/scripts/uninstall.sh --purge` |
+
+If you use the [root exporter](root-exporter.md), put `sudo` before the command. Without `sudo`,
+the root exporter stays and continues to run. To remove only the root exporter, see [Remove
+it](root-exporter.md#remove-it).
 
 **You cannot get deleted data back.**
 
@@ -41,7 +43,8 @@ Uninstalling also removes barograph's keys and skills from Claude Code. For your
 `--purge` deletes only folders that barograph created. If you moved your data to a folder that
 already existed, barograph tells you, and you delete it yourself.
 
-Two things stay. Remove them if you do not need them:
+Homebrew's programs and the code stay. Remove them if you do not need them, but only after the root
+exporter is gone: its uninstaller is in this folder.
 
 ```bash
 brew uninstall victoriametrics telegraf grafana

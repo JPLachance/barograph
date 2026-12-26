@@ -18,7 +18,7 @@ charts.
 | Why was my Mac slow at 3 pm? | *Overview*: set the time range, then compare *CPU usage* with *Top processes by CPU*. Check *System states* for memory pressure. |
 | Why was it hot or loud? | *Overview*: *Thermal* and *System states*, then *Top processes by CPU* and *GPU utilization* at the same time. |
 | What drained the battery? | *Overview*: *Top processes by energy*, then *Top processes by wakeups*. |
-| Does an app leak memory? | *Process Explorer*: type its name in *Name regex*, select seven days, and look at *Memory footprint*. A leak goes up and does not come down until the app quits. |
+| Does an app leak memory? | *Process Explorer*: type `.*Name.*` in *Name regex*, with the app's name, select seven days, and look at *Memory footprint*. A leak goes up and does not come down until the app quits. |
 | What wrote so much to disk? | *Overview*: *Top processes by disk writes*. |
 | Do I need more memory? | *Overview*: *Memory pressure* and *Swap & compression activity*, not *Memory used*. |
 
@@ -49,7 +49,8 @@ At the top of *macOS Process Explorer*:
 
 - **Group by** `app` adds an app's helper processes together. `process` shows each name
   separately.
-- **Name regex** keeps only the names that match, for example `.*Chrome.*`.
+- **Name regex** keeps only the names that match, for example `.*Chrome.*`. Keep the `.*` on both
+  sides, and write capital letters as the app does.
 - **User** keeps the processes of one account.
 - **Top N** sets how many lines each chart shows.
 

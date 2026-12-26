@@ -87,8 +87,9 @@ This lists the descriptions that are worth a change. To get a shorter one:
 barograph claude tune trim --skill NAME --yes
 ```
 
-**This uses tokens.** Claude writes the description, then barograph checks with your past
-prompts that the skill still starts when it should. It runs only if you save at least ten times
+**This uses tokens, and sends some of your past prompts to Claude again.** Claude writes the
+description. Then barograph replays the prompts, to check that the skill still starts when it
+should. It runs only if you save at least ten times
 what the check costs. You copy the result into the skill yourself.
 
 ## See the context size while you work

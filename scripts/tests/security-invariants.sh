@@ -173,7 +173,7 @@ while IFS= read -r f; do
   forbid "$f" 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree"
   forbid "$f" 'git show (origin/)?main:' "a fetched tag named main runs its own installer"
   forbid "$f" '(^|[` ])scripts/install-hooks\.sh( |`|"|$)' "the documented setup runs the branch's installer, before anything is checked"
-done < <(printf '%s\n' .githooks/pre-commit; find . \( -name .build -o -path ./docs/security \) -prune -o -name '*.md' -type f -print)
+done < <(printf '%s\n' .githooks/pre-commit; find . \( -name .build -o -name .claude-security -o -name 'CLAUDE-SECURITY-*' -o -path ./docs/security \) -prune -o -name '*.md' -type f -print)
 
 forbid scripts/grafana-idle.sh 'source "\$state"|\. "\$state"' "the state file must be parsed, never executed"
 

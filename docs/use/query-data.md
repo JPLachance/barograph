@@ -33,7 +33,9 @@ common mistakes.
 ## Query from Terminal
 
 ```bash
-python3 -I ~/barograph/skills/barograph-health/scripts/query.py 'max(barograph_memory_pressure)' --range 24h --step 1h
+python3 -I ~/barograph/skills/barograph-health/scripts/query.py 'max_over_time(barograph_memory_pressure[1h])' --range 24h --step 1h
 ```
+
+This shows the highest memory pressure in each hour.
 
 The script reads the database's password from its file, so the password never shows on screen.

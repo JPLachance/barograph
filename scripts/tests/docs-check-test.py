@@ -22,7 +22,7 @@ class DocsCheck(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temporary.cleanup)
         cls.root = Path(temporary.name).resolve() / "repo"
-        shutil.copytree(ROOT, cls.root, symlinks=True, ignore=shutil.ignore_patterns(".git", ".build"))
+        shutil.copytree(ROOT, cls.root, symlinks=True, ignore=shutil.ignore_patterns(".git", ".build", ".claude-security", "CLAUDE-SECURITY-*"))
 
     def problems_after(self, path, old, new):
         """The problems reported while `old` is `new` in one file of the copy."""
@@ -55,6 +55,13 @@ class DocsCheck(unittest.TestCase):
         page.write_text("# Lost\n", encoding="utf-8")
         self.addCleanup(page.unlink)
         self.assertEqual(docs_check.check(self.root), ["docs/use/lost.md: not reachable from docs/README.md"])
+
+    def test_local_scan_reports_are_skipped(self):
+        report = self.root / "CLAUDE-SECURITY-20260101/report.md"
+        report.parent.mkdir()
+        self.addCleanup(shutil.rmtree, report.parent)
+        report.write_text("[gone](gone.md)\n", encoding="utf-8")
+        self.assertEqual(docs_check.check(self.root), [])
 
     def test_command_added_or_removed(self):
         self.assertIn("missing command", self.problems_after("scripts/barograph", "  doctor) ", "  doctor|pause) "))

@@ -17,7 +17,8 @@ from pathlib import Path
 LINK = re.compile(r"\]\(<?([^)\s>]+)>?\)")
 FENCE = re.compile(r"^ *(```|~~~).*?^ *\1[ \t]*$", re.M | re.S)
 STATUS = re.compile(r"^- \*\*Status:\*\* (Accepted|Proposed|Superseded)\b", re.M)
-SKIPPED_FOLDERS = {".build", ".git", "node_modules"}
+# Not part of the repository: build output, and the reports of local security scans.
+SKIPPED_FOLDERS = re.compile(r"\.build|\.git|\.claude-security|CLAUDE-SECURITY-.*")
 
 
 def links(text):
@@ -39,7 +40,8 @@ def anchors(text):
 
 def markdown_files(root):
     return sorted(p for p in root.rglob("*.md")
-                  if not p.is_symlink() and not SKIPPED_FOLDERS & set(p.relative_to(root).parts))
+                  if not p.is_symlink()
+                  and not any(SKIPPED_FOLDERS.fullmatch(part) for part in p.relative_to(root).parts))
 
 
 def check_links(root):

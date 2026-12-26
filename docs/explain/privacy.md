@@ -25,8 +25,11 @@ It turns off Grafana's usage reports, update checks, news and public sharing.
 barograph uses the network only when you install or update it: Homebrew downloads the programs,
 and Grafana downloads one of its own plugins when it first starts.
 
-An [AI agent](../use/ask-an-agent.md#privacy) that you ask about your Mac sends what it reads to
-the company that runs its model.
+Two things that you start yourself send data to the company that runs the AI model:
+
+- An [AI agent](../use/ask-an-agent.md#privacy) sends what it reads when you ask it about your Mac.
+- `barograph claude tune trim --skill NAME --yes` sends some of your past prompts to Claude again,
+  to test a shorter [skill description](../use/claude-code-savings.md#shorten-a-skills-description).
 
 ## Who can see it
 
@@ -34,7 +37,7 @@ the company that runs its model.
 |---|---|
 | Another computer | No. The services listen only on `127.0.0.1`, which only your Mac can reach. |
 | A web page in your browser | No. The database needs a password, and Grafana refuses requests that come through another site's name. |
-| **Another account on your Mac** | **Yes, in the dashboards**, while you are logged in. They show process names and resource use without a login. |
+| **Another account on your Mac** | **Yes, in the dashboards**, while you are logged in. They need no login. This account can see process names, resource use and Claude Code usage (project names and costs), and can edit the dashboards. |
 | A program that runs as you | Yes. It can read your files, and these are your files. |
 
 If you share your Mac, think about the third line before you install barograph.
