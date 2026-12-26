@@ -7,11 +7,20 @@ package enum MenuBarTitle {
     package static func text(_ shown: [(metric: Metric, reading: Reading)]) -> String {
         var title = ""
         for (metric, reading) in shown {
-            let longer = title + (title.isEmpty ? "" : "  ") + metric.title(reading)
+            let longer = title + (title.isEmpty ? "" : "  ") + padded(metric, reading)
             guard longer.count <= maxLength else { return title + "…" }
             title = longer
         }
         return title
+    }
+
+    /// Percentages take the room of "99%", in spaces as wide as a digit: the metrics
+    /// after them don't move when 9% becomes 10%.
+    private static func padded(_ metric: Metric, _ reading: Reading) -> String {
+        let title = metric.title(reading)
+        guard metric.unit == .percent else { return title }
+        let missing = (metric.label + " 99%").count - title.count
+        return title + String(repeating: "\u{2007}", count: max(0, missing))
     }
 }
 

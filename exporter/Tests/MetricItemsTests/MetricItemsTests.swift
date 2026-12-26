@@ -67,7 +67,7 @@ import Testing
     private func read(_ answer: Result<[Double], PushError>) -> Reading { MetricReader { _ in answer }.current([metric])[0] }
 
     @Test func aZeroMissingDataAndAFailureLookDifferent() {
-        #expect(metric.title(read(.success([0]))) == "CPU \u{2007}0%")
+        #expect(metric.title(read(.success([0]))) == "CPU 0%")
         #expect(metric.title(read(.success([]))) == "CPU –")
         #expect(metric.title(read(.failure(PushError("down")))) == "CPU ⚠")
         #expect(metric.detail(read(.failure(PushError("down")))) == "CPU: down")
@@ -98,6 +98,11 @@ import Testing
         #expect(MenuBarTitle.text([]).isEmpty)
     }
 
+    @Test func aSmallPercentageLeavesTheNextMetricInPlace() {
+        #expect(MenuBarTitle.text([(metric, .value(6)), (metric, .noData), (metric, .value(38))])
+            == "CPU 6%\u{2007}  CPU –\u{2007}\u{2007}  CPU 38%")
+    }
+
     @Test func theAverageJoinsTheValueOnlyWhenThereIsOne() {
         #expect(metric.detail(.value(38), dayAverage: .value(12)) == "CPU 38%  (24-hour average 12%)")
         #expect(metric.detail(.value(38), dayAverage: .failed("slow")) == "CPU 38%")
@@ -110,7 +115,7 @@ import Testing
 
 @Suite struct Units {
     static let examples: [(MetricUnit, Double, String)] = [
-        (.percent, 9.4, "\u{2007}9%"), (.percent, 9.6, "10%"), (.percent, 100, "100%"),
+        (.percent, 9.4, "9%"), (.percent, 9.6, "10%"), (.percent, 100, "100%"),
         (.bytes, 0, "0 B"), (.bytes, 1023, "1.00 KiB"), (.bytes, 1536, "1.50 KiB"), (.bytes, 442_381_631_488, "412 GiB"),
         (.bytes, 1e18, "909495 TiB"), (.bytesPerSecond, 20_480, "20.0 KiB/s"),
         (.watts, 12.34, "12.3 W"), (.usd, 3.456, "$3.46"), (.number, 2.5, "2.50"), (.number, 1234, "1234"),

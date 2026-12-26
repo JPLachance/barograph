@@ -108,7 +108,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
             let metrics = rows.map(\.metric)
             let averages = await onQueue(averagesQueue) { reader.dayAverages(metrics) }
             for (line, (row, average)) in zip(lines, zip(rows, averages)) {
-                line.title = row.metric.detail(row.reading, dayAverage: average)
+                write(row.metric.detail(row.reading, dayAverage: average), on: line)
             }
         }
     }
@@ -129,7 +129,16 @@ final class MenuBar: NSObject, NSMenuDelegate {
     }
 
     private func note(_ text: String) -> NSMenuItem {
-        NSMenuItem(title: text, action: nil, keyEquivalent: "")
+        let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+        write(text, on: item)
+        return item
+    }
+
+    /// Text to read, not to click: without a colour of its own, macOS greys it out.
+    private func write(_ text: String, on item: NSMenuItem) {
+        item.attributedTitle = NSAttributedString(string: text, attributes: [
+            .foregroundColor: NSColor.labelColor, .font: NSFont.menuFont(ofSize: 0),
+        ])
     }
 
     private func action(_ title: String, _ selector: Selector) -> NSMenuItem {
