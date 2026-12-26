@@ -112,5 +112,5 @@ disk free.
   storage. Spikes shorter than 30 s may be missed.
 - `BAROGRAPH_RETENTION=14d barograph install`: less disk, no CPU or memory change.
 
-On Macs with 16 GB or less, recommend the first two together (the README's
-memory-limited install).
+On Macs with 16 GB or less, recommend the first two together:
+[Use a small Mac](../../../docs/use/small-mac.md).

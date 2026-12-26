@@ -24,10 +24,11 @@ struct Attribution {
 /// OpenTelemetry export and its session files, record through these methods,
 /// so the dashboard reads the same names whichever source a Mac uses.
 ///
-/// Nothing personal reaches a label: no e-mail address, account or
-/// organization id, no prompt or response text, no tool arguments or commands,
-/// no request or prompt ids. Sessions are labelled by the first eight
-/// characters of their id, projects by their folder name.
+/// No label holds an e-mail address, an account or organization id, prompt or
+/// response text, tool arguments or commands, or a request or prompt id.
+/// Sessions are labelled by the first eight characters of their id, projects by
+/// their folder name. Skills, plugins, agents and MCP servers keep the names the
+/// user gave them.
 final class ClaudeUsage {
     let store: UsageStore
     private let clock: () -> Double

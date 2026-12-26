@@ -115,7 +115,7 @@ others_acl="$(/bin/ls -lde "$(dirname "$ROOT_EXPORTER_PLIST")" 2>/dev/null | awk
 
 say "Installing $ROOT_EXPORTER_BIN (root-owned)"
 install -d -o root -g wheel -m 0755 "$(dirname "$ROOT_EXPORTER_BIN")"
-install -d -o root -g wheel -m 0755 /Library/Logs/barograph   # readable: README points users here
+install -d -o root -g wheel -m 0755 /Library/Logs/barograph   # readable: docs/use/root-exporter.md points users here
 install -d -o root -g wheel -m 0700 "$ROOT_DATA_DIR"
 # install -d keeps the ACL of a folder that already exists, and new files inherit
 # from it: drop any before writing, so only the mode bits decide who gets in.

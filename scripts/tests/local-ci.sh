@@ -61,6 +61,8 @@ step "barograph claude status line tests" python3 -I scripts/tests/claude-status
 step "Python scripts under macOS's own python3 (3.9)" scripts/tests/python-compat.sh /usr/bin/python3
 step "Shellcheck" lint
 step "Dashboards are up to date" dashboards
+step "Documentation check tests" python3 -I scripts/tests/docs-check-test.py
+step "Documentation matches the code" python3 -I scripts/tests/docs-check.py
 step "License classifier tests" python3 -I scripts/tests/sbom-audit-test.py
 step "License audit (committed SBOMs)" sh -c 'python3 scripts/sbom_audit.py > /dev/null'
 step "Exporter build (warnings are errors) and unit tests" exporter

@@ -20,6 +20,21 @@ forbid() {
   local hits; hits="$(grep -nE -- "$2" "$1" 2>/dev/null | grep -v '^[0-9]*:[[:space:]]*#')"
   if [[ -n "$hits" ]]; then bad "$1: must not match '$2' ($3)"; fi
 }
+# forbid_in_all <extended-regex> <why> <file>...: like forbid, for many files. One grep finds
+# the files that match (the mutation test runs these checks hundreds of times); only those
+# are then checked one by one. In Markdown, # is a heading, not a comment: any match is bad.
+forbid_in_all() {
+  local pattern="$1" why="$2" matching f; shift 2
+  matching="$(grep -lE -- "$pattern" "$@" 2>/dev/null)"
+  if (( $? > 1 )); then bad "could not search all files for '$pattern' ($why)"; fi
+  while IFS= read -r f; do
+    case "$f" in
+      '') ;;
+      *.md) bad "$f: must not match '$pattern' ($why)" ;;
+      *) forbid "$f" "$pattern" "$why" ;;
+    esac
+  done <<<"$matching"
+}
 # ini <file> <section> <key>: the value of key in [section], comments ignored.
 ini() {
   awk -v sec="[$2]" -v key="$3" '
@@ -37,7 +52,7 @@ expect_ini() {   # <file> <section> <key> <value> <why>
 # Before anything is read: a link in place of a file (to /dev/zero, a FIFO, a
 # terminal) hangs the checks, or makes them read something that is not committed.
 # Only what the checks read: other worktrees and ignored folders may hold links.
-special="$(find .githooks .github .gitignore .coderabbit.yaml ./*.md config dashboards docs exporter scripts skills -name .build -prune -o ! -type f ! -type d -print 2>/dev/null)"
+special="$(find .agents .githooks .github .gitignore .coderabbit.yaml ./*.md config dashboards docs exporter scripts skills -name .build -prune -o ! -type f ! -type d -print 2>/dev/null)"
 if [[ -n "$special" ]]; then bad "links or special files in the repository: $special"; exit 1; fi
 skill=.claude/skills/barograph-health
 [[ ! -L $skill || "$(readlink $skill)" == ../../skills/barograph-health ]] || bad "$skill: links outside the repository's skill"
@@ -106,10 +121,10 @@ require $I 'umask 077' "recorded history and secrets readable by other accounts"
 require $I 'validate_settings' "unvalidated settings reach plists"
 require $I '"$BREW/opt/telegraf/bin/telegraf" --strict-env-handling' "Telegraf may substitute environment values into non-string settings"
 # No launcher, test or documented command may opt out of strict handling (with both flags, Telegraf won't start).
-while IFS= read -r f; do
-  forbid "$f" 'non-strict-env-handling' "Telegraf may substitute environment values into non-string settings"
-done < <(find scripts config .github .githooks README.md -type f \
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(find scripts config .github .githooks README.md docs -type f ! -path 'docs/security/*' \
            ! -path scripts/tests/security-invariants.sh ! -path scripts/tests/mutation-test.sh 2>/dev/null)
+forbid_in_all 'non-strict-env-handling' "Telegraf may substitute environment values into non-string settings" "${files[@]}"
 require $I 'ensure_secrets' "VictoriaMetrics has no password"
 require $I '<key>GF_METRICS_BASIC_AUTH_PASSWORD</key><string>\$__file{' "on-demand mode opens Grafana's /metrics with no password, or puts the password in the plist"
 require scripts/common.sh '"$GRAFANA_METRICS_PASSWORD_FILE" "$OTLP_TOKEN_FILE"; do' "Grafana's /metrics password or Claude Code's OTLP token is never created"
@@ -165,12 +180,15 @@ require scripts/install-hooks.sh 'git show "$spec$f"' "the hook is installed fro
 require scripts/install-hooks.sh 'git show-ref --verify --quiet "refs/heads/$branch"; then src="refs/heads/$branch"' "a fetched tag named main replaces the hook (code execution on commit)"
 require scripts/install-hooks.sh 'src=refs/remotes/origin/main' "a fetched tag named origin/main replaces the hook (code execution on commit)"
 require scripts/install-hooks.sh '! "$src" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$' "a fetched tag named like a short SHA or main~1's base replaces the hook"
-forbid README.md 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree"
-for f in README.md AGENTS.md CONTRIBUTING.md .githooks/pre-commit; do
+for f in CONTRIBUTING.md .githooks/pre-commit; do
   require "$f" 'git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s' "the documented setup runs the branch's installer, before anything is checked"
-  forbid "$f" 'git show (origin/)?main:' "a fetched tag named main runs its own installer"
-  forbid "$f" '(^|[` ])scripts/install-hooks\.sh( |`|"|$)' "the documented setup runs the branch's installer, before anything is checked"
 done
+# Any page may show the setup, so no page may show an unsafe one (docs/security names these on purpose).
+files=(.githooks/pre-commit)
+while IFS= read -r f; do files+=("$f"); done < <(find . \( -name .build -o -name .claude-security -o -name 'CLAUDE-SECURITY-*' -o -path ./docs/security \) -prune -o -name '*.md' -type f -print)
+forbid_in_all 'core\.hooksPath \.githooks' "the documented setup runs the hook from the working tree" "${files[@]}"
+forbid_in_all 'git show (origin/)?main:' "a fetched tag named main runs its own installer" "${files[@]}"
+forbid_in_all '(^|[` ])scripts/install-hooks\.sh( |`|"|$)' "the documented setup runs the branch's installer, before anything is checked" "${files[@]}"
 
 forbid scripts/grafana-idle.sh 'source "\$state"|\. "\$state"' "the state file must be parsed, never executed"
 

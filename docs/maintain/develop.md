@@ -1,0 +1,93 @@
+# Develop
+
+Do the [setup in CONTRIBUTING.md](../../CONTRIBUTING.md#set-up) first. To find the right file,
+use [Architecture](architecture.md).
+
+## Test your change
+
+You do not have to install your change to test it. The tests use other ports and a temporary
+home folder.
+
+| You changed | Run |
+|---|---|
+| Swift | `cd exporter && swift build -c release -Xswiftc -warnings-as-errors && swift test` |
+| A shell script | `scripts/tests/common-test.sh`, and `shellcheck -x` on the file |
+| Python | The test with the same name in `scripts/tests/`, and `scripts/tests/python-compat.sh /usr/bin/python3` |
+| A dashboard | `python3 dashboards/generate.py`, then commit the JSON too |
+| Documentation | `python3 -I scripts/tests/docs-check.py` |
+| A security measure | `scripts/tests/security-invariants.sh && scripts/tests/mutation-test.sh` |
+| Installation, Grafana or VictoriaMetrics settings | `(cd exporter && swift build -c release) && scripts/tests/e2e-stack.sh`, which starts the real programs |
+
+Before you push, run everything:
+
+```bash
+scripts/tests/local-ci.sh
+```
+
+It takes about 10 minutes. With `--quick`, it skips the end-to-end test.
+
+To see what the exporter measures, without a database:
+
+```bash
+cd exporter && swift build -c release && .build/release/barograph-exporter --once
+```
+
+## Try it for real
+
+`scripts/install.sh`, from your clone, replaces the barograph that runs on your Mac with your
+version. It keeps the data. To go back, run the same script from `main`.
+
+If you use the [root exporter](../use/root-exporter.md), also run its install command, each time:
+`install.sh` does not replace it.
+
+## Change a dashboard
+
+Try the change in Grafana first. Then write it in `dashboards/generate.py` and run it. Grafana
+loads the new files within 30 seconds, and **this overwrites what you changed in the browser**.
+
+## Change a security measure
+
+A *security measure* is a setting or a check that stops an attack. Examples: a Grafana option, a
+flag of VictoriaMetrics, a file permission.
+
+`security-invariants.sh` fails if a measure disappears. `mutation-test.sh` removes each measure
+in a copy, and fails if `security-invariants.sh` does not see it.
+
+| You want to | Do this in one commit |
+|---|---|
+| Add a measure | Add the measure, a check in `security-invariants.sh`, and a line in `mutation-test.sh` that removes it |
+| Remove or weaken one | Change the measure and its check. Give the reason in the commit message. |
+
+Then update the [threat model](../security/THREAT-MODEL.md).
+
+## The pre-commit hook
+
+The hook does the security checks before each commit. It runs a copy of `main`'s version from
+`.git/barograph-hooks`. It never runs the files that you commit: a branch from another person
+could then run any code on your Mac.
+
+So:
+
+- Install it only with [the command in CONTRIBUTING.md](../../CONTRIBUTING.md#set-up), and run
+  that command again when the hook changes on `main`.
+- Never run `install-hooks.sh` from your working tree.
+- Never point `core.hooksPath` at `.githooks`.
+- Keep `refs/heads/main` in the command. The short name `main` could also be a tag from another
+  repository.
+
+## What CI does
+
+| Check | When |
+|---|---|
+| Security invariants, mutation test, script and Python tests | Every pull request |
+| Lint, dashboards, documentation, licenses | Every pull request |
+| Workflow security (zizmor), secrets (TruffleHog), code (Semgrep) | Every pull request |
+| CodeQL | Every pull request and each week, through GitHub's default setup. It is a setting on GitHub, not a workflow in this repository. |
+| Build, unit tests and end-to-end test on macOS | Pull requests that change what runs on a Mac |
+| OpenSSF Scorecard | Each week, and on `main` |
+
+## Look for new security problems
+
+These checks stop old problems from coming back, and find known patterns. They do not find a bad
+design. Before a release, also do a review that reasons about the code, for example with
+`/security-review` in Claude Code. Fix each finding as a new measure.
