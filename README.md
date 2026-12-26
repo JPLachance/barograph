@@ -1,8 +1,8 @@
-# barograph
+# barograph: a Mac system monitor with history
 
-**A flight recorder for your Mac.** barograph records what every app does with your
-CPU, memory, disk, GPU and battery. It keeps 30 days of history on your Mac and shows
-it in dashboards.
+**A flight recorder for your Mac.** barograph is a free, open-source system monitor for
+macOS that remembers. Every 10 seconds, it records how much CPU, memory, disk and energy each
+app uses. It keeps 30 days of history on your Mac and shows it in Grafana dashboards.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![macOS 13+](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)
@@ -15,13 +15,17 @@ it in dashboards.
 
 Activity Monitor shows you *now*. barograph answers questions about the past:
 
-- What made the fans spin up at 3:14 pm on Tuesday?
+- Why was my Mac slow, hot or loud at 3:14 pm on Tuesday?
 - Which app used more and more memory all week?
 - What drained the battery overnight?
-- Where did my [Claude Code](docs/use/claude-code.md) tokens go?
+- Where did my [Claude Code tokens](docs/use/claude-code.md) go, and what did they cost?
 
-You can read the answers in the dashboards, or
+You can [find the answers in the dashboards](docs/use/find-the-cause.md), or
 [ask an AI agent](docs/use/ask-an-agent.md) on your Mac to find them.
+
+**Is it the right tool for you?** For live values in the menu bar, fan control or alerts, other
+tools are better. [Compare barograph with Activity Monitor, Stats, iStat Menus and
+others](docs/explain/compare.md).
 
 ## Install
 
@@ -56,6 +60,7 @@ each time you log in.
 
 | I want to… | Read |
 |---|---|
+| Know why my Mac was slow, hot or low on battery | [Find the cause](docs/use/find-the-cause.md) |
 | Understand the charts | [Read the dashboards](docs/use/read-dashboards.md) |
 | See system processes, and CPU and GPU power | [Record every process](docs/use/root-exporter.md) |
 | Know where my Claude Code tokens go | [Record Claude Code usage](docs/use/claude-code.md) |

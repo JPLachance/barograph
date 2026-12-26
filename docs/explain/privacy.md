@@ -27,9 +27,11 @@ and Grafana downloads one of its own plugins when it first starts.
 
 Two things that you start yourself send data to the company that runs the AI model:
 
-- An [AI agent](../use/ask-an-agent.md#privacy) sends what it reads when you ask it about your Mac.
-- `barograph claude tune trim --skill NAME --yes` sends some of your past prompts to Claude again,
-  to test a shorter [skill description](../use/claude-code-savings.md#shorten-a-skills-description).
+- An [AI agent](../use/ask-an-agent.md#privacy) sends what it reads when you ask it about your
+  Mac.
+- `barograph claude tune trim --skill NAME --yes` sends some of your past prompts to Claude
+  again, to test a shorter [skill
+  description](../use/claude-code-savings.md#shorten-a-skills-description).
 
 ## Who can see it
 

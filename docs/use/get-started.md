@@ -56,6 +56,7 @@ You have your first answer. The same method works for memory, disk and energy: e
 
 ## Next
 
+- [Find the cause](find-the-cause.md) of a slow or hot Mac, an empty battery or a memory leak.
 - [Read the dashboards](read-dashboards.md) tells you which values are a problem, and which only
   look like one.
 - By default, macOS lets barograph measure only your own processes. [Record every

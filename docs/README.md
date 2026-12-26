@@ -10,6 +10,7 @@ Each page helps you do one thing.
 | I want to… | Page |
 |---|---|
 | Install barograph and find my first answer | [First steps](use/get-started.md) |
+| Know why my Mac was slow, hot or low on battery | [Find the cause](use/find-the-cause.md) |
 | Understand what the charts tell me | [Read the dashboards](use/read-dashboards.md) |
 | Run barograph on a Mac with 16 GB of memory or less | [Use a small Mac](use/small-mac.md) |
 | See system processes, and CPU and GPU power | [Record every process](use/root-exporter.md) |
@@ -35,6 +36,7 @@ Each page helps you do one thing.
 | Page | Question it answers |
 |---|---|
 | [How it works](explain/how-it-works.md) | What are the parts, and what are the limits? |
+| [Comparison](explain/compare.md) | When is barograph better than Activity Monitor, Stats or iStat Menus, and when not? |
 | [What it costs](explain/costs.md) | How much CPU, memory, disk and battery does it use? |
 | [Privacy](explain/privacy.md) | What is recorded, and who can see it? |
 | [License audit](../sbom/LICENSE-AUDIT.md) | Can I use it on a company laptop? |

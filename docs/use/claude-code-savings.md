@@ -1,4 +1,4 @@
-# Reduce Claude Code usage
+# Use fewer Claude Code tokens
 
 barograph finds what you can change in your Claude Code setup, from your own sessions. First,
 [turn on the recording](claude-code.md).
@@ -89,8 +89,8 @@ barograph claude tune trim --skill NAME --yes
 
 **This uses tokens, and sends some of your past prompts to Claude again.** Claude writes the
 description. Then barograph replays the prompts, to check that the skill still starts when it
-should. It runs only if you save at least ten times
-what the check costs. You copy the result into the skill yourself.
+should. It runs only if you save at least ten times what the check costs. You copy the result
+into the skill yourself.
 
 ## See the context size while you work
 

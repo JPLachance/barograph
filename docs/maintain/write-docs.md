@@ -48,6 +48,25 @@ who learned English later can read every page.
 - Put the condition first: "If you use the root exporter, run…".
 - Remove each word that does not help the reader.
 
+## Help people find barograph
+
+Most people arrive from a search engine, GitHub's search or an AI assistant. They search for
+their problem, not for our name.
+
+- Write the title as the reader's problem or task, with the words that they use: "why your Mac
+  was slow".
+- Say what the page gives in the first two sentences. Search engines and AI assistants often
+  show only these.
+- Write "Mac" or "macOS" in the title or the first sentence of a page for users.
+- Describe each picture in its alternative text.
+- Make only claims that the reader can check. In the [comparison](../explain/compare.md), say
+  where another tool is better, and check each fact again when you change the page.
+- Do not repeat words only for a search engine.
+
+GitHub's search also uses the description and the topics of the repository. An administrator
+changes them on the repository's page, and the link preview (`docs/images/social-preview.png`)
+in *Settings*.
+
 ## Check your pages
 
 ```bash

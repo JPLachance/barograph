@@ -1,4 +1,4 @@
-# Ask an AI agent
+# Ask an AI agent about your Mac
 
 An AI agent that runs on your Mac, such as Claude Code, can read barograph's history and answer
 in plain words. For example:

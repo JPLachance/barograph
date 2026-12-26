@@ -43,8 +43,8 @@ Uninstalling also removes barograph's keys and skills from Claude Code. For your
 `--purge` deletes only folders that barograph created. If you moved your data to a folder that
 already existed, barograph tells you, and you delete it yourself.
 
-Homebrew's programs and the code stay. Remove them if you do not need them, but only after the root
-exporter is gone: its uninstaller is in this folder.
+Homebrew's programs and the code stay. Remove them if you do not need them, but only after the
+root exporter is gone: its uninstaller is in this folder.
 
 ```bash
 brew uninstall victoriametrics telegraf grafana

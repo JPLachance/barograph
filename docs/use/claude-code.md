@@ -1,4 +1,4 @@
-# Record Claude Code usage
+# See where your Claude Code tokens and money go
 
 If you use [Claude Code](https://code.claude.com), barograph can show where your tokens and
 money go: by project, session, model, tool and MCP server. This is off until you turn it on.
