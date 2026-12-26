@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""Tests for the skill's health report: the hours that it says were not recorded.
+"""Tests for the skill's health report: the hours that it says were not recorded, and
+what it says that barograph itself costs.
 
 Run: python3 -I scripts/tests/health-report-test.py
 """
 import os
+import re
 import sys
 import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True   # leave no __pycache__ in the checkout
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -64,6 +68,28 @@ class Unrecorded(unittest.TestCase):
         self.assertEqual(self.report((self.hour - 5 * HOUR + 2400, self.now)), [])
         self.assertEqual(self.report((self.now - 60, self.now)), [])
         self.assertEqual(self.report(), [])
+
+
+class OwnCost(unittest.TestCase):
+    def test_every_program_of_barograph_counts_and_no_other(self):
+        for app in ("barograph", "barograph-usage", "barograph-exporter", "victoria-metrics", "grafana", "telegraf"):
+            self.assertTrue(re.fullmatch(hr.BAROGRAPH_APPS, app), app)
+        self.assertFalse(re.fullmatch(hr.BAROGRAPH_APPS, "barograph-something-else"))
+
+    def test_memory_is_averaged_over_the_whole_period(self):
+        # Grafana used 400 MB in a quarter of 1,000 samples: 100 MB on average, not 400.
+        total = 'sum by (app) (sum_over_time(barograph_process_footprint_bytes{app=~"%s"}[24h]))' % hr.BAROGRAPH_APPS
+        samples = "scalar(count_over_time(barograph_memory_available_percent[24h]))"
+        answers = {"count(barograph_exporter_info)": [({}, 1.0)],
+                   "%s / %s" % (total, samples): [({"app": "grafana"}, 250 * 400e6 / 1000)]}
+        vm = mock.Mock(auth="Basic x")
+        vm.vector.side_effect = lambda q: answers.get(q, [])
+        vm.scalar.side_effect = lambda q: answers[q][0][1] if q in answers else None
+        vm.matrix.return_value = []
+        nowhere = {"var": Path("/nonexistent"), "logs": Path("/nonexistent"), "settings": {}, "port": "18428"}
+        with mock.patch.object(hr, "VM", return_value=vm), mock.patch.object(hr, "locate", return_value=nowhere):
+            cost = hr.build(24)["barograph_cost"]
+        self.assertEqual(cost["memory_mb_avg_by_app"], [{"name": "grafana", "value": 100.0}])
 
 
 if __name__ == "__main__":
