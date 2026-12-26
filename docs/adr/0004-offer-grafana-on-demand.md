@@ -1,4 +1,4 @@
-# 5. Offer Grafana on demand
+# 4. Offer Grafana on demand
 
 - **Status:** Accepted
 - **Date:** 2026-12-06

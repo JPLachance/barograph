@@ -1,4 +1,4 @@
-# 4. Make root optional
+# 3. Make root optional
 
 - **Status:** Accepted
 - **Date:** 2026-12-06

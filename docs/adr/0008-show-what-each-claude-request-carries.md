@@ -1,4 +1,4 @@
-# 10. Show what each Claude request carries
+# 8. Show what each Claude request carries
 
 - **Status:** Accepted
 - **Date:** 2026-12-20

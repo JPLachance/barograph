@@ -78,8 +78,14 @@ class DocsCheck(unittest.TestCase):
         self.assertIn("missing metric swap_in_use_bytes", problems)
         self.assertIn("unknown metric swap_used_bytes", problems)
 
+    def test_agents_file_too_long(self):
+        self.assertIn("AGENTS.md: ", self.problems_after("AGENTS.md", "## Always", "## Always" + " more" * 800))
+
+    def test_agents_page_without_a_route(self):
+        self.assertIn("no link to .agents/ship.md", self.problems_after("AGENTS.md", "(.agents/ship.md)", "(README.md)"))
+
     def test_decision_status_differs_from_the_index(self):
-        record = "docs/adr/0002-combine-proven-tools-with-a-native-exporter.md"
+        record = "docs/adr/0001-combine-proven-tools-with-a-native-exporter.md"
         self.assertIn("in the index", self.problems_after(record, "Accepted", "Proposed"))
         self.assertIn("no valid status", self.problems_after(record, "Accepted", "Maybe"))
 

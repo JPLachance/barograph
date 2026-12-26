@@ -1,4 +1,4 @@
-# 3. Keep everything on this Mac
+# 2. Keep everything on this Mac
 
 - **Status:** Accepted
 - **Date:** 2026-12-06

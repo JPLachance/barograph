@@ -44,7 +44,7 @@ expect_ini() {   # <file> <section> <key> <value> <why>
 # Before anything is read: a link in place of a file (to /dev/zero, a FIFO, a
 # terminal) hangs the checks, or makes them read something that is not committed.
 # Only what the checks read: other worktrees and ignored folders may hold links.
-special="$(find .githooks .github .gitignore .coderabbit.yaml ./*.md config dashboards docs exporter scripts skills -name .build -prune -o ! -type f ! -type d -print 2>/dev/null)"
+special="$(find .agents .githooks .github .gitignore .coderabbit.yaml ./*.md config dashboards docs exporter scripts skills -name .build -prune -o ! -type f ! -type d -print 2>/dev/null)"
 if [[ -n "$special" ]]; then bad "links or special files in the repository: $special"; exit 1; fi
 skill=.claude/skills/barograph-health
 [[ ! -L $skill || "$(readlink $skill)" == ../../skills/barograph-health ]] || bad "$skill: links outside the repository's skill"
@@ -172,7 +172,7 @@ require scripts/install-hooks.sh 'git show "$spec$f"' "the hook is installed fro
 require scripts/install-hooks.sh 'git show-ref --verify --quiet "refs/heads/$branch"; then src="refs/heads/$branch"' "a fetched tag named main replaces the hook (code execution on commit)"
 require scripts/install-hooks.sh 'src=refs/remotes/origin/main' "a fetched tag named origin/main replaces the hook (code execution on commit)"
 require scripts/install-hooks.sh '! "$src" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$' "a fetched tag named like a short SHA or main~1's base replaces the hook"
-for f in AGENTS.md CONTRIBUTING.md .githooks/pre-commit; do
+for f in CONTRIBUTING.md .githooks/pre-commit; do
   require "$f" 'git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh | bash -s' "the documented setup runs the branch's installer, before anything is checked"
 done
 # Any page may show the setup, so no page may show an unsafe one (docs/security names these on purpose).

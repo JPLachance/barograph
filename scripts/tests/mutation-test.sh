@@ -189,7 +189,7 @@ mutations=(
   # A fetched tag named main must not replace the installer or what it installs.
   "CONTRIBUTING.md|s|git show refs/heads/main:|git show main:|"
   "CONTRIBUTING.md|s|git show-ref --verify -q refs/heads/main && ||"
-  "AGENTS.md|s|git show refs/heads/main:|git show main:|"
+  "AGENTS.md|s|dashboards/generate.py|git show main:scripts/install-hooks.sh|"
   "scripts/install-hooks.sh|s|then src=\"refs/heads/\$branch\"|then src=\"\$branch\"|"
   "scripts/install-hooks.sh|s|src=refs/remotes/origin/main|src=origin/main|"
   ".githooks/pre-commit|/-z \"\$links\"/d"

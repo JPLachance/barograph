@@ -67,14 +67,40 @@ GitHub's search also uses the description and the topics of the repository. An a
 changes them on the repository's page, and the link preview (`docs/images/social-preview.png`)
 in *Settings*.
 
+## Write for AI agents
+
+An agent reads `AGENTS.md` in each task, and pays for each word again and again. A long file costs
+more, and the agent then misses more of its rules. So we send the agent to the correct page, and it
+reads only that page.
+
+| Put it in… | If |
+|---|---|
+| `AGENTS.md`, *Always* | Every task needs it, and an agent cannot see it in the code |
+| `docs/maintain/` | Some tasks need it, and a person who changes barograph needs it too |
+| `.agents/` | Some tasks need it, but only an agent |
+| `skills/` | It helps a user of barograph, not a person who changes it |
+
+- Add a row to the table in `AGENTS.md` for each new page. Start the row with what the agent is
+  about to do, because an agent selects a page by its task.
+- Give the command or the rule. Do not describe the repository: an agent can list the files.
+- Do not write a rule that a check already enforces, unless the agent loses time without it.
+- `AGENTS.md` has a limit of 4,000 characters. `docs-check.py` enforces it.
+
+`CLAUDE.md` only imports `AGENTS.md`, so that all agents read the same text. We do not use an
+`AGENTS.md` in each folder: some agents read only the ones above the folder where they start.
+
+These rules come from [a study of these files](https://arxiv.org/abs/2602.11988), [Claude Code's
+documentation](https://code.claude.com/docs/en/memory) and [Vercel's
+tests](https://vercel.com/blog/agents-md-outperforms-skills-in-our-agent-evals).
+
 ## Check your pages
 
 ```bash
 python3 -I scripts/tests/docs-check.py
 ```
 
-This finds broken links, pages that are not in the index, and commands, settings and metrics
-that the reference pages do not list. CI runs it too.
+This finds broken links, pages that are not in the index, a too long `AGENTS.md`, and commands,
+settings and metrics that the reference pages do not list. CI runs it too.
 
 ## Update the pictures
 

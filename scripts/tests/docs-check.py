@@ -5,6 +5,7 @@
   - Every page under docs/ can be reached from docs/README.md.
   - The reference pages list exactly the commands, settings and exporter metrics
     that the code has.
+  - AGENTS.md, which every AI session loads, stays short and links every .agents/ page.
   - Every decision record has a valid status and a matching row in the index.
 
 Standard library only; reads files, writes nothing.
@@ -16,6 +17,7 @@ from pathlib import Path
 
 LINK = re.compile(r"\]\(<?([^)\s>]+)>?\)")
 FENCE = re.compile(r"^ *(```|~~~).*?^ *\1[ \t]*$", re.M | re.S)
+MAX_AGENTS_CHARACTERS = 4000
 STATUS = re.compile(r"^- \*\*Status:\*\* (Accepted|Proposed|Superseded)\b", re.M)
 # Not part of the repository: build output, and the reports of local security scans.
 SKIPPED_FOLDERS = re.compile(r"\.build|\.git|\.claude-security|CLAUDE-SECURITY-.*")
@@ -120,6 +122,17 @@ def check_metrics(root):
     return compare(page, "metric", names, set(re.findall(r"^\| `barograph_([a-z_]+)` \|", text, flags=re.M)))
 
 
+def check_agents(root, graph):
+    main = root / "AGENTS.md"
+    size = len(main.read_text(encoding="utf-8"))
+    problems = ["AGENTS.md: no link to %s" % page.relative_to(root)
+                for page in sorted(graph) if root / ".agents" in page.parents and page not in graph[main]]
+    if size > MAX_AGENTS_CHARACTERS:
+        problems.append("AGENTS.md: %d characters, the maximum is %d; move details to a page that it links to"
+                        % (size, MAX_AGENTS_CHARACTERS))
+    return problems
+
+
 def check_decisions(root):
     folder, problems = root / "docs/adr", []
     index = (folder / "README.md").read_text(encoding="utf-8")
@@ -139,7 +152,7 @@ def check_decisions(root):
 
 def check(root):
     problems, graph = check_links(root)
-    return (problems + check_reachable(root, graph) + check_commands(root)
+    return (problems + check_reachable(root, graph) + check_agents(root, graph) + check_commands(root)
             + check_settings(root) + check_metrics(root) + check_decisions(root))
 
 

@@ -22,7 +22,7 @@ holds up to one month more than the 30 days that you keep. Plan for 2 to 4 GB.
 estimate.
 
 **The [menu bar view](../use/menu-bar.md)** is off by default. With two metrics, it adds about 0.3%
-of one core and 14 MB of memory.
+of one core, 14 MB of memory and less than one wakeup per second.
 
 ## Make it lighter
 

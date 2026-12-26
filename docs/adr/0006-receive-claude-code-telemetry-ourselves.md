@@ -1,4 +1,4 @@
-# 8. Receive Claude Code's telemetry ourselves
+# 6. Receive Claude Code's telemetry ourselves
 
 - **Status:** Accepted
 - **Date:** 2026-12-19

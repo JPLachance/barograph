@@ -1,4 +1,4 @@
-# 2. Combine proven tools with a native exporter
+# 1. Combine proven tools with a native exporter
 
 - **Status:** Accepted
 - **Date:** 2026-12-06

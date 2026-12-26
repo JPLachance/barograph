@@ -50,6 +50,7 @@ Start with [CONTRIBUTING.md](../CONTRIBUTING.md) for the rules and the setup.
 |---|---|
 | Find my way in the code | [Architecture](maintain/architecture.md) |
 | Build, test and change something | [Develop](maintain/develop.md) |
+| Change how Claude Code usage works | [Claude Code usage](maintain/claude-code-usage.md) |
 | Publish a version | [Release](maintain/release.md) |
 | Change the documentation | [Write documentation](maintain/write-docs.md) |
 | Know why it is built this way | [Decision records](adr/README.md) |

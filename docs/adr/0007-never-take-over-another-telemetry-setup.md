@@ -1,4 +1,4 @@
-# 9. Never take over another telemetry setup
+# 7. Never take over another telemetry setup
 
 - **Status:** Accepted
 - **Date:** 2026-12-19

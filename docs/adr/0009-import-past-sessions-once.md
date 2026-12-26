@@ -1,4 +1,4 @@
-# 11. Import past sessions once
+# 9. Import past sessions once
 
 - **Status:** Accepted
 - **Date:** 2026-12-20

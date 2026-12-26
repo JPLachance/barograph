@@ -60,23 +60,16 @@ too.
 
 ## What must always be true
 
-Each rule has the decision that explains it.
+Some rules link to the decision that explains them.
 
-- **Every service listens only on `127.0.0.1`.** [ADR
-  3](../adr/0003-keep-everything-on-this-mac.md)
+- **Every service listens only on `127.0.0.1`.** [Why](../adr/0002-keep-everything-on-this-mac.md)
 - **A password or key goes through a file.** It is never in a command's arguments or its output.
-  [ADR 3](../adr/0003-keep-everything-on-this-mac.md)
-- **Root never runs a file that the user can change.** [ADR
-  4](../adr/0004-make-root-optional.md)
+- **Root never runs a file that the user can change.** [Why](../adr/0003-make-root-optional.md)
 - **Our code has no third-party dependencies.** This applies to the Swift programs, the
-  skills' scripts and `claude_settings.py`. [ADR
-  2](../adr/0002-combine-proven-tools-with-a-native-exporter.md)
-- **Each security measure has a test that fails without it.** [ADR
-  6](../adr/0006-guard-each-security-measure-with-a-test.md)
-- **barograph never changes telemetry that another tool configured.** [ADR
-  9](../adr/0009-never-take-over-another-telemetry-setup.md)
-- **Each request to Claude is counted once,** also after a restart or an import. [ADR
-  11](../adr/0011-import-past-sessions-once.md)
+  skills' scripts and `claude_settings.py`. [Why](../adr/0001-combine-proven-tools-with-a-native-exporter.md)
+- **Each security measure has a test that fails without it.** [How](develop.md#change-a-security-measure)
+- **barograph never changes telemetry that another tool configured.** [Why](../adr/0007-never-take-over-another-telemetry-setup.md)
+- **Each request to Claude is counted once,** also after a restart or an import. [Why](../adr/0009-import-past-sessions-once.md)
 - **The number of series has a limit.** Any account can choose a process name, so names must not
   fill the database.
 

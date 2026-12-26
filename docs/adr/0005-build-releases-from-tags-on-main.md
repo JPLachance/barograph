@@ -1,4 +1,4 @@
-# 7. Build releases from tags on main
+# 5. Build releases from tags on main
 
 - **Status:** Accepted
 - **Date:** 2026-12-19
