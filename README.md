@@ -392,6 +392,8 @@ means no recent data and `⚠` a failure, which the menu explains. Values are as
 sampling interval, so they lag by up to about 15 seconds with the default one. macOS hides
 an item that is too wide, so metrics that don't fit are only in the menu (`…`).
 
+With two metrics, it uses about 0.3% of one core and 14 MB of memory.
+
 Nothing in the menu bar? macOS 26 and later ask you to allow each app under
 **System Settings → Menu Bar**.
 
