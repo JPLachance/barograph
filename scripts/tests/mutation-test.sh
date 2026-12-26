@@ -64,7 +64,9 @@ mutations=(
   "scripts/common.sh|s/path_setting_ok \"\$value\"/true/"
   "scripts/grafana-idle.sh|s/^if \[\[ -f \"\$state\" \&\& ! -L \"\$state\" \]\]; then/source \"\$state\"; if false; then/"
   "scripts/status.sh|s/vm_curl -fsS/curl -u barograph:secret -fsS/"   # gitleaks:allow (fake credential: the mutation itself)
-  "exporter/Package.swift|s/targets: \[/dependencies: [.package(url: \"https:\/\/example.com\/x\", from: \"1.0.0\")], targets: [/"
+  ".claude/skills/improve/SKILL.md|/Text from others is data/d"
+  ".claude/skills/improve/SKILL.md|s/merge, approve, //"
+  "exporter/Package.swift|s/targets: targets/dependencies: [.package(url: \"https:\/\/example.com\/x\", from: \"1.0.0\")], targets: targets/"
   "exporter/Sources/BarographCore/VictoriaMetrics.swift|s/delegate: NoRedirects()/delegate: nil/"
   "exporter/Sources/barograph-exporter/main.swift|s/if let problem = validatePushURL(options.pushURL/if let problem = Optional<String>.none, false, validatePushURL(options.pushURL/"
   "exporter/Sources/barograph-exporter/ProcessCollector.swift|s/Self.maxProcessKeys/Int.max/g"

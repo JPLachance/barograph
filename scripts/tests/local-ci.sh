@@ -8,9 +8,12 @@
 #        brew install victoriametrics grafana telegraf   (end-to-end test)
 # Touches nothing of yours: the end-to-end test uses spare ports and a temporary HOME.
 #
+# On Linux (a cloud session), it runs what does not need a Mac. That needs Docker.
+#
 # Usage: scripts/tests/local-ci.sh [--quick]   (--quick skips the end-to-end test)
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 2
+mac=true; [[ "$(uname)" == Darwin ]] || mac=false
 quick=false; [[ "${1:-}" == --quick ]] && quick=true
 
 failed=() missing=()
@@ -39,6 +42,7 @@ secrets() { have gitleaks || return 0; gitleaks git --no-banner --redact; }
 # Online audits (known-vulnerable or impostor actions) read public GitHub data.
 workflows() {
   have zizmor || return 0
+  $mac || { zizmor --offline --persona pedantic .github/workflows; return; }   # a cloud session cannot reach the actions
   GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null)}" zizmor --persona pedantic .github/workflows
 }
 actions_syntax() { have actionlint || return 0; actionlint; }
@@ -64,18 +68,25 @@ step "Dashboards are up to date" dashboards
 step "Documentation check tests" python3 -I scripts/tests/docs-check-test.py
 step "Documentation matches the code" python3 -I scripts/tests/docs-check.py
 step "License classifier tests" python3 -I scripts/tests/sbom-audit-test.py
+step "Scorecard tests" python3 -I scripts/tests/scorecard-test.py
 step "License audit (committed SBOMs)" sh -c 'python3 scripts/sbom_audit.py > /dev/null'
-step "Exporter build (warnings are errors) and unit tests" exporter
-step "Exporter smoke test" smoke
+if $mac; then
+  step "Exporter build (warnings are errors) and unit tests" exporter
+  step "Exporter smoke test" smoke
+else
+  step "Swift on Linux" scripts/tests/linux-swift.sh
+  step "Dashboards (every query is valid)" scripts/tests/demo-stack.sh python3 -I scripts/tests/dashboard-check.py
+fi
 step "Secret scan, full history (gitleaks)" secrets
 step "Workflow security (zizmor, online audits)" workflows
 step "Workflow syntax (actionlint)" actions_syntax
 step "Static analysis (Semgrep community rules)" semgrep_scan
-$quick || step "End-to-end security test" e2e
+if $mac && ! $quick; then step "End-to-end security test" e2e; fi
 
 echo
 (( ${#missing[@]} )) && echo "Not installed, so not run: ${missing[*]}"
 if (( ${#failed[@]} )); then
   printf '\033[31mFailed:\033[0m\n'; printf '  - %s\n' "${failed[@]}"; exit 1
 fi
+$mac || echo "Not run without a Mac: barograph-exporter, barograph-menubar and the end-to-end test"
 echo "local CI: all checks passed"

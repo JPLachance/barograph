@@ -22,6 +22,7 @@ for path in sys.argv[1:]:
 "$py" -I scripts/tests/claude-statusline-test.py
 "$py" -I scripts/tests/sbom-audit-test.py
 "$py" -I scripts/tests/docs-check-test.py
+"$py" -I scripts/tests/scorecard-test.py
 "$py" dashboards/generate.py > /dev/null
 git diff --exit-code dashboards/
 echo "python compatibility: all passed under $("$py" --version 2>&1)"

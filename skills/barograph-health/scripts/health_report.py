@@ -427,7 +427,8 @@ def main():
     a = p.parse_args()
     if not 1 <= a.hours <= 24 * 400:
         p.error("--hours must be between 1 and 9600")
-    if sys.platform != "darwin":
+    # Elsewhere, only next to a test's made-up data (scripts/tests/demo-stack.sh).
+    if sys.platform != "darwin" and not (locate()["var"] / "secrets/vm.netrc").is_file():
         p.error("barograph runs on macOS; run this on the Mac that records the metrics")
     rep = build(a.hours)
     print(json.dumps(rep, indent=1, default=str) if a.json else to_markdown(rep))

@@ -13,7 +13,9 @@ home folder.
 | Swift | `cd exporter && swift build -c release -Xswiftc -warnings-as-errors && swift test` |
 | A shell script | `scripts/tests/common-test.sh`, and `shellcheck -x` on the file |
 | Python | The test with the same name in `scripts/tests/`, and `scripts/tests/python-compat.sh /usr/bin/python3` |
+| Swift, without a Mac | `scripts/tests/linux-swift.sh`. It leaves out the exporter and the menu bar view. |
 | A dashboard | `python3 dashboards/generate.py`, then commit the JSON too |
+| A dashboard's queries, on Linux | `scripts/tests/demo-stack.sh python3 -I scripts/tests/dashboard-check.py` |
 | Documentation | `python3 -I scripts/tests/docs-check.py` |
 | A security measure | `scripts/tests/security-invariants.sh && scripts/tests/mutation-test.sh` |
 | Installation, Grafana or VictoriaMetrics settings | `(cd exporter && swift build -c release) && scripts/tests/e2e-stack.sh`, which starts the real programs |
@@ -24,13 +26,20 @@ Before you push, run everything:
 scripts/tests/local-ci.sh
 ```
 
-It takes about 10 minutes. With `--quick`, it skips the end-to-end test.
+It takes about 10 minutes. With `--quick`, it skips the end-to-end test. On Linux with Docker, it runs
+all that does not need a Mac.
 
 To see what the exporter measures, without a database:
 
 ```bash
 cd exporter && swift build -c release && .build/release/barograph-exporter --once
 ```
+
+## See it with made-up data
+
+On Linux with Docker, `scripts/tests/demo-stack.sh COMMAND` starts barograph's dashboards with made-up data,
+runs your command, then deletes everything. With `bash` as the command, you can look around: `$BAROGRAPH_URL` is
+the address of the dashboards.
 
 ## Try it for real
 
@@ -83,6 +92,7 @@ So:
 | Lint, dashboards, documentation, licenses | Every pull request |
 | Workflow security (zizmor), secrets (TruffleHog), code (Semgrep) | Every pull request |
 | CodeQL | Every pull request and each week, through GitHub's default setup. It is a setting on GitHub, not a workflow in this repository. |
+| Swift that does not need a Mac, and the dashboards' queries, on Linux | Every pull request |
 | Build, unit tests and end-to-end test on macOS | Pull requests that change what runs on a Mac |
 | OpenSSF Scorecard | Each week, and on `main` |
 
