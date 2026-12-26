@@ -2,7 +2,8 @@
 # Installs and starts the barograph stack as per-user launchd agents:
 #   VictoriaMetrics (storage), Telegraf (system metrics),
 #   barograph-exporter (macOS + per-process metrics), Grafana (UI), and
-#   barograph-usage (Claude Code usage, off until `barograph claude enable`).
+#   barograph-usage (Claude Code usage, off until `barograph claude enable`), and
+#   barograph-menubar (metrics in the menu bar, off until BAROGRAPH_MENUBAR=on).
 # Safe to re-run: it rebuilds, rewrites the agents and restarts them.
 set -euo pipefail
 # shellcheck source=common.sh
@@ -21,7 +22,7 @@ for formula in victoriametrics telegraf grafana; do
   brew list --formula "$formula" >/dev/null 2>&1 || brew install "$formula"
 done
 
-say "Building barograph-exporter and barograph-usage"
+say "Building barograph-exporter, barograph-usage and barograph-menubar"
 (cd "$BAROGRAPH_HOME/exporter" && swift build -c release 2>&1 | grep -Ev 'ld: warning: search path' | tail -3)
 
 # From here on, everything barograph writes (metrics, secrets, plists, logs) is
@@ -61,6 +62,7 @@ BAROGRAPH_RETENTION=$BAROGRAPH_RETENTION
 BAROGRAPH_INTERVAL=$BAROGRAPH_INTERVAL
 BAROGRAPH_GRAFANA_MODE=$BAROGRAPH_GRAFANA_MODE
 BAROGRAPH_GRAFANA_IDLE_MINUTES=$BAROGRAPH_GRAFANA_IDLE_MINUTES
+BAROGRAPH_MENUBAR=$BAROGRAPH_MENUBAR
 BAROGRAPH_OTLP_PORT=$BAROGRAPH_OTLP_PORT
 BAROGRAPH_CLAUDE_DIR=$BAROGRAPH_CLAUDE_DIR
 EOF
@@ -68,6 +70,7 @@ EOF
 # write_plist <service> <log-name> <program> [args...]; environment comes from ENV_PAIRS.
 # Optional per-call settings (reset after each call):
 #   PLIST_ON_DEMAND=1       not started at login, not restarted when it exits
+#   PLIST_QUITTABLE=1       started at login, restarted after a crash but not after a clean exit
 #   PLIST_START_INTERVAL=N  run every N seconds (a periodic job, not a daemon)
 #   PLIST_VM_PASSWORD=1     pass the VictoriaMetrics password in the environment
 #                           (for Telegraf and Grafana, which cannot read it from a file)
@@ -113,7 +116,11 @@ write_plist() {
       echo '  <key>KeepAlive</key><false/>'
     else
       echo '  <key>RunAtLoad</key><true/>'
-      echo '  <key>KeepAlive</key><true/>'
+      if [[ -n "${PLIST_QUITTABLE:-}" ]]; then
+        echo '  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>'
+      else
+        echo '  <key>KeepAlive</key><true/>'
+      fi
       echo '  <key>ThrottleInterval</key><integer>10</integer>'
     fi
     echo "  <key>StandardOutPath</key><string>$(xml_escape "$BAROGRAPH_LOGS/$logname.log")</string>"
@@ -125,7 +132,7 @@ write_plist() {
   chmod 600 "$path"
   drop_acls "$path"
   plutil -lint -s "$path" || die "generated an invalid plist: $path"
-  PLIST_ON_DEMAND="" PLIST_START_INTERVAL="" PLIST_VM_PASSWORD="" PLIST_GRAFANA_METRICS=""
+  PLIST_ON_DEMAND="" PLIST_QUITTABLE="" PLIST_START_INTERVAL="" PLIST_VM_PASSWORD="" PLIST_GRAFANA_METRICS=""
 }
 
 ENV_PAIRS=(
@@ -225,6 +232,34 @@ case "$claude_source" in
   *) launchctl bootout "gui/$(id -u)/$LABEL_PREFIX.usage" 2>/dev/null || true ;;
 esac
 
+# The menu bar view: an app bundle, so that macOS can name it in System Settings >
+# Menu Bar. Built and signed on this Mac, like the other programs.
+menubar_app="$BAROGRAPH_VAR/bin/barograph.app"
+launchctl bootout "gui/$(id -u)/$LABEL_PREFIX.menubar" 2>/dev/null || true
+rm -rf "$menubar_app"
+if [[ "$BAROGRAPH_MENUBAR" == on ]]; then
+  mkdir -p "$menubar_app/Contents/MacOS"
+  install -m 0600 "$BAROGRAPH_HOME/config/menubar/Info.plist" "$menubar_app/Contents/Info.plist"
+  install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-menubar" "$menubar_app/Contents/MacOS/barograph-menubar"
+  problem="$(codesign --force --sign - "$menubar_app" 2>&1)" ||
+    { warn "the menu bar view is left out, it could not be signed: $problem"; rm -rf "$menubar_app"; }
+fi
+menubar_line="off  (turn it on: BAROGRAPH_MENUBAR=on barograph install)"
+if [[ -d "$menubar_app" ]]; then
+  menubar_line="on"
+  PLIST_QUITTABLE=1
+  write_plist menubar menubar \
+    "$menubar_app/Contents/MacOS/barograph-menubar" \
+    --items-file "$BAROGRAPH_VAR/menubar.json" \
+    --password-file "$VM_PASSWORD_FILE" \
+    --port "$BAROGRAPH_VM_PORT" \
+    --interval "$BAROGRAPH_INTERVAL" \
+    --barograph "$BAROGRAPH_HOME/scripts/barograph"
+  SERVICES+=(menubar)
+else
+  rm -f "$AGENTS_DIR/$LABEL_PREFIX.menubar.plist"
+fi
+
 say "(Re)starting services"
 domain="gui/$(id -u)"
 for s in "${SERVICES[@]}"; do
@@ -307,6 +342,7 @@ VictoriaMetrics:  127.0.0.1:$BAROGRAPH_VM_PORT  (password protected; query it in
 Data:             $BAROGRAPH_VAR  (retention $BAROGRAPH_RETENTION)
 Logs:             $BAROGRAPH_LOGS
 Claude Code:      $claude_line
+Menu bar:         $menubar_line
 
 EOF
 if [[ ! -f "$ROOT_EXPORTER_PLIST" ]]; then
