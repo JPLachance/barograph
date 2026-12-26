@@ -25,18 +25,21 @@ Read the page for your task, and only that page.
 |---|---|
 | Answer a question about a Mac's health, barograph's cost or Claude Code usage | [barograph-health](skills/barograph-health/SKILL.md) |
 | Advise how to use fewer Claude tokens | [barograph-optimize](skills/barograph-optimize/SKILL.md) |
+| Decide what to build, or between two solutions | [Product](docs/maintain/product.md) |
 | Look for the file to change | [Architecture](docs/maintain/architecture.md) |
 | Run a test | [Test your change](docs/maintain/develop.md#test-your-change) |
+| Prove that a change works, also without a Mac | [verify](.claude/skills/verify/SKILL.md) |
 | Add state: a file, a field, a limit, a process or a retry | [Design first](.agents/design.md) |
 | Add, change or remove a security measure | [Change a security measure](docs/maintain/develop.md#change-a-security-measure) |
 | Change `barograph claude`, `barograph-usage` or a skill | [Claude Code usage](docs/maintain/claude-code-usage.md) |
 | Change something that a decision record explains | [Decision records](docs/adr/README.md) |
 | Write or change a page, or this file | [Write documentation](docs/maintain/write-docs.md) |
 | Push, open a pull request or answer a review | [Ship a change](.agents/ship.md) |
+| Do upkeep, or a scheduled improvement task | [improve](.claude/skills/improve/SKILL.md) |
 | Publish a version | [Release](docs/maintain/release.md) |
 
 ## Done means
 
-1. The tests for the part that you changed pass, and a new behavior has a test.
+1. You ran what you changed and looked at the result. A new behavior has a test, and the tests pass.
 2. Each page that your change made wrong is correct.
 3. `CHANGELOG.md` has a line under `Unreleased`, if a user would notice the change.

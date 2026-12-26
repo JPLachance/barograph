@@ -13,15 +13,7 @@ for path in sys.argv[1:]:
     with open(path, encoding="utf-8") as f:
         compile(f.read(), path, "exec")
 '
-"$py" -I scripts/tests/claude-settings-test.py
-"$py" -I scripts/tests/claude-report-test.py
-"$py" -I scripts/tests/claude-tune-test.py
-"$py" -I scripts/tests/claude-tune-apply-test.py
-"$py" -I scripts/tests/claude-optimize-test.py
-"$py" -I scripts/tests/claude-tune-trim-test.py
-"$py" -I scripts/tests/claude-statusline-test.py
-"$py" -I scripts/tests/sbom-audit-test.py
-"$py" -I scripts/tests/docs-check-test.py
+for test in scripts/tests/*-test.py; do "$py" -I "$test"; done
 "$py" dashboards/generate.py > /dev/null
 git diff --exit-code dashboards/
 echo "python compatibility: all passed under $("$py" --version 2>&1)"

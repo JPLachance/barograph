@@ -21,7 +21,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-BAROGRAPH_APPS = "victoria-metrics|grafana|telegraf|barograph-exporter|powermetrics"
+# The menu bar view runs inside barograph.app, so its app is "barograph".
+BAROGRAPH_APPS = "victoria-metrics|grafana|telegraf|barograph-exporter|barograph-usage|barograph|powermetrics"
 FOLDED = "_other"  # the exporter folds processes beyond its cap into this key
 
 
@@ -317,13 +318,13 @@ def build(hours):
     ret = retention_days(loc["settings"].get("BAROGRAPH_RETENTION"))
     per_day = vm_mb / rec_days if vm_mb and rec_days >= 0.5 else None
     rep["barograph_cost"] = {
-        "cpu_pct_of_one_core_by_app": top(vm, "sum by (app) (sum_over_time(%s{%s}[%s])) / %s" % (pc, sel, W, n), 6),
-        "memory_mb_avg_by_app": top(vm, "sum by (app) (avg_over_time(%s{%s}[%s]))" % (fp, sel, W), 6, 1e-6),
+        "cpu_pct_of_one_core_by_app": top(vm, "sum by (app) (sum_over_time(%s{%s}[%s])) / %s" % (pc, sel, W, n), 8),
+        "memory_mb_avg_by_app": top(vm, "sum by (app) (sum_over_time(%s{%s}[%s])) / %s" % (fp, sel, W, n), 8, 1e-6),
         "memory_mb_peak_total": vm.scalar("max_over_time(sum(%s{%s})[%s:%s])/1e6" % (fp, sel, W, sub)),
         "disk_write_kb_per_s": vm.scalar("sum(sum_over_time(barograph_process_disk_write_bytes_per_second{%s}[%s])) / %s / 1e3"
                                          % (sel, W, n)),
         "wakeups_per_s_by_app": top(vm, "sum by (app) (sum_over_time(barograph_process_wakeups_per_second{%s}[%s])) / %s"
-                                    % (sel, W, n), 6),
+                                    % (sel, W, n), 8),
         "storage_mb": {"victoriametrics_data": vm_mb,
                        "victoriametrics_cache": du_mb(loc["var"] / "victoriametrics/cache"), "grafana": du_mb(loc["var"] / "grafana"), "logs": du_mb(loc["logs"])},
         "victoriametrics_mb_per_recorded_day": round(per_day, 1) if per_day else None,
@@ -427,7 +428,8 @@ def main():
     a = p.parse_args()
     if not 1 <= a.hours <= 24 * 400:
         p.error("--hours must be between 1 and 9600")
-    if sys.platform != "darwin":
+    # Elsewhere, only next to a test's made-up data (scripts/tests/demo-stack.sh).
+    if sys.platform != "darwin" and not (locate()["var"] / "secrets/vm.netrc").is_file():
         p.error("barograph runs on macOS; run this on the Mac that records the metrics")
     rep = build(a.hours)
     print(json.dumps(rep, indent=1, default=str) if a.json else to_markdown(rep))

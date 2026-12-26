@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Prints made-up metrics for the documentation's screenshots.
+"""Prints made-up metrics, for the documentation's screenshots and to test without a Mac.
 
-Six hours of an invented Mac, in the format VictoriaMetrics imports. No line
-comes from a real Mac. docs/maintain/write-docs.md says how to use it.
+A story of six hours on an invented Mac, in the format VictoriaMetrics imports. It
+repeats for a longer time, and goes on for one hour after the end, so that a test can
+last that long. No line comes from a real Mac. scripts/tests/demo-stack.sh shows it in
+barograph's dashboards.
 
-Usage: python3 -I docs/images/demo_data.py [END_UNIX_SECONDS]
+Usage: python3 -I docs/images/demo_data.py [END_UNIX_SECONDS [HOURS]]
 """
 import math
 import random
@@ -25,6 +27,12 @@ PROCESSES = {
     "Backup Tool": (0.5, 0.2 * GB, 0, 4),
     "WindowServer": (12, 0.7 * GB, 0, 110),
     "kernel_task": (8, 0.5 * GB, 0.3 * MB, 240),
+    # barograph itself, near the costs in docs/explain/costs.md
+    "grafana": (1.5, 190 * MB, 0.002 * MB, 180),
+    "victoria-metrics": (1, 260 * MB, 0.02 * MB, 60),
+    "telegraf": (0.4, 30 * MB, 0, 20),
+    "barograph-exporter": (0.4, 10 * MB, 0, 10),
+    "barograph": (0.2, 30 * MB, 0, 5),   # the menu bar view
 }
 
 
@@ -95,12 +103,18 @@ def sample(hour):
     yield "barograph_battery_power_watts", -watts if battery else 12 * (1 - hour / HOURS)
     yield "barograph_battery_charge_percent", 88 - 14 * hour if battery else min(100, 60 + 16 * (hour - 2))
     yield "barograph_power_adapter_connected", 0 if battery else 1
+    yield 'disk_used_percent{path="/System/Volumes/Data"}', 71
+    yield 'disk_free{path="/System/Volumes/Data"}', 290 * 1e9
+    yield 'barograph_exporter_info{version="0.0.0-demo"}', 1
+    yield "barograph_exporter_collect_seconds", 0.02 * noise(0.1)
+    yield "barograph_exporter_running_as_root", 1
 
 
 def main():
     end = int(float(sys.argv[1]) if len(sys.argv) > 1 else time.time())
-    for t in range(end - HOURS * 3600, end + 1, STEP):
-        hour = (t - end) / 3600 + HOURS
+    total = int(sys.argv[2]) if len(sys.argv) > 2 else HOURS
+    for t in range(end - total * 3600, end + 3601, STEP):
+        hour = ((t - end) / 3600) % HOURS
         for metric, value in sample(hour):
             if math.isfinite(value):
                 print("%s %.4f %d" % (metric, value, t * 1000))

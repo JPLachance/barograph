@@ -30,10 +30,6 @@ jobs:
         run: scripts/tests/mutation-test.sh
       - name: Security helpers behave (validation, secrets, purge guard)
         run: scripts/tests/common-test.sh
-      - name: barograph claude never takes Claude Code's telemetry from another setup
-        run: python3 -I scripts/tests/claude-settings-test.py
-      - name: The Claude Code usage report's arithmetic and flags
-        run: python3 -I scripts/tests/claude-report-test.py
 
   lint:
     name: Lint (shellcheck, dashboards, licenses)
@@ -47,18 +43,39 @@ jobs:
           persist-credentials: false
       - name: Shellcheck (preinstalled on the runner)
         run: shellcheck -x scripts/*.sh scripts/barograph scripts/tests/*.sh .githooks/pre-commit
-      - name: Dashboards are up to date
-        run: |
-          python3 dashboards/generate.py
-          git diff --exit-code dashboards/
+      - name: Python tests, and dashboards are up to date (macOS repeats these with its older Python)
+        run: scripts/tests/python-compat.sh python3
       - name: Documentation matches the code
-        run: |
-          python3 -I scripts/tests/docs-check-test.py
-          python3 -I scripts/tests/docs-check.py
-      - name: License classifier tests (SPDX expressions)
-        run: python3 -I scripts/tests/sbom-audit-test.py
+        run: python3 -I scripts/tests/docs-check.py
       - name: License audit (committed SBOMs)
         run: python3 scripts/sbom_audit.py > /dev/null
+
+  linux-swift:
+    name: Swift on Linux (barograph-usage, metric items)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GitHub often has no free Mac. This finds most Swift problems without one.
+      - name: Build (warnings are errors) and unit tests
+        run: scripts/tests/linux-swift.sh
+
+  dashboards:
+    name: Dashboards (every query is valid)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: VictoriaMetrics accepts every query, with made-up data
+        run: scripts/tests/demo-stack.sh python3 -I scripts/tests/dashboard-check.py
 
   workflows:
     name: Workflow security (zizmor)

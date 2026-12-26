@@ -78,6 +78,7 @@ reads only that page.
 | `AGENTS.md`, *Always* | Every task needs it, and an agent cannot see it in the code |
 | `docs/maintain/` | Some tasks need it, and a person who changes barograph needs it too |
 | `.agents/` | Some tasks need it, but only an agent |
+| `.claude/skills/` | An agent does it from start to end, by its name: *verify*, *improve* |
 | `skills/` | It helps a user of barograph, not a person who changes it |
 
 - Add a row to the table in `AGENTS.md` for each new page. Start the row with what the agent is
@@ -107,15 +108,7 @@ settings and metrics that the reference pages do not list. CI runs it too.
 
 `docs/images/demo_data.py` writes six hours of made-up metrics.
 
-1. Start a VictoriaMetrics and a Grafana with no real data, in a new folder. Copy the commands
-   from `scripts/tests/e2e-stack.sh`. Do not run that script: it deletes everything when it ends.
-2. Send the made-up data to VictoriaMetrics. Replace `FOLDER` with the `BAROGRAPH_VAR` that you
-   used:
-
-   ```bash
-   python3 -I docs/images/demo_data.py |
-     curl --fail --noproxy '*' --netrc-file "FOLDER/secrets/vm.netrc" --data-binary @- http://127.0.0.1:28428/api/v1/import/prometheus
-   ```
-
+1. On Linux with Docker, run `scripts/tests/demo-stack.sh bash`. It starts the dashboards with this data.
+2. Open the address that `echo $BAROGRAPH_URL` shows.
 3. Take the pictures of *macOS Overview* and *macOS Process Explorer*, over the last six hours.
 4. Save them in `docs/images/`, with the same names.
