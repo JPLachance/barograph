@@ -47,9 +47,10 @@ account, first set `enabled: false` in `.coderabbit.yaml` on `main`.
    `.coderabbit.yaml` is V2, where the same keys sit one level higher). It applies to
    every repository of the account and can only withhold an approval, never give one.
    CodeRabbit puts it on top of any file, comment or description.
-4. **Confirm.** On an open pull request, comment `@coderabbitai configuration` and nothing
-   else. The lines below must name "Organization global overrides" as their source. In the
-   next review, "Run configuration" must say `Source mode: Default branch`.
+4. **Confirm.** On an open pull request that edits `.coderabbit.yaml`, comment
+   `@coderabbitai configuration` and nothing else. It must use the file from `main`, not
+   from the pull request, and name "Organization global overrides" as the source of the
+   lines below. Any other pull request looks right even while the switch in step 2 is on.
 5. **Turn approvals on.** Only then set `enabled: true` in `.coderabbit.yaml`, on `main`
    through a pull request, with the new checksum (`CR_SHA`) in
    `scripts/tests/security-invariants.sh`.
@@ -88,13 +89,14 @@ reviews:
             - sbom/reviewed.json
 ```
 
-If a review ever says `Source mode: Auto`, branches supply their own rules again, and
-turning approvals off on `main` doesn't reach them. In this order:
+If a review's `Source mode` is ever `Auto` or `Trusted PR override`, branches supply their
+own rules again, and turning approvals off on `main` doesn't reach them. In this order:
 
 1. Add `enabled: false` under `auto_approvals` in the global overrides. It stops new
    approvals everywhere.
 2. Dismiss the approvals CodeRabbit already gave on open pull requests.
-3. Repeat steps 2 and 4 above, then remove that line.
+3. Repeat steps 2 and 4 above for every repository on the account, since they share that
+   line, then remove it.
 
 ## Who can cost money
 
