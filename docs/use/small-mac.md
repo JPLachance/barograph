@@ -46,7 +46,7 @@ To use less disk space, also keep less history: add `BAROGRAPH_RETENTION=14d`.
 ## Check it after two days
 
 Open *macOS Overview* and look at *Memory pressure*. If it is yellow or red while
-`victoria-metrics` is near the top of *Top processes by memory*, please [open an
+`victoria-metrics` is near the top of *Top processes by memory (footprint)*, please [open an
 issue](https://github.com/JPLachance/barograph/issues). The database's memory limit is 512 MB on
 every Mac, and you cannot change it yet.
 

@@ -16,7 +16,7 @@ Then go to your problem below.
 ## My Mac was slow
 
 1. Look at *Memory pressure* in *System states*. If it shows *Warning* or *Critical*, memory was
-   short: *Top processes by memory* shows the largest apps.
+   short: *Top processes by memory (footprint)* shows the largest apps.
 2. If memory was normal, look at *Top processes by CPU*. The largest color is the app that used
    the CPU the most.
 3. If CPU use was low too, look at *Top processes by disk writes*.
