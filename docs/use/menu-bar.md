@@ -30,7 +30,8 @@ you see if your Mac works more than usual.
 | `…` | The other metrics do not fit. They are in the menu. |
 
 A value is usually up to two intervals old: 20 seconds by default. If the data stops, the last
-value stays for one minute, or for three intervals if that is longer. Then you see `–`.
+value stays for one minute, or for three intervals if that is longer. Then you see `–`. A value over a
+longer time, such as the cost of Claude Code in the last 24 hours, stays until that time has passed.
 
 ## Show a metric of your own
 
