@@ -3,8 +3,8 @@
 The targets are numbers in `scripts/tests/scorecard.py`. This task keeps CI fast and barograph light.
 
 1. Run `python3 -I scripts/tests/scorecard.py`.
-2. If you can reach the maintainer's Mac, run `python3 -I scripts/tests/scorecard.py --mac` there.
-   It only reads. Bring back these totals, and nothing else.
+2. For the cost on a Mac, use the last `scorecard.py --mac` result in a pull request of this loop. Its
+   totals are the only data that may leave the Mac.
 3. Work on the missed target that costs users or the maintainer most. Find the cause before you
    change something: read the jobs' steps and logs, or profile the program.
 4. If all targets are reached, look for the slowest step in CI. Improve it only if every pull

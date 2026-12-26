@@ -50,8 +50,8 @@ def minutes(start, end):
     return (parse(end) - parse(start)).total_seconds() / 60
 
 
-def ci_values(runs, jobs):
-    """runs: workflow runs, newest first. jobs: every attempt of their jobs, with "workflow"."""
+def ci_values(runs, jobs, main_runs):
+    """runs, main_runs: workflow runs, newest first. jobs: every attempt of their jobs, with "workflow"."""
     done = [r for r in runs if r["status"] == "completed"]
     ci = [minutes(r["run_started_at"], r["updated_at"]) for r in done
           if r["name"] == "CI" and r["conclusion"] == "success"]
@@ -62,9 +62,9 @@ def ci_values(runs, jobs):
     passed = {(j["run_id"], j["name"]) for j in jobs if j["conclusion"] == "success"}
     flaky = [j for j in jobs if j["conclusion"] == "failure" and (j["run_id"], j["name"]) in passed]
     latest = {}
-    for run in done:
-        if run["head_branch"] == "main" and run["event"] in ("push", "schedule") and run["conclusion"] != "cancelled":
-            latest.setdefault(run["name"], run["conclusion"])
+    for run in main_runs:
+        if run["status"] == "completed" and run["event"] != "pull_request" and run["conclusion"] != "cancelled":
+            latest.setdefault(run["path"], run["conclusion"])   # not its name: GitHub gives some a new one each time
     return {
         "CI, 90th percentile": percentile(ci, 0.9),
         "macOS job, 90th percentile, without the wait":
@@ -96,7 +96,8 @@ def measure_ci():
 
     interesting = [r for r in runs if r["name"] == "macOS" or r["run_attempt"] > 1]
     with ThreadPoolExecutor(8) as pool:
-        return ci_values(runs, [job for jobs in pool.map(jobs_of, interesting) for job in jobs])
+        return ci_values(runs, [job for jobs in pool.map(jobs_of, interesting) for job in jobs],
+                         github("actions/runs?branch=main&per_page=100")["workflow_runs"])
 
 
 def measure_mac():

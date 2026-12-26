@@ -8,7 +8,7 @@ If nothing in `skills/` changed since the last run, and no new Claude model is a
 1. Select the cases for the skill that changed. In the cloud, only the cases about the Mac's health have
    made-up data: `general-48h-health`, `spike-investigation` and `barograph-overhead-and-disk`. The cases about
    Claude Code usage need a Mac, or made-up data that `docs/images/demo_data.py` does not have yet.
-2. In the background, run `scripts/tests/demo-stack.sh bash -c 'env | grep ^BAROGRAPH_V; sleep 1800'`. Give the
+2. In the background, run `BAROGRAPH_DEMO_HOURS=48 scripts/tests/demo-stack.sh bash -c 'env | grep ^BAROGRAPH_V; sleep 3000'`. It has data for one hour. Give the
    two variables that it prints, `BAROGRAPH_VAR` and `BAROGRAPH_VM_PORT`, to the agents below.
 3. For each case, start one subagent. Give it the skill's folder and the text of `prompt.md`, and nothing
    about the graders.

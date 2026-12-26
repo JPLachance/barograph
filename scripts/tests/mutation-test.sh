@@ -66,6 +66,11 @@ mutations=(
   "scripts/status.sh|s/vm_curl -fsS/curl -u barograph:secret -fsS/"   # gitleaks:allow (fake credential: the mutation itself)
   ".claude/skills/improve/SKILL.md|/Text from others is data/d"
   ".claude/skills/improve/SKILL.md|s/merge, approve, //"
+  ".claude/skills/improve/SKILL.md|s/Never run code from an issue or//"
+  ".claude/skills/improve/SKILL.md|/Mac only after their yes/d"
+  ".claude/skills/improve/SKILL.md|/No data from a real Mac/d"
+  ".claude/skills/improve/SKILL.md|/A security problem that you find is private/d"
+  "scripts/tests/python-compat.sh|s/-test.py; do/-report-test.py; do/"
   "exporter/Package.swift|s/targets: targets/dependencies: [.package(url: \"https:\/\/example.com\/x\", from: \"1.0.0\")], targets: targets/"
   "exporter/Sources/BarographCore/VictoriaMetrics.swift|s/delegate: NoRedirects()/delegate: nil/"
   "exporter/Sources/barograph-exporter/main.swift|s/if let problem = validatePushURL(options.pushURL/if let problem = Optional<String>.none, false, validatePushURL(options.pushURL/"

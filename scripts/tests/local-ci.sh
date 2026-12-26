@@ -24,7 +24,6 @@ step() {   # <name> <command...>
 }
 have() { command -v "$1" >/dev/null || { missing+=("$1"); echo "skipped: $1 is not installed (brew install $1)"; return 1; }; }
 
-dashboards() { python3 dashboards/generate.py && git diff --exit-code dashboards/; }
 exporter() {
   # With the Command Line Tools, SwiftPM can miss the swift-testing macro plugin
   # ("plugin for module 'TestingMacros' not found"): name its folder (as the hook does).
@@ -55,20 +54,10 @@ bash5="$(brew --prefix 2>/dev/null)/bin/bash"
 if [[ -x "$bash5" ]]; then step "Security helper tests (Homebrew's bash)" "$bash5" scripts/tests/common-test.sh
 else echo "skipped: bash 5 tests (brew install bash); CI runs them on Linux"; fi
 step "Security helper tests (macOS's bash 3.2)" env PATH="/bin:/usr/bin:$PATH" /bin/bash scripts/tests/common-test.sh
-step "Claude Code settings tests" python3 -I scripts/tests/claude-settings-test.py
-step "Claude Code usage report tests" python3 -I scripts/tests/claude-report-test.py
-step "barograph claude tune tests" python3 -I scripts/tests/claude-tune-test.py
-step "barograph claude tune apply tests" python3 -I scripts/tests/claude-tune-apply-test.py
-step "barograph-optimize tests" python3 -I scripts/tests/claude-optimize-test.py
-step "barograph claude tune trim tests" python3 -I scripts/tests/claude-tune-trim-test.py
-step "barograph claude status line tests" python3 -I scripts/tests/claude-statusline-test.py
-step "Python scripts under macOS's own python3 (3.9)" scripts/tests/python-compat.sh /usr/bin/python3
+step "Python tests, and dashboards are up to date" scripts/tests/python-compat.sh python3
+$mac && step "Python scripts under macOS's own python3 (3.9)" scripts/tests/python-compat.sh /usr/bin/python3
 step "Shellcheck" lint
-step "Dashboards are up to date" dashboards
-step "Documentation check tests" python3 -I scripts/tests/docs-check-test.py
 step "Documentation matches the code" python3 -I scripts/tests/docs-check.py
-step "License classifier tests" python3 -I scripts/tests/sbom-audit-test.py
-step "Scorecard tests" python3 -I scripts/tests/scorecard-test.py
 step "License audit (committed SBOMs)" sh -c 'python3 scripts/sbom_audit.py > /dev/null'
 if $mac; then
   step "Exporter build (warnings are errors) and unit tests" exporter

@@ -13,7 +13,7 @@
    | Claude's models and prices | `skills/barograph-optimize/references/models.md` |
    | Claude Code's settings and telemetry | `skills/barograph-health/references/` |
    | Other tools | `docs/explain/compare.md` |
-   | What barograph costs | `docs/explain/costs.md`, against `scorecard.py --mac` |
+   | What barograph costs | `docs/explain/costs.md`, against the last `scorecard.py --mac` result |
 
 4. If the same type of mistake came back, make `docs-check.py` find it.
 

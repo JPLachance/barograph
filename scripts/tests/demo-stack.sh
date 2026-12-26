@@ -2,12 +2,14 @@
 # Runs a command next to a barograph full of made-up data: VictoriaMetrics and Grafana, with
 # barograph's own settings and dashboards, in containers, on spare ports and in a temporary
 # home folder. The skills' scripts find this data by themselves. When the command ends,
-# everything is deleted. Use it to see a dashboard or a report without a Mac.
+# everything is deleted. The data ends one hour after the start. Use it to see a dashboard or
+# a report without a Mac.
 # Needs Docker on Linux. Never touches an installed barograph.
 #
 # Usage: scripts/tests/demo-stack.sh COMMAND [ARGUMENT...]
 #   scripts/tests/demo-stack.sh python3 -I skills/barograph-health/scripts/health_report.py --hours 6
 #   scripts/tests/demo-stack.sh bash      (BAROGRAPH_URL is the address of the dashboards)
+# BAROGRAPH_DEMO_HOURS is how much history it has: 6 if not set.
 set -euo pipefail
 (( $# )) || { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -19,6 +21,7 @@ cleanup() { (( ${#containers[@]} )) && docker rm -f "${containers[@]}" >/dev/nul
 trap cleanup EXIT
 
 real_home="$HOME"
+export DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"   # Docker finds its server there
 export HOME="$tmp/home" BAROGRAPH_VM_PORT=28428 BAROGRAPH_GRAFANA_PORT=23000 BAROGRAPH_HOST=mac.localhost
 unset BAROGRAPH_VAR BAROGRAPH_LOGS
 mkdir -p "$HOME"
@@ -56,7 +59,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 $ready || { for c in "${containers[@]}"; do docker logs --tail 20 "$c"; done; echo "the demo stack did not start" >&2; exit 1; }
-python3 -I "$repo/docs/images/demo_data.py" | vm_curl -fsS --data-binary @- "$vm/api/v1/import/prometheus"
+python3 -I "$repo/docs/images/demo_data.py" "$(date +%s)" "${BAROGRAPH_DEMO_HOURS:-6}" | vm_curl -fsS --data-binary @- "$vm/api/v1/import/prometheus"
 # VictoriaMetrics shows new data after a moment.
 for _ in $(seq 1 30); do
   [[ "$(vm_curl -fs "$vm/api/v1/query?query=count(barograph_process_count)" || true)" == *'"value"'* ]] && break

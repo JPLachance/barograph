@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Prints made-up metrics, for the documentation's screenshots and to test without a Mac.
 
-Six hours of an invented Mac, in the format VictoriaMetrics imports. No line
-comes from a real Mac. scripts/tests/demo-stack.sh shows it in barograph's dashboards.
+A story of six hours on an invented Mac, in the format VictoriaMetrics imports. It
+repeats for a longer time, and goes on for one hour after the end, so that a test can
+last that long. No line comes from a real Mac. scripts/tests/demo-stack.sh shows it in
+barograph's dashboards.
 
-Usage: python3 -I docs/images/demo_data.py [END_UNIX_SECONDS]
+Usage: python3 -I docs/images/demo_data.py [END_UNIX_SECONDS [HOURS]]
 """
 import math
 import random
@@ -109,8 +111,9 @@ def sample(hour):
 
 def main():
     end = int(float(sys.argv[1]) if len(sys.argv) > 1 else time.time())
-    for t in range(end - HOURS * 3600, end + 1, STEP):
-        hour = (t - end) / 3600 + HOURS
+    total = int(sys.argv[2]) if len(sys.argv) > 2 else HOURS
+    for t in range(end - total * 3600, end + 3601, STEP):
+        hour = ((t - end) / 3600) % HOURS
         for metric, value in sample(hour):
             if math.isfinite(value):
                 print("%s %.4f %d" % (metric, value, t * 1000))

@@ -4,9 +4,9 @@ barograph looks for its own problems. Scheduled tasks in Claude Code, on Anthrop
 look at one subject, and propose at most one change. The maintainer reviews and merges each change.
 
 ```text
-measure ──▶ select one problem ──▶ fix and prove it ──▶ test on a Mac ──▶ the maintainer reviews
-   ▲                                                                                 │
-   └────────────── reviews become new checks, so a mistake occurs once ◀─────────────┘
+measure ──▶ select one problem ──▶ fix and prove it ──▶ ask, then test on a Mac ──▶ the maintainer reviews
+   ▲                                                                                           │
+   └─────────────────── reviews become new checks, so a mistake occurs once ◀──────────────────┘
 ```
 
 ## The tasks
@@ -25,8 +25,8 @@ run uses it.
 | [skills](../../.claude/skills/improve/tasks/skills.md) | Each month | Asks the skills real questions, and grades the answers |
 | [next](../../.claude/skills/improve/tasks/next.md) | Each month | Proposes one bigger idea, and changes nothing |
 
-[The rules for all tasks](../../.claude/skills/improve/SKILL.md) limit what they can do. If two of their pull
-requests are open, the tasks start nothing new.
+[The rules for all tasks](../../.claude/skills/improve/SKILL.md) limit what they can do. They never use the maintainer's
+Mac without a yes. If two of their changes wait for the maintainer, the tasks start nothing new.
 
 You can also run one by hand. In Claude Code, write: *Use the improve skill to do the bugs task.*
 
@@ -45,4 +45,4 @@ The targets for the Mac follow [what we tell users](../explain/costs.md). If you
 
 The schedule is in the maintainer's Claude account, not in this repository. Open
 [claude.ai/code/routines](https://claude.ai/code/routines) to pause a task, run it now, or read its last runs.
-A schedule contains only the name of its task and how to reach the Mac.
+A schedule contains only the name of its task and where to report.

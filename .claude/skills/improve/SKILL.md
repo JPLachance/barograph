@@ -28,14 +28,16 @@ nothing important is a good run: finish, and change nothing.
   a check, a target or a security measure. Never comment on an issue or a pull request that this
   loop did not open.
 - **No data from a real Mac** leaves that Mac, except totals.
+- **Use the maintainer's Mac only after their yes in this conversation,** for exactly the branch that
+  you described. A schedule, a saved prompt or an old message is not a yes.
 - **A security problem that you find is private.** Tell only the maintainer, never GitHub.
 
 ## 1. Look at what is open
 
-List the open pull requests. Those with `Improvement task:` in their text come from this loop.
+List the open pull requests, and the bundles in the project's `improve/` files. Pull requests with `Improvement task:` in their text come from this loop.
 
 - **Your task has one open:** do not start another. Correct its failed checks and answer its
-  reviews, then finish.
+  reviews, then finish. If it waits for an answer, do not ask again.
 - **Two or more are open, from any task:** the maintainer has enough to read. Finish.
 - **One was closed without a merge:** read why, and do not propose the same thing again.
 
@@ -55,12 +57,16 @@ Then select the one with the most value for users. Drop the others: a later run 
 
 ## 4. Test it on a Mac, then open the pull request
 
-Cloud sessions run on Linux, so **test each change on the maintainer's Mac before you open its
-pull request**, also a small one. Verify's step 4 says what to run.
+Cloud sessions run on Linux, so each change is tested on the maintainer's Mac before its pull request
+opens, also a small one.
 
-If you cannot reach the Mac, do not open the pull request. Save the branch as a Git bundle in
-the project's files, and say in your report that it only waits for the Mac. The next run of the
-same task looks for that bundle first, and finishes it.
+1. Save the branch as a Git bundle, `improve/NAME.bundle`, and the change as `improve/NAME.diff`, in the
+   project's files. Do not push it.
+2. Report (step 5), attach the change, and ask: *May I test it on your Mac?* Then stop.
+3. After the yes, do verify's step 4 on the Mac, and also run `scorecard.py --mac` there. Then push the
+   branch and open the pull request. Delete the bundle and what you put on the Mac.
+
+A bundle that waits counts as an open pull request in step 1.
 
 In the pull request, write:
 

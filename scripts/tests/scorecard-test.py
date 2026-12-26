@@ -14,8 +14,8 @@ spec.loader.exec_module(scorecard)
 GOT, FLAKY, MAIN = "macOS jobs that got a Mac", "Jobs that failed, then passed unchanged", "Workflows that fail on main"
 
 
-def run(name="CI", conclusion="success", took=3, branch="main", event="push", status="completed"):
-    return {"name": name, "conclusion": conclusion, "status": status, "event": event, "head_branch": branch,
+def run(name="CI", conclusion="success", took=3, event="push", status="completed"):
+    return {"name": name, "conclusion": conclusion, "status": status, "event": event, "path": name,
             "run_started_at": "2026-01-01T10:00:00Z", "updated_at": "2026-01-01T10:%02d:00Z" % took}
 
 
@@ -32,15 +32,20 @@ class Scorecard(unittest.TestCase):
 
     def test_a_job_that_waited_in_vain_had_no_mac(self):
         jobs = [job(1), job(2, "cancelled", 15, ""), job(3, "cancelled", 2, "")]   # 3: a newer push stopped it
-        self.assertEqual(scorecard.ci_values([], jobs)[GOT], 50)
+        self.assertEqual(scorecard.ci_values([], jobs, [])[GOT], 50)
 
     def test_waiting_is_not_flaky_but_failing_then_passing_is(self):
-        self.assertEqual(scorecard.ci_values([], [job(1, "cancelled", 15, None), job(1)])[FLAKY], 0)
-        self.assertEqual(scorecard.ci_values([], [job(1, "failure"), job(1), job(2, "failure")])[FLAKY], 1)
+        self.assertEqual(scorecard.ci_values([], [job(1, "cancelled", 15, None), job(1)], [])[FLAKY], 0)
+        self.assertEqual(scorecard.ci_values([], [job(1, "failure"), job(1), job(2, "failure")], [])[FLAKY], 1)
 
     def test_only_the_latest_result_on_main_counts(self):
-        runs = [run(), run(conclusion="failure"), run("macOS", "failure"), run("Release", "failure", branch="fix")]
-        self.assertEqual(scorecard.ci_values(runs, [])[MAIN], 1)
+        runs = [run(), run(conclusion="failure"), run("Scorecard", "failure", event="schedule"),
+                run("Release", "failure", event="pull_request"), run("macOS", "cancelled"), run("macOS")]
+        self.assertEqual(scorecard.ci_values([], [], runs)[MAIN], 1)
+
+    def test_only_completed_successes_give_the_time(self):
+        runs = [run(took=4), run(took=30, conclusion="failure"), run(took=30, status="in_progress"), run("macOS", took=30)]
+        self.assertEqual(scorecard.ci_values(runs, [], [])["CI, 90th percentile"], 4)
 
     def test_a_target_without_a_value_is_missed(self):
         targets = {"a": ("max", 5, "m"), "b": ("min", 90, "%"), "c": ("max", 1, "x")}
