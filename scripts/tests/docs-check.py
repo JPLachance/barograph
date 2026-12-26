@@ -17,7 +17,7 @@ from pathlib import Path
 
 LINK = re.compile(r"\]\(<?([^)\s>]+)>?\)")
 # A block ends at a fence of the same type that is at least as long.
-FENCE = re.compile(r"^ *(`{3,}|~{3,})(?![`~]).*?^ *\1[`~]*[ \t]*$", re.M | re.S)
+FENCE = re.compile(r"^ *((`|~)\2{2,})(?!\2).*?^ *\1\2*[ \t]*$", re.M | re.S)
 MAX_AGENTS_CHARACTERS = 4000
 STATUS = re.compile(r"^- \*\*Status:\*\* (Accepted|Proposed|Superseded)\b", re.M)
 # Not part of the repository: build output, and the reports of local security scans.

@@ -25,7 +25,8 @@ and keeps only a fixed list of labels.
 ## Consequences
 
 - The receiver drops email addresses, account numbers, prompts and paths. It keeps the names of
-  skills, plugins, agents and tools, also the names that the user chose.
+  skills, plugins, agents, MCP servers and tools, also the names that the user chose. The names of
+  project folders are recorded too, but they come from the session files.
 - We added no program from another project.
 - We maintain a decoder for the protocol, and test it with random input.
 

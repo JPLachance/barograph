@@ -33,6 +33,9 @@ Two things that you start yourself send data to the company that runs the AI mod
   again, to test a shorter [skill
   description](../use/claude-code-savings.md#shorten-a-skills-description).
 
+The exporter can also send its values to a database on another computer. barograph never uses this:
+you must start the program yourself, with the option `--allow-remote-push`.
+
 ## Who can see it
 
 | Who | Can they see your history? |

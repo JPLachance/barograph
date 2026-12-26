@@ -85,7 +85,7 @@ class DocsCheck(unittest.TestCase):
                       self.problems_after(page, "| `barograph_powermetrics_<section>_<value>`", "| `x`"))
 
     def test_longer_fences(self):
-        for block in ("````\n```\n[a](gone.md)\n```\n[b](gone.md)\n````", "```\n[a](gone.md)\n`````"):
+        for block in ("````\n```\n[a](gone.md)\n```\n[b](gone.md)\n````", "```\n[a](gone.md)\n`````", "~~~\n~~~`\n[a](gone.md)\n~~~"):
             self.assertEqual(self.problems_after("README.md", "## Install", block + "\n\n## Install"), "")
         after = "```\nx\n```\n[a](gone.md)\n\n## Install"
         self.assertIn("broken link gone.md", self.problems_after("README.md", "## Install", after))
