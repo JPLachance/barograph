@@ -82,7 +82,8 @@ reads only that page.
 
 - Add a row to the table in `AGENTS.md` for each new page. Start the row with what the agent is
   about to do, because an agent selects a page by its task.
-- Give the command or the rule. Do not describe the repository: an agent can list the files.
+- Say in two sentences what barograph is. After that, give only commands and rules: an agent can
+  list the files.
 - Do not write a rule that a check already enforces, unless the agent loses time without it.
 - `AGENTS.md` has a limit of 4,000 characters. `docs-check.py` enforces it.
 
@@ -106,13 +107,14 @@ settings and metrics that the reference pages do not list. CI runs it too.
 
 `docs/images/demo_data.py` writes six hours of made-up metrics.
 
-1. Start a VictoriaMetrics and a Grafana with no real data. `scripts/tests/e2e-stack.sh` shows
-   the options.
-2. Send the made-up data to VictoriaMetrics:
+1. Start a VictoriaMetrics and a Grafana with no real data, in a new folder. Copy the commands
+   from `scripts/tests/e2e-stack.sh`. Do not run that script: it deletes everything when it ends.
+2. Send the made-up data to VictoriaMetrics. Replace `FOLDER` with the `BAROGRAPH_VAR` that you
+   used:
 
    ```bash
    python3 -I docs/images/demo_data.py |
-     curl --netrc-file vm.netrc --data-binary @- http://127.0.0.1:28428/api/v1/import/prometheus
+     curl --fail --netrc-file FOLDER/secrets/vm.netrc --data-binary @- http://127.0.0.1:28428/api/v1/import/prometheus
    ```
 
 3. Take the pictures of *macOS Overview* and *macOS Process Explorer*, over the last six hours.

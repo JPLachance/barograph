@@ -18,8 +18,8 @@ password by default, so a web page could read, change or delete the history.
 
 ## Decision
 
-All services listen only on `127.0.0.1`, and nothing sends data off the Mac. VictoriaMetrics
-needs a random password, which goes only through files that the user alone can read. Grafana has
+All services listen only on `127.0.0.1`, and barograph sends nothing off the Mac by itself.
+Only the user can start [the exceptions](../explain/privacy.md#where-it-goes). VictoriaMetrics needs a random password, which goes only through files that the user alone can read. Grafana has
 no login, but no administrator account that works, and it refuses other site names.
 
 ## Consequences

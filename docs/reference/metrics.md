@@ -24,7 +24,12 @@ Processes with the same labels are added together.
 | `barograph_process_threads` | Threads |
 | `barograph_process_count` | Running processes with these labels |
 
-If there are too many names, the smallest ones are added together as `_other`.
+Without the [root exporter](../use/root-exporter.md), macOS gives the use of your own processes only.
+The others are counted in `barograph_process_count`, but they have no CPU, memory, disk or energy.
+
+barograph keeps at most 3,000 combinations of labels, and adds the smallest ones together as
+`_other`. If very many new names appear in a short time, a new name can also go in `_other`, even if
+the process is large.
 
 ## Memory
 

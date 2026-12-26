@@ -184,6 +184,7 @@ mutations=(
   "CONTRIBUTING.md|s|^git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh \| bash -s |git config core.hooksPath .githooks|"
   "docs/maintain/develop.md|s|^scripts/tests/local-ci.sh$|git config core.hooksPath .githooks|"
   "README.md|s|^barograph$|scripts/install-hooks.sh|"
+  "docs/maintain/develop.md|s|^## Try it for real$|## Run git config core.hooksPath .githooks|"
   "docs/maintain/develop.md|s|^scripts/tests/local-ci.sh$|git show main:scripts/install-hooks.sh|"
   ".githooks/pre-commit|s|Install it with: git show-ref --verify -q refs/heads/main && git show refs/heads/main:scripts/install-hooks.sh \| bash -s|Install it with: scripts/install-hooks.sh|"
   # A fetched tag named main must not replace the installer or what it installs.

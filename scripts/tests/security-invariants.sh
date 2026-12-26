@@ -21,10 +21,13 @@ forbid() {
   if [[ -n "$hits" ]]; then bad "$1: must not match '$2' ($3)"; fi
 }
 # forbid_in_all <extended-regex> <why> <file>...: like forbid, for many files at once
-# (the mutation test runs these checks hundreds of times).
+# (the mutation test runs these checks hundreds of times). In Markdown, # is a heading, not a comment.
 forbid_in_all() {
-  local pattern="$1" why="$2" hits; shift 2
-  hits="$(grep -nHE -- "$pattern" "$@" 2>/dev/null | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | cut -d: -f1 | sort -u | tr '\n' ' ')"
+  local pattern="$1" why="$2" lines status hits; shift 2
+  lines="$(grep -nHE -- "$pattern" "$@" 2>/dev/null)"; status=$?
+  if (( status > 1 )); then bad "could not search all files for '$pattern' ($why)"; return; fi
+  hits="$(awk -F: '$1 ~ /\.md$/ || $3 !~ /^[[:space:]]*#/ { print $1 }' <<<"$lines" | sort -u | tr '\n' ' ')"
+  hits="${hits# }"
   if [[ -n "$hits" ]]; then bad "$hits: must not match '$pattern' ($why)"; fi
 }
 # ini <file> <section> <key>: the value of key in [section], comments ignored.

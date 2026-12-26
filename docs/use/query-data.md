@@ -13,8 +13,9 @@ with [some additions](https://docs.victoriametrics.com/victoriametrics/metricsql
 ## Start from an example
 
 ```promql
-# Which apps used the most CPU over the last 24 hours?
-topk(10, avg_over_time(sum by (app) (barograph_process_cpu_percent)[24h:]))
+# Which apps used the most CPU over the last 24 hours? In hours of one core.
+# 10 is the interval in seconds: change it if you changed BAROGRAPH_INTERVAL.
+topk(10, sum by (app) (sum_over_time(barograph_process_cpu_percent[24h])) * 10 / 100 / 3600)
 
 # Which processes write to disk now?
 topk(5, sum by (process) (barograph_process_disk_write_bytes_per_second))

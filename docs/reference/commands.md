@@ -22,7 +22,7 @@
 | Command | What it does |
 |---|---|
 | `barograph claude enable` | Starts the recording, and imports past sessions once |
-| `barograph claude enable --sessions` | The same, but reads Claude Code's session files and changes none of its settings |
+| `barograph claude enable --sessions` | The same, but reads Claude Code's session files. It adds nothing to Claude Code's settings, and removes the keys that barograph added before. |
 | `barograph claude status` | Shows the source, and when data last arrived |
 | `barograph claude import` | Imports past sessions, or continues an import that stopped |
 | `barograph claude disable` | Stops the recording and removes barograph's keys from Claude Code's settings |

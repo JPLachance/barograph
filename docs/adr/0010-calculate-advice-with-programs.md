@@ -16,8 +16,8 @@ The sources give the choice, but do not list other options.
 ## Decision
 
 Programs calculate every number and write how sure it is: measured, modeled or to test. The
-skills only choose, explain and ask. Reports never write. A change needs `--yes`, and can be
-undone.
+skills only choose, explain and ask. Reports never write. A change to Claude Code's settings needs
+`--yes`, and can be undone. `pin` and `unpin` need no `--yes`: they change only barograph's list.
 
 ## Consequences
 

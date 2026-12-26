@@ -29,7 +29,8 @@ you see if your Mac works more than usual.
 | `⚠` | The value could not be read. The menu tells you why. |
 | `…` | The other metrics do not fit. They are in the menu. |
 
-A value can be up to two intervals old: 20 seconds by default.
+A value is usually up to two intervals old: 20 seconds by default. If the data stops, the last
+value stays for one minute, or for three intervals if that is longer. Then you see `–`.
 
 ## Show a metric of your own
 

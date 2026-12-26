@@ -49,9 +49,8 @@ these steps:
 
 1. At the top right, select the time range, for example *Last 1 hour*.
 2. In *CPU usage*, look for a spike.
-3. Look at *Top processes by CPU*, beside it. The largest color at the time of the spike is the
-   app that caused it.
-4. Drag the pointer across the spike. All the charts zoom to that time.
+3. Drag the pointer across the spike. All the charts zoom to that time.
+4. Look at *Top processes by CPU*, beside it. The largest color is the app that caused the spike.
 
 You have your first answer. The same method works for memory, disk and energy: each chart has a
 *Top processes* chart near it.

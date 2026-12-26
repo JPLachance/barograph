@@ -16,14 +16,16 @@ The sources give the choice, but do not list other options.
 ## Decision
 
 Everything runs as the user. One separate script installs the exporter as root. It copies the
-program to a folder that only root can change, so root never runs a file that the user can
-change.
+program to a folder that only root can change, so nobody else can replace the program that runs.
 
 ## Consequences
 
 - The first install needs no password.
 - The root exporter has its own copy of the program and of its settings. After an update, the
   user must install it again.
+
+- The install script itself runs as root from the user's folder. Row R5 of the [threat
+  model](../security/THREAT-MODEL.md) accepts this risk.
 
 ## Source
 

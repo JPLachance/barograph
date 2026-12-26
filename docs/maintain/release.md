@@ -11,8 +11,12 @@ push `v*` tags.
    `exporter/Sources/barograph-usage/main.swift`.
 4. In [CHANGELOG.md](../../CHANGELOG.md), rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`. Add a
    new, empty `[Unreleased]` above it. Update the links at the end of the file.
-5. If Homebrew has new versions of VictoriaMetrics, Telegraf or Grafana, run `scripts/sbom.sh`
-   to update the [license audit](../../sbom/LICENSE-AUDIT.md). It needs `brew install syft`.
+5. Update the license audit:
+   1. Run `brew upgrade victoriametrics telegraf grafana`, because the audit reads the versions on
+      your Mac.
+   2. If a version changed, run `scripts/sbom.sh`. It needs `brew install syft`.
+   3. Examine each new license that it reports. Then update the text and the versions in
+      [LICENSE-AUDIT.md](../../sbom/LICENSE-AUDIT.md) by hand.
 6. Open a pull request with the title `Release X.Y.Z`, and merge it.
 
 Until 1.0.0, a minor version can change metric names, settings or options. List each such change

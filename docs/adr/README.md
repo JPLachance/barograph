@@ -42,5 +42,6 @@ Records are only for the product. How we work goes in [CONTRIBUTING.md](../../CO
 ## How to change one
 
 Do not rewrite the decision in an accepted record. Write a new record. Then change the status of
-the old one to `Superseded by` and a link to the new one. You can correct a link or a spelling
+the old one to `Superseded by` and a link to the new one, and its status in the table above to
+`Superseded`. You can correct a link or a spelling
 mistake.

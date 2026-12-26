@@ -16,7 +16,8 @@ import sys
 from pathlib import Path
 
 LINK = re.compile(r"\]\(<?([^)\s>]+)>?\)")
-FENCE = re.compile(r"^ *(```|~~~).*?^ *\1[ \t]*$", re.M | re.S)
+# A block ends at a fence of the same type that is at least as long.
+FENCE = re.compile(r"^ *(`{3,}|~{3,})(?![`~]).*?^ *\1[`~]*[ \t]*$", re.M | re.S)
 MAX_AGENTS_CHARACTERS = 4000
 STATUS = re.compile(r"^- \*\*Status:\*\* (Accepted|Proposed|Superseded)\b", re.M)
 # Not part of the repository: build output, and the reports of local security scans.
@@ -116,10 +117,14 @@ def check_metrics(root):
     code = "\n".join(p.read_text(encoding="utf-8")
                      for p in sorted((root / "exporter/Sources/barograph-exporter").glob("*.swift")))
     # Names given to the sink directly, and the disk and GPU names that a loop gives to it.
-    names = set(re.findall(r'sink\.add\("([a-z_]+)"', code))
+    # A part that changes is <name> in the page and \(name) in Swift: * stands for both.
+    names = set(re.sub(r"\\\(\w+\)", "*", name) for name in re.findall(r'sink\.add\("((?:[a-z_]|\\\(\w+\))+)"', code))
+    if 'prefix: "powermetrics_\\(section)"' in code:
+        names.add("powermetrics_*_*")
     names |= set(re.findall(r'"((?:disk|gpu)_[a-z_]+_(?:total|percent|bytes))"', code))
     text = (root / page).read_text(encoding="utf-8")
-    return compare(page, "metric", names, set(re.findall(r"^\| `barograph_([a-z_]+)` \|", text, flags=re.M)))
+    listed = re.findall(r"^\| `barograph_((?:[a-z_]|<\w+>)+)` \|", text, flags=re.M)
+    return compare(page, "metric", names, set(re.sub(r"<\w+>", "*", name) for name in listed))
 
 
 def check_agents(root, graph):

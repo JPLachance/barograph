@@ -24,7 +24,8 @@ and keeps only a fixed list of labels.
 
 ## Consequences
 
-- Personal data stops at the receiver.
+- The receiver drops email addresses, account numbers, prompts and paths. It keeps the names of
+  skills, plugins, agents and tools, also the names that the user chose.
 - We added no program from another project.
 - We maintain a decoder for the protocol, and test it with random input.
 

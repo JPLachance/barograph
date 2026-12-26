@@ -17,8 +17,9 @@ dashboard, although this history was there.
 ## Decision
 
 Import the history once, with its real times. First ask the database when recording began, and
-import only what is older. If the database does not answer, import nothing. Then give the live
-reader its start position.
+import only what is older. If the database does not answer, import nothing. Give the live reader
+its start position before the first value is sent, so that a new try after a failure counts nothing
+twice. If the live reader already recorded from the start, it keeps its own position.
 
 ## Consequences
 

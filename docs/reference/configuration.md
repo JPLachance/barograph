@@ -48,7 +48,7 @@ Each one must be a full path, such as `/Users/you/barograph-data`.
 |---|---|---|
 | `BAROGRAPH_VAR` | `~/Library/Application Support/barograph` | Your data. If you change it, barograph starts with no data in the new folder. It does not move the old data. |
 | `BAROGRAPH_LOGS` | `~/Library/Logs/barograph` | The logs |
-| `BAROGRAPH_CLAUDE_DIR` | `~/.claude` | Claude Code's folder. barograph uses `CLAUDE_CONFIG_DIR` if you set it. |
+| `BAROGRAPH_CLAUDE_DIR` | `~/.claude` | Claude Code's folder. The first install uses `CLAUDE_CONFIG_DIR` if you set it. To change the folder later, set `BAROGRAPH_CLAUDE_DIR`. |
 
 ## Settings that the root exporter needs
 

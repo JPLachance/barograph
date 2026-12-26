@@ -16,7 +16,7 @@ home folder.
 | A dashboard | `python3 dashboards/generate.py`, then commit the JSON too |
 | Documentation | `python3 -I scripts/tests/docs-check.py` |
 | A security measure | `scripts/tests/security-invariants.sh && scripts/tests/mutation-test.sh` |
-| Installation, Grafana or VictoriaMetrics settings | `scripts/tests/e2e-stack.sh`, which starts the real programs |
+| Installation, Grafana or VictoriaMetrics settings | `(cd exporter && swift build -c release) && scripts/tests/e2e-stack.sh`, which starts the real programs |
 
 Before you push, run everything:
 
@@ -36,6 +36,9 @@ cd exporter && swift build -c release && .build/release/barograph-exporter --onc
 
 `scripts/install.sh`, from your clone, replaces the barograph that runs on your Mac with your
 version. It keeps the data. To go back, run the same script from `main`.
+
+If you use the [root exporter](../use/root-exporter.md), also run its install command, each time:
+`install.sh` does not replace it.
 
 ## Change a dashboard
 

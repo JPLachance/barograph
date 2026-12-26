@@ -12,7 +12,7 @@ barograph doctor    # is everything protected?
 | Problem | What to do |
 |---|---|
 | The page does not load | Run `barograph`. It starts Grafana if it is stopped. |
-| The browser cannot find `mac.localhost` | Open <http://127.0.0.1:13000>. A VPN or a DNS filter can block the name. To always use the number, run `BAROGRAPH_HOST=127.0.0.1 barograph install`. |
+| The browser cannot find `mac.localhost` | A VPN or a DNS filter can block the name. Run `BAROGRAPH_HOST=127.0.0.1 barograph install`, then `barograph`. The address is now <http://127.0.0.1:13000>. |
 | System processes show no CPU or memory | This is normal without the [root exporter](root-exporter.md). |
 | A chart has a gap | Your Mac was asleep, or barograph was stopped. |
 | Nothing in the menu bar | [Turn on the menu bar view](menu-bar.md), then allow it in *System Settings > Menu Bar*. If you quit it, it starts again at your next login. |

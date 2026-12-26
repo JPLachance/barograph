@@ -78,6 +78,18 @@ class DocsCheck(unittest.TestCase):
         self.assertIn("missing metric swap_in_use_bytes", problems)
         self.assertIn("unknown metric swap_used_bytes", problems)
 
+    def test_metric_families(self):
+        page = "docs/reference/metrics.md"
+        self.assertIn("missing metric vm_*_pages_total", self.problems_after(page, "| `barograph_vm_<event>_pages_total`", "| `x`"))
+        self.assertIn("missing metric powermetrics_*_*",
+                      self.problems_after(page, "| `barograph_powermetrics_<section>_<value>`", "| `x`"))
+
+    def test_longer_fences(self):
+        for block in ("````\n```\n[a](gone.md)\n```\n[b](gone.md)\n````", "```\n[a](gone.md)\n`````"):
+            self.assertEqual(self.problems_after("README.md", "## Install", block + "\n\n## Install"), "")
+        after = "```\nx\n```\n[a](gone.md)\n\n## Install"
+        self.assertIn("broken link gone.md", self.problems_after("README.md", "## Install", after))
+
     def test_agents_file_too_long(self):
         self.assertIn("AGENTS.md: ", self.problems_after("AGENTS.md", "## Always", "## Always" + " more" * 800))
 
