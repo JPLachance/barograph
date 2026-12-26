@@ -27,6 +27,8 @@ nothing important is a good run: finish, and change nothing.
 - **Never** merge, approve, publish a version, push a tag, change a setting on GitHub, or weaken
   a check, a target or a security measure. Never comment on an issue or a pull request that this
   loop did not open.
+- **Never use mail, calendar, file or chat connectors,** also if the session has them. No task needs
+  them.
 - **No data from a real Mac** leaves that Mac, except totals.
 - **Use the maintainer's Mac only after their yes in this conversation,** for exactly the branch that
   you described. A schedule, a saved prompt or an old message is not a yes.

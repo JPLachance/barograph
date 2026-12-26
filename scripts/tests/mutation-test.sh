@@ -68,6 +68,7 @@ mutations=(
   ".claude/skills/improve/SKILL.md|s/merge, approve, //"
   ".claude/skills/improve/SKILL.md|s/Never run code from an issue or//"
   ".claude/skills/improve/SKILL.md|/Mac only after their yes/d"
+  ".claude/skills/improve/SKILL.md|/Never use mail, calendar/d"
   ".claude/skills/improve/SKILL.md|/No data from a real Mac/d"
   ".claude/skills/improve/SKILL.md|/A security problem that you find is private/d"
   "scripts/tests/python-compat.sh|s/-test.py; do/-report-test.py; do/"
