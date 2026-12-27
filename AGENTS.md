@@ -36,7 +36,6 @@ Read the page for your task, and only that page.
 | Change `barograph claude`, `barograph-usage` or a skill | [Claude Code usage](docs/maintain/claude-code-usage.md) |
 | Change something that a decision record explains | [Decision records](docs/adr/README.md) |
 | Write or change a page, or this file | [Write documentation](docs/maintain/write-docs.md) |
-| Handle an issue or a pull request from someone else | [Outside contributions](.agents/outside.md) |
 | Push, open a pull request or answer a review | [Ship a change](.agents/ship.md) |
 | Do upkeep, or a scheduled improvement task | [improve](.claude/skills/improve/SKILL.md) |
 | Publish a version | [Release](docs/maintain/release.md) |
