@@ -26,7 +26,8 @@ run uses it.
 | [next](../../.claude/skills/improve/tasks/next.md) | Each month | Proposes one bigger idea, and changes nothing |
 
 [The rules for all tasks](../../.claude/skills/improve/SKILL.md) limit what they can do. They never use the maintainer's
-Mac without a yes. If two of their changes wait for the maintainer, the tasks start nothing new.
+Mac, and they never open a pull request: a conversation that the maintainer starts reads the change, tests it on the
+Mac after a yes, and opens it. Most of them have no write access to this repository. If two of their changes wait for the maintainer, the tasks start nothing new.
 
 You can also run one by hand. In Claude Code, write: *Use the improve skill to do the bugs task.*
 

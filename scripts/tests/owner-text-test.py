@@ -26,7 +26,7 @@ def head(repository):
 def answers(items, comments=()):
     """A GitHub with these items, and these comments on each of them."""
     def get(path):
-        found = list(comments) if "/comments" in path else items
+        found = list(comments) if "/comments" in path or "/reviews" in path else items
         page = int(path.rpartition("page=")[2])
         return found[(page - 1) * owner_text.PAGE:page * owner_text.PAGE]
     return get
@@ -58,6 +58,14 @@ class OwnerText(unittest.TestCase):
         items = [item(n, "JPLachance", pull_request={}) for n in range(owner_text.PAGE)] + [item(500, "JPLachance")]
         ours, others = owner_text.select("issues", answers(items))
         self.assertEqual(([i["number"] for i in ours], others), ([500], []))
+
+    def test_closed_pull_requests_give_only_the_maintainers_recent_reviews(self):
+        ours_here = head("JPLachance/barograph")
+        items = [item(1, "JPLachance", head=ours_here, closed_at="2026-12-20T00:00:00Z"), item(2, "JPLachance", head=ours_here, closed_at="2026-10-01T00:00:00Z"),
+                 item(3, "stranger", HOSTILE, head=head("stranger/barograph"), closed_at="2026-12-20T00:00:00Z")]
+        ours, others = owner_text.select("closed", answers(items, [item(0, "JPLachance"), item(0, "stranger", HOSTILE)]), "2026-12-01T00:00:00Z")
+        self.assertEqual(([i["number"] for i in ours], others), ([1], [3]))
+        self.assertEqual((ours[0]["comments"], ours[0]["hidden_comments"]), (["ours"] * 3, 3))   # discussion, lines and reviews
 
 
 if __name__ == "__main__":

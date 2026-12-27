@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
-"""Prints the open issues or pull requests that the maintainer wrote, for an AI that runs without a person.
+"""Prints the issues or pull requests that the maintainer wrote, for an AI that runs without a person.
 
 Anybody can write an issue, a comment or a pull request, and hide instructions for an AI in it. What
 others wrote is not printed at all, not even a title: only its number, so that the maintainer can look.
 
 Standard library only; reads GitHub with `gh api`, writes nothing.
-Usage: python3 -I scripts/tests/owner_text.py issues|pulls
+Usage: python3 -I scripts/tests/owner_text.py issues|pulls|closed
+  issues and pulls: the open ones. closed: the pull requests of the last month, with the review comments.
 """
 import json
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 
 OWNER, REPOSITORY = "JPLachance", "JPLachance/barograph"
 PAGE = 100
+CLOSED_DAYS = 31
+LISTS = {"issues": "issues?state=open", "pulls": "pulls?state=open", "closed": "pulls?state=closed"}
+DISCUSSION = ("issues/%d/comments",)
+REVIEW = DISCUSSION + ("pulls/%d/comments", "pulls/%d/reviews")
 
 
 def by_owner(item):
@@ -34,19 +40,21 @@ def pages(path, get):
         page += 1
 
 
-def select(kind, get):
+def select(kind, get, closed_since=""):
     """(what the maintainer wrote, the numbers of the others)."""
     ours, others = [], []
-    for item in pages("%s?state=open" % kind, get):
+    for item in pages(LISTS[kind], get):
         if kind == "issues" and "pull_request" in item:   # GitHub lists pull requests as issues too
             continue
-        if not by_owner(item) or (kind == "pulls" and not from_this_repository(item)):
+        if kind == "closed" and item["closed_at"] < closed_since:
+            continue
+        if not by_owner(item) or (kind != "issues" and not from_this_repository(item)):
             others.append(item["number"])
             continue
-        comments = pages("issues/%d/comments" % item["number"], get)
+        comments = [c for path in (REVIEW if kind == "closed" else DISCUSSION) for c in pages(path % item["number"], get)]
         ours.append({"number": item["number"], "title": item["title"], "body": item["body"] or "",
                      "labels": [label["name"] for label in item.get("labels", [])],
-                     "branch": item["head"]["ref"] if kind == "pulls" else None,
+                     "branch": None if kind == "issues" else item["head"]["ref"],
                      "comments": [c["body"] for c in comments if by_owner(c)],
                      "hidden_comments": sum(not by_owner(c) for c in comments)})
     return ours, others
@@ -60,9 +68,10 @@ def github(path):
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in ("issues", "pulls"):
-        sys.exit(__doc__.strip().splitlines()[-1])
-    ours, others = select(sys.argv[1], github)
+    if len(sys.argv) != 2 or sys.argv[1] not in LISTS:
+        sys.exit(__doc__[__doc__.index("Usage"):].strip())
+    since = datetime.now(timezone.utc) - timedelta(days=CLOSED_DAYS)
+    ours, others = select(sys.argv[1], github, since.strftime("%Y-%m-%dT%H:%M:%SZ"))
     print(json.dumps({"by_the_maintainer": ours, "numbers_by_others": others}, indent=2, ensure_ascii=True))
 
 
