@@ -489,32 +489,51 @@ for wf in .github/workflows/*.yml; do
 done
 # What a stranger's pull request could bring. A real campaign (December 2026) opened pull requests that
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
+# Lists of what is allowed: a new or odd way to write something bad is then refused too.
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
+allowed_actions='actions/(checkout|attest-build-provenance|attest-sbom)|anchore/sbom-action|github/codeql-action/upload-sarif|ossf/scorecard-action|trufflesecurity/trufflehog|zizmorcore/zizmor-action'
 for wf in .github/workflows/*; do
   [[ -f "$wf" && "$wf" == *.yml ]] || { bad "$wf: only .yml files are checked here"; continue; }
   [[ "$(grep -cE '^on:$' "$wf")" == 1 ]] || bad "$wf: write 'on:' alone on its line, so that each trigger can be checked"
+  # The lines under on: that are a trigger, and any line there that is not indented like one.
+  triggers="$(awk '/^on:$/ {on = 1; next} on && /^[^ #-]/ {exit} !on || /^ *(#|$)/ {next}
+    /^  [^ ]/ {seen = 1; sub(/^  /, ""); sub(/:.*/, ""); print; next} !seen || !/^   / {print}' "$wf")"
   while IFS= read -r t; do
-    [[ "$allowed_triggers" == *" $t "* ]] || bad "$wf: trigger '$t' (a stranger's text or code starts a workflow with this repository's rights)"
-  done < <(awk '/^on:$/ {on = 1; next} on && /^[^ #]/ {exit} on && /^  [^ #]/ {sub(/^  /, ""); sub(/:.*/, ""); print}' "$wf")
-  forbid "$wf" 'runs-on:[[:space:]]*($|[^um[:space:]]|u[^b]|m[^a])|self-hosted' "a stranger's code runs on a computer that is not thrown away"
+    [[ -n "$t" && "$allowed_triggers" == *" $t "* ]] || bad "$wf: trigger '$t' (a stranger's text or code starts a workflow with this repository's rights)"
+  done <<<"$triggers"
+  forbid "$wf" '^[[:space:]-]*["'"'"'][^"'"'"']*["'"'"'][[:space:]]*:' "a key in quotes hides from these checks"
+  while IFS= read -r line; do
+    [[ "$line" =~ ^'    runs-on: '(ubuntu-24\.04|macos-15)$ ]] || bad "$wf: '$line' (a stranger's code runs on a computer that is not thrown away)"
+  done < <(grep -iE 'runs-on|self-hosted' "$wf")
+  while IFS= read -r line; do
+    [[ "$line" =~ ^[[:space:]-]*uses:\ ($allowed_actions)@ ]] || bad "$wf: '$line' (an action that nobody reviewed: a shared cache, or an AI that obeys strangers)"
+  done < <(grep -iE '(^|[^[:alnum:]_])uses[[:space:]]*:' "$wf")
   forbid "$wf" '\$\{\{[^}]*[Ss][Ee][Cc][Rr][Ee][Tt][Ss]|secrets:[[:space:]]*inherit' "a workflow holds a secret that code from a pull request could steal"
-  forbid "$wf" 'actions/cache|allow-unsafe-pr-checkout' "a pull request's code could change what a trusted workflow uses"
-  forbid "$wf" 'claude-code|anthropic|openai|gemini|copilot' "an AI in a workflow obeys text that a stranger wrote"
+  forbid "$wf" 'allow-unsafe-pr-checkout' "a pull request's code could change what a trusted workflow uses"
+  forbid "$wf" '[Cc]laude|[Aa]nthropic|[Oo]pen[Aa][Ii]|[Gg]emini|[Cc]opilot' "an AI in a workflow obeys text that a stranger wrote"
   case "$wf" in
-    .github/workflows/release.yml|.github/workflows/scorecard.yml) ;;
+    .github/workflows/release.yml|.github/workflows/scorecard.yml)
+      [[ "$triggers" != *pull_request* ]] || bad "$wf: a pull request starts a workflow that can write" ;;
     *) forbid "$wf" ':[[:space:]]*["'"'"']?write' "a workflow that runs code from a pull request can write" ;;
   esac
 done
 # Every file of the repository: what Git has or would add, or in a copy without .git, what is there.
-if [[ -e .git ]]; then repo_files() { git ls-files --cached --others --exclude-standard; }
-else repo_files() { find . -name .build -prune -o ! -type d -print | sed 's|^\./||'; }; fi
-autorun="$(repo_files | grep -vE '^\.claude/skills/(improve/|verify/|barograph-health$)|^(AGENTS|CLAUDE)\.md$' |
-  grep -iE '(^|/)(\.claude|\.vscode|\.idea|\.cursor|\.devcontainer|\.gemini|\.codex|\.copilot|\.husky|\.circleci)/|(^|/)(\.mcp\.json|\.envrc|\.gitmodules|\.cursorrules|\.windsurfrules|\.npmrc|copilot-instructions\.md|claude(\.local)?\.md|agents?\.md|gemini\.md|package\.json|makefile|conftest\.py|sitecustomize\.py|vercel\.json|netlify\.toml)$')"
-[[ -z "$autorun" ]] || bad "files that a tool or an AI agent runs or obeys by itself: $(tr '\n' ' ' <<<"$autorun")"
+if [[ -e .git ]]; then repo="$(git -c core.quotePath=true ls-files --cached --others --exclude-standard)"
+else repo="$(find . -name .build -prune -o ! -type d -print | sed 's|^\./||')"; fi
+[[ -n "$repo" ]] || bad "could not list the files of the repository"
+odd="$(LC_ALL=C grep -E '[^A-Za-z0-9._/+-]' <<<"$repo")"
+[[ -z "$odd" ]] || bad "file names with other characters than A-Z a-z 0-9 . _ / + -, which these checks could miss: $(tr '\n' ' ' <<<"$odd")"
+hidden_paths='\.agents/[a-z]+\.md|\.claude/skills/(barograph-health|verify/SKILL\.md|improve/(SKILL|tasks/[a-z]+)\.md)|\.githooks/pre-commit'
+hidden_paths+='|\.github/(CODEOWNERS|PULL_REQUEST_TEMPLATE\.md|dependabot\.yml|trufflehog-exclude\.txt|(ISSUE_TEMPLATE|workflows)/[a-z_-]+\.yml|rulesets/[a-z-]+\.json)'
+hidden_paths+='|\.(coderabbit\.yaml|gitignore|gitleaks\.toml|shellcheckrc)'
+autorun="$(grep -E '(^|/)\.' <<<"$repo" | grep -vxE "$hidden_paths"
+  grep -vxE "AGENTS\.md|CLAUDE\.md|$hidden_paths" <<<"$repo" |
+    grep -iE '(^|/)((claude|agents?|gemini|copilot-instructions)(\.[^/]*)?\.md|package\.json|makefile|conftest\.py|sitecustomize\.py|vercel\.json|netlify\.toml)$')"
+[[ -z "$autorun" ]] || bad "files that a tool or an AI agent runs or obeys by itself: $(sort -u <<<"$autorun" | tr '\n' ' ')"
 [[ "$(cat CLAUDE.md)" == '@AGENTS.md' ]] || bad "CLAUDE.md: must only point to AGENTS.md (one page of instructions to review)"
-# Characters that a person does not see and an AI reads: zero-width, right-to-left, tags, variation selectors.
-invisible=$'\xe2\x80[\x8b-\x8f\xa8-\xae]|\xe2\x81[\xa0-\xaf]|\xef\xbb\xbf|\xc2\xad|\xf3\xa0[\x80-\x87]'
-hidden="$(repo_files | tr '\n' '\0' | LC_ALL=C xargs -0 grep -lIE -- "$invisible" 2>/dev/null)"
+# Characters that a person does not see and an AI reads: zero-width, right-to-left, blank letters, tags, variation selectors.
+invisible=$'\xe2\x80[\x8b-\x8f\xa8-\xae]|\xe2\x81[\xa0-\xaf]|\xef\xbb\xbf|\xc2\xad|\xd8\x9c|\xe1\xa0\x8e|\xe1\x85[\x9f\xa0]|\xe3\x85\xa4|\xef\xbe\xa0|\xe2\xa0\x80|\xef\xb8[\x80-\x8f]|\xf3\xa0[\x80-\x87]'
+hidden="$(grep -v '\.png$' <<<"$repo" | tr '\n' '\0' | LC_ALL=C xargs -0 grep -laE -- "$invisible" 2>/dev/null)"
 [[ -z "$hidden" ]] || bad "invisible characters, which can hide instructions or change code: $(tr '\n' ' ' <<<"$hidden")"
 # The scheduled tasks run without a person, and read text that anybody can write.
 IM=.claude/skills/improve/SKILL.md
@@ -554,7 +573,7 @@ fi
 # YAML has too many ways to write or hide a setting for a text search, so any change to
 # the file fails here until someone has looked at it: shasum -a 256 .coderabbit.yaml
 # This catches a slip. What stops a branch is outside the repository: docs/security/CODERABBIT.md
-CR=.coderabbit.yaml CR_SHA=e8f0d055e97b4d7881ef57ffd7303094819e1973451aa018f556dae4ecc86396
+CR=.coderabbit.yaml CR_SHA=0b296c0329427070267f703cd2b72210d8367a9036f69a6188945684ad6595e9
 [[ "$(shasum -a 256 < $CR 2>/dev/null)" == "$CR_SHA "* ]] || bad "$CR: changed (check that no approval rule got looser, then update CR_SHA here)"
 # What to paste into CodeRabbit's global overrides (its V3 format) is what the file has.
 CRD=docs/security/CODERABBIT.md

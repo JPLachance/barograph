@@ -3,10 +3,10 @@
 Only an administrator of the repository can publish a version, because only administrators can
 push `v*` tags.
 
-## Before the first release
+## Set up the approval
 
-Do this once for the repository. GitHub then waits for a person before it publishes, so a tag that a stolen
-token pushed publishes nothing.
+Do this once, before the next release. Without it, GitHub publishes each tag without asking. With it, GitHub
+waits for a person before it publishes, so a tag that a stolen token pushed publishes nothing.
 
 1. Open [Settings > Environments](https://github.com/JPLachance/barograph/settings/environments), and create
    the environment `release`.

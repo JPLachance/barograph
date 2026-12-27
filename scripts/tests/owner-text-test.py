@@ -61,11 +61,17 @@ class OwnerText(unittest.TestCase):
 
     def test_closed_pull_requests_give_only_the_maintainers_recent_reviews(self):
         ours_here = head("JPLachance/barograph")
-        items = [item(1, "JPLachance", head=ours_here, closed_at="2026-12-20T00:00:00Z"), item(2, "JPLachance", head=ours_here, closed_at="2026-10-01T00:00:00Z"),
+        items = [item(1, "JPLachance", head=ours_here, closed_at="2026-12-20T00:00:00Z", merged_at="2026-12-20T00:00:00Z"), item(2, "JPLachance", head=ours_here, closed_at="2026-10-01T00:00:00Z"),
                  item(3, "stranger", HOSTILE, head=head("stranger/barograph"), closed_at="2026-12-20T00:00:00Z")]
         ours, others = owner_text.select("closed", answers(items, [item(0, "JPLachance"), item(0, "stranger", HOSTILE)]), "2026-12-01T00:00:00Z")
         self.assertEqual(([i["number"] for i in ours], others), ([1], [3]))
         self.assertEqual((ours[0]["comments"], ours[0]["hidden_comments"]), (["ours"] * 3, 3))   # discussion, lines and reviews
+        self.assertTrue(ours[0]["merged"])
+
+    def test_an_open_pull_request_shows_the_maintainers_review(self):
+        reviews = [item(0, "JPLachance"), item(0, "stranger", HOSTILE)]
+        ours, _ = owner_text.select("pulls", answers([item(1, "JPLachance", head=head("JPLachance/barograph"))], reviews))
+        self.assertEqual((ours[0]["comments"], ours[0]["hidden_comments"], ours[0]["merged"]), (["ours"] * 3, 3, False))
 
 
 if __name__ == "__main__":

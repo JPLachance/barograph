@@ -6,7 +6,7 @@ others wrote is not printed at all, not even a title: only its number, so that t
 
 Standard library only; reads GitHub with `gh api`, writes nothing.
 Usage: python3 -I scripts/tests/owner_text.py issues|pulls|closed
-  issues and pulls: the open ones. closed: the pull requests of the last month, with the review comments.
+  issues and pulls: the open ones. closed: the pull requests of the last month, merged or not.
 """
 import json
 import subprocess
@@ -51,10 +51,11 @@ def select(kind, get, closed_since=""):
         if not by_owner(item) or (kind != "issues" and not from_this_repository(item)):
             others.append(item["number"])
             continue
-        comments = [c for path in (REVIEW if kind == "closed" else DISCUSSION) for c in pages(path % item["number"], get)]
+        comments = [c for path in (DISCUSSION if kind == "issues" else REVIEW) for c in pages(path % item["number"], get)]
         ours.append({"number": item["number"], "title": item["title"], "body": item["body"] or "",
                      "labels": [label["name"] for label in item.get("labels", [])],
                      "branch": None if kind == "issues" else item["head"]["ref"],
+                     "merged": bool(item.get("merged_at")),
                      "comments": [c["body"] for c in comments if by_owner(c)],
                      "hidden_comments": sum(not by_owner(c) for c in comments)})
     return ours, others

@@ -114,6 +114,17 @@ mutations=(
   ".github/workflows/ci.yml|s/^on:/on: [push, issues]  #/"
   ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/runs-on: self-hosted/"
   ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/runs-on: my-mac/"
+  ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/runs-on: mac-mini/"
+  ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/\"runs-on\": my-mac/"
+  ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/    \"runs\\\\u002don\": my-mac/"
+  ".github/workflows/ci.yml|s/^  \([a-z_]*\):\(.*\)\$/    \1:\2/"
+  ".github/workflows/ci.yml|s/^on:/on:\\
+- issue_comment/"
+  ".github/workflows/release.yml|s/^  push:/  pull_request:\\
+  push:/"
+  ".github/workflows/ci.yml|s/uses: actions\/checkout@/uses: Actions\/Cache@/"
+  ".github/workflows/ci.yml|s/uses: actions\/checkout@/uses: Anthropics\/Claude-Code-Action@/"
+  $'.claude/skills/improve/tasks/docs.md|s/$/\xef\xb8\x81/'
   ".github/workflows/ci.yml|s/contents: read/contents: write/"
   ".github/workflows/macos.yml|s/HOMEBREW_NO_AUTO_UPDATE: \"1\"/KEY: \${{ secrets.KEY }}/"
   ".github/workflows/release.yml|/^    environment: release/d"
@@ -348,9 +359,11 @@ mutations=(
   ".github/rulesets/main-checks.json|s/\"bypass_actors\": \[\]/\"bypass_actors\": [{}]/"
 )
 
+# With Git, only the files that Git has or would add: a private settings file on this Mac is not a mutation.
 copy_repo() {
   rm -rf "$work/repo"; mkdir -p "$work/repo"
-  (cd "$root" && tar cf - --exclude .build --exclude .git --exclude '.claude-security' --exclude 'CLAUDE-SECURITY-*' .) |
+  if [[ -e "$root/.git" ]]; then (cd "$root" && git ls-files -z --cached --others --exclude-standard | tar cf - --null -T -)
+  else (cd "$root" && tar cf - --exclude .build --exclude '.claude-security' --exclude 'CLAUDE-SECURITY-*' .); fi |
     (cd "$work/repo" && tar xf -)
 }
 
@@ -383,10 +396,19 @@ for f in config/grafana/grafana.ini scripts config; do
 done
 
 # A new file that something runs or obeys by itself.
-for f in .claude/settings.json .claude/skills/other/SKILL.md .mcp.json .vscode/tasks.json package.json exporter/CLAUDE.md docs/AGENTS.md; do
+for f in .claude/settings.json .claude/skills/other/SKILL.md .claude/skills/improve/CLAUDE.md .github/instructions/x.instructions.md .clinerules AGENTS.override.md .mcp.json .vscode/tasks.json package.json exporter/CLAUDE.md docs/AGENTS.md; do
   copy_repo
   mkdir -p "$(dirname "$work/repo/$f")"; echo '{}' > "$work/repo/$f"
   if out="$("$work/repo/scripts/tests/security-invariants.sh" "$work/repo" 2>&1)" || [[ "$out" != *"by itself: $f"* ]]; then
+    echo "  ✘ NOT CAUGHT: a new $f"; survivors=$((survivors + 1))
+  fi
+done
+
+# A new file that the checks could miss: a name that Git writes in quotes, a workflow with another ending.
+for f in docs/é/CLAUDE.md .github/workflows/x.yaml; do
+  copy_repo
+  mkdir -p "$(dirname "$work/repo/$f")"; echo '{}' > "$work/repo/$f"
+  if "$work/repo/scripts/tests/security-invariants.sh" "$work/repo" >/dev/null 2>&1; then
     echo "  ✘ NOT CAUGHT: a new $f"; survivors=$((survivors + 1))
   fi
 done
