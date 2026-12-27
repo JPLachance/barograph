@@ -60,8 +60,8 @@ max_over_time(system_load1[1h])
 # Memory pressure timeline
 max(barograph_memory_pressure)
 
-# Samples per hour (360 at 10 s = fully recorded; low = asleep or barograph down)
-count_over_time(barograph_memory_available_percent[1h])
+# Samples per hour (360 at 10 s = fully recorded; low or 0 = asleep or barograph down)
+max(count_over_time(barograph_memory_available_percent[1h])) or vector(0)
 
 # Battery charge and adapter state per hour
 last_over_time(barograph_battery_charge_percent[1h])

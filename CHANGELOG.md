@@ -25,6 +25,8 @@ change is listed under **Changed**.
 - The health report's cost of barograph itself now includes `barograph-usage` and the menu
   bar view. Its memory is the average over the whole period: a Grafana that runs only
   sometimes counted as if it ran all the time.
+- The health report left out the hours in which nothing at all was recorded, so a Mac that
+  slept for a full night could show no gap. It now lists each gap with its start and end.
 
 ## [0.3.0] - 2026-12-23
 

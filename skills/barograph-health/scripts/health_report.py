@@ -10,6 +10,7 @@ Usage: python3 -I health_report.py [--hours 48] [--json]
 import argparse
 import base64
 import json
+import math
 import netrc
 import os
 import platform
@@ -181,6 +182,25 @@ def top(vm, q, n=8, scale=1.0, label="app"):
     return out
 
 
+def unrecorded(vm, first, interval):
+    """The clock hours since the first sample with less than half of their samples,
+    neighbours joined: the Mac slept or was off, or barograph was stopped."""
+    if first is None:
+        return []
+    spans = []
+    # The first full clock hour ends here. An hour without any sample has no count: it is a 0.
+    end_of_first = (math.ceil(first / 3600) + 1) * 3600
+    for series in vm.matrix("max(count_over_time(barograph_memory_available_percent[1h])) or vector(0)", end_of_first, "1h"):
+        for t, samples in series["values"]:
+            # VictoriaMetrics rounds the end of a long range up, to an hour that is not over.
+            if t <= time.time() and float(samples) * interval < 1800:
+                if spans and spans[-1][1] == t - 3600:
+                    spans[-1][1] = t
+                else:
+                    spans.append([t - 3600, t])
+    return [" to ".join(time.strftime("%a %d %H:%M", time.localtime(t)) for t in span) for span in spans]
+
+
 def build(hours):
     loc = locate()
     try:
@@ -205,20 +225,13 @@ def build(hours):
     sub = "%dm" % max(1, int(hours * 60 / 1500))
     samples = vm.scalar("count_over_time(barograph_memory_available_percent[%s])" % W) or 0
     n = "scalar(count_over_time(barograph_memory_available_percent[%s]))" % W
-    first = vm.scalar("min_over_time(timestamp(barograph_memory_available_percent)[%s])" % W)
-
-    gaps = []
-    for series in vm.matrix("count_over_time(barograph_memory_available_percent[1h])",
-                            max(time.time() - hours * 3600, (first or 0) + 3600), "1h")[:1]:
-        for t, v in series["values"]:
-            if float(v) * iv < 1800:
-                gaps.append(time.strftime("%a %d %H:00", time.localtime(float(t))))
+    first = vm.scalar("min(tfirst_over_time(barograph_memory_available_percent[%s]))" % W)
     rep["coverage"] = {
         "first_sample_in_window": time.strftime("%Y-%m-%d %H:%M", time.localtime(first)) if first else None,
         "recorded_hours": round(samples * iv / 3600, 1),
         "sampling_interval_s": round(iv, 1),
         "peaks_resolution": sub,  # peaks/time-in-state are sampled at this step
-        "hours_mostly_unrecorded": gaps,
+        "hours_mostly_unrecorded": unrecorded(vm, first, iv),
     }
 
     rep["machine"] = {
