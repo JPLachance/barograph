@@ -16,17 +16,21 @@ run uses it.
 
 | Task | How often | What it does |
 |---|---|---|
-| [targets](../../.claude/skills/improve/tasks/targets.md) | Each week | Keeps CI fast and barograph light |
+| [targets](../../.claude/skills/improve/tasks/targets.md) | When the maintainer starts it | Keeps CI fast and barograph light |
 | [bugs](../../.claude/skills/improve/tasks/bugs.md) | Each week | Attacks one part with damaged input |
 | [docs](../../.claude/skills/improve/tasks/docs.md) | Each week | Finds sentences that are no longer true |
 | [simplify](../../.claude/skills/improve/tasks/simplify.md) | Two times each month | Removes code that nothing uses |
-| [learn](../../.claude/skills/improve/tasks/learn.md) | Two times each month | Changes repeated review comments into checks |
+| [learn](../../.claude/skills/improve/tasks/learn.md) | When the maintainer starts it | Changes repeated review comments into checks |
 | [security](../../.claude/skills/improve/tasks/security.md) | Each month | Attacks one part of the threat model |
 | [skills](../../.claude/skills/improve/tasks/skills.md) | Each month | Asks the skills real questions, and grades the answers |
 | [next](../../.claude/skills/improve/tasks/next.md) | Each month | Proposes one bigger idea, and changes nothing |
 
 [The rules for all tasks](../../.claude/skills/improve/SKILL.md) limit what they can do. They never use the maintainer's
-Mac without a yes. If two of their changes wait for the maintainer, the tasks start nothing new.
+Mac, and they never open a pull request: a conversation that the maintainer starts reads the change, tests it on the
+Mac after a yes, and opens it. If two of their changes wait for the maintainer, the tasks start nothing new.
+
+No scheduled task has access to this repository on GitHub: each clones it like anybody. *targets* and *learn* need
+that access to read the checks and the reviews, so they have no schedule.
 
 You can also run one by hand. In Claude Code, write: *Use the improve skill to do the bugs task.*
 

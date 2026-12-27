@@ -3,6 +3,20 @@
 Only an administrator of the repository can publish a version, because only administrators can
 push `v*` tags.
 
+## Set up the approval
+
+Do this once, before the next release. Without it, GitHub publishes each tag without asking. With it, GitHub
+waits for a person before it publishes, so a pushed tag alone publishes nothing. Two limits remain: a stolen token that
+can also approve a deployment, and a tag on a commit that is older than this approval, whose workflow does not ask.
+
+1. Open [Settings > Environments](https://github.com/JPLachance/barograph/settings/environments), and create
+   the environment `release`.
+2. Select **Required reviewers**, and add yourself. Leave **Prevent self-review** off, because you also push
+   the tag.
+3. Clear **Allow administrators to bypass configured protection rules**.
+4. Under **Deployment branches and tags**, choose **Selected branches and tags**, and add the tag rule
+   `v*.*.*`.
+
 ## 1. Prepare the version
 
 1. Update your `main`, and run `scripts/tests/local-ci.sh` on a Mac.
@@ -42,7 +56,7 @@ release.
 
 ## 3. Finish it
 
-1. Make sure that the workflow passed.
+1. Open the workflow's run, and approve it (**Review deployments**). Make sure that it passed.
 2. [Verify the file](../../SECURITY.md#verifying-a-release) as a user would.
 3. Replace the notes that GitHub generated. Say what is new for users, and what they must do
    after the update.

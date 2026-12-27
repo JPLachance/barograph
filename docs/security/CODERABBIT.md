@@ -84,6 +84,8 @@ reviews:
             - scripts/tests/e2e-stack.sh
             - scripts/tests/local-ci.sh
             - scripts/tests/mutation-test.sh
+            - scripts/tests/owner-text-test.py
+            - scripts/tests/owner_text.py
             - scripts/tests/security-invariants.sh
             - scripts/tests/semgrep.sh
             - sbom/reviewed.json

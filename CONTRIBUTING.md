@@ -73,6 +73,7 @@ While you work, run only the tests [for the part that you changed](docs/maintain
 
 ## Pull requests
 
+- A maintainer reads your change before any check runs, so the first checks can take some days to start.
 - One topic per pull request, with a clear title in the imperative ("Add …", "Fix …").
 - `main` takes changes only through pull requests, with green checks and a
   maintainer's review. Commits must be signed
