@@ -27,7 +27,7 @@ proposal = gate.proposal
 
 ROBOT, REQUIRED = "factory-robot[bot]", {"Lint", "Security invariants"}
 NOW = datetime(2027, 1, 5, 12, tzinfo=timezone.utc)
-SECRET = "HOSTILE-TEXT"
+HOSTILE = "HOSTILE-TEXT"
 
 
 class Workshop(unittest.TestCase):
@@ -77,7 +77,7 @@ class Proposals(Workshop):
         with self.assertRaises(proposal.Refused) as caught:
             self.read(bundle)
         self.assertIn(reason, str(caught.exception))
-        self.assertNotIn(SECRET, str(caught.exception))
+        self.assertNotIn(HOSTILE, str(caught.exception))
 
     def test_a_small_change_passes(self):
         change = self.read(self.propose({"docs/page.md": "one\n2\n", "docs/new.md": "x\n"}))
@@ -88,7 +88,7 @@ class Proposals(Workshop):
         for name in ("AGENTS.md", "docs/Claude.md", "CONTRIBUTING.md", "docs/security/deep/x.md", "scripts/factory/gate.py", "scripts/tests/x.sh",
                      "scripts/tests/factory-test.py", "exporter/Package.swift", "exporter/Package@swift-6.swift", "sbom/reviewed.json", "skills/x/skill.md"):
             with self.subTest(name):
-                self.refused("judges" if "@" not in name else "unusual", self.propose({name: SECRET}))
+                self.refused("judges" if "@" not in name else "unusual", self.propose({name: HOSTILE}))
 
     def test_every_path_that_coderabbit_may_not_approve_is_refused(self):
         paths = re.findall(r"^            - \"?([^\"\n]+)", (ROOT / "docs/security/CODERABBIT.md").read_text(), re.M)
@@ -104,7 +104,7 @@ class Proposals(Workshop):
     def test_hidden_files_and_strange_names_are_refused(self):
         for name in (".github/workflows/x.yml", "docs/.claude/settings.json", ".mcp.json", "docs/\u00e9.md", "docs/a b.md", "docs/a\nb.md"):
             with self.subTest(name):
-                self.refused("unusual", self.propose({name: SECRET}))
+                self.refused("unusual", self.propose({name: HOSTILE}))
 
     def test_links_and_binary_files_are_refused(self):
         self.refused("link", self.propose({}, prepare=lambda: (self.work / "docs/link").symlink_to("/etc/passwd")))
@@ -127,7 +127,7 @@ class Proposals(Workshop):
         self.read(self.propose({"docs/x.md": "x\n" * proposal.MAX_LINES}))
 
     def test_a_line_that_hides_its_end_is_refused(self):
-        self.refused("too long", self.propose({"docs/x.md": "x" + " " * proposal.MAX_LINE + SECRET}))
+        self.refused("too long", self.propose({"docs/x.md": "x" + " " * proposal.MAX_LINE + HOSTILE}))
         self.refused("too long", self.propose({"docs/x.md": "".join("%0500d\n" % n for n in range(100))}))
         self.read(self.propose({"docs/x.md": "x" * proposal.MAX_LINE}))
 
@@ -394,7 +394,7 @@ class Factory(Workshop):
         self.github.check()
         self.tick()
         before = pull["head"]["sha"]
-        self.wait_for(files={"docs/page.md": SECRET})
+        self.wait_for(files={"docs/page.md": HOSTILE})
         self.assertEqual((self.tick()["docs"], pull["head"]["sha"]), ("ready to review", before))
 
     def test_a_branch_that_a_person_changed_is_left_alone(self):
@@ -419,7 +419,7 @@ class Factory(Workshop):
         real = gate.Gate.waiting
         def broken(one, name):
             if name == "bugs":
-                raise KeyError(SECRET)
+                raise KeyError(HOSTILE)
             return real(one, name)
         with unittest.mock.patch.object(gate.Gate, "waiting", broken):
             said = self.tick(well=False)
@@ -466,10 +466,10 @@ class Factory(Workshop):
         self.assertEqual(self.github.wrote(), [])
 
     def test_the_public_log_shows_no_text_of_a_proposal(self):
-        self.wait_for(files={"AGENTS.md": SECRET}, message=SECRET)
+        self.wait_for(files={"AGENTS.md": HOSTILE}, message=HOSTILE)
         said = self.tick()
         self.assertEqual(said["docs"], "refused: it changes a file that judges changes")
-        self.assertNotIn(SECRET, repr(said))
+        self.assertNotIn(HOSTILE, repr(said))
 
     def test_only_the_tree_that_was_checked_and_a_signed_commit(self):
         self.wait_for()
