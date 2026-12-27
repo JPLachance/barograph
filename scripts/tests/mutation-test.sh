@@ -115,11 +115,6 @@ mutations=(
   ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/runs-on: self-hosted/"
   ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/runs-on: my-mac/"
   ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/runs-on: mac-mini/"
-  ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/\"runs-on\": my-mac/"
-  ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/    \"runs\\\\u002don\": my-mac/"
-  ".github/workflows/ci.yml|s/^  \([a-z_]*\):\(.*\)\$/    \1:\2/"
-  ".github/workflows/ci.yml|s/^on:/on:\\
-- issue_comment/"
   ".github/workflows/release.yml|s/^  push:/  pull_request:\\
   push:/"
   ".github/workflows/ci.yml|s/uses: actions\/checkout@/uses: Actions\/Cache@/"
@@ -379,7 +374,9 @@ for m in "${mutations[@]}"; do
   if cmp -s "$root/$file" "$work/repo/$file"; then
     echo "  ? mutation did not apply (update it): $file: $expr"; survivors=$((survivors + 1)); continue
   fi
-  if "$work/repo/scripts/tests/security-invariants.sh" "$work/repo" >/dev/null 2>&1; then
+  # Any change to a workflow breaks its checksum, so that line alone does not prove the check that names the problem.
+  out="$("$work/repo/scripts/tests/security-invariants.sh" "$work/repo" 2>&1)" || true
+  if ! grep -v 'update WF_SHA here' <<<"$out" | grep '✘' >/dev/null; then
     echo "  ✘ NOT CAUGHT: $file: $expr"; survivors=$((survivors + 1))
   fi
 done
@@ -396,7 +393,7 @@ for f in config/grafana/grafana.ini scripts config; do
 done
 
 # A new file that something runs or obeys by itself.
-for f in .claude/settings.json .claude/skills/other/SKILL.md .claude/skills/improve/CLAUDE.md .github/instructions/x.instructions.md .clinerules AGENTS.override.md .mcp.json .vscode/tasks.json package.json exporter/CLAUDE.md docs/AGENTS.md; do
+for f in .claude/settings.json .claude/skills/other/SKILL.md .claude/skills/improve/CLAUDE.md .github/instructions/x.instructions.md .clinerules AGENTS.override.md REVIEW.md .agents/claude.md .mcp.json .vscode/tasks.json package.json exporter/CLAUDE.md docs/AGENTS.md; do
   copy_repo
   mkdir -p "$(dirname "$work/repo/$f")"; echo '{}' > "$work/repo/$f"
   if out="$("$work/repo/scripts/tests/security-invariants.sh" "$work/repo" 2>&1)" || [[ "$out" != *"by itself: $f"* ]]; then
@@ -404,14 +401,18 @@ for f in .claude/settings.json .claude/skills/other/SKILL.md .claude/skills/impr
   fi
 done
 
-# A new file that the checks could miss: a name that Git writes in quotes, a workflow with another ending.
-for f in docs/é/CLAUDE.md .github/workflows/x.yaml; do
+# Changes that only one check sees: a name that Git writes in quotes, a workflow with another ending, and a
+# trigger that YAML reads and a text search does not.
+only() {   # <words of the check> <file> <text to add>
   copy_repo
-  mkdir -p "$(dirname "$work/repo/$f")"; echo '{}' > "$work/repo/$f"
-  if "$work/repo/scripts/tests/security-invariants.sh" "$work/repo" >/dev/null 2>&1; then
-    echo "  ✘ NOT CAUGHT: a new $f"; survivors=$((survivors + 1))
+  mkdir -p "$(dirname "$work/repo/$2")"; printf '%s\n' "$3" >> "$work/repo/$2"
+  if out="$("$work/repo/scripts/tests/security-invariants.sh" "$work/repo" 2>&1)" || [[ "$out" != *"$1"* ]]; then
+    echo "  ✘ NOT CAUGHT: '$3' in $2"; survivors=$((survivors + 1))
   fi
-done
+}
+only "file names with other characters" docs/é/notes.md text
+only "only .yml files" .github/workflows/x.yaml text
+only "update WF_SHA" .github/workflows/ci.yml '"\u006fn": issue_comment'
 
 copy_repo
 rm "$work/repo/.claude/skills/barograph-health"; ln -s /etc "$work/repo/.claude/skills/barograph-health"

@@ -489,19 +489,20 @@ for wf in .github/workflows/*.yml; do
 done
 # What a stranger's pull request could bring. A real campaign (December 2026) opened pull requests that
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
-# Lists of what is allowed: a new or odd way to write something bad is then refused too.
+# YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
+# version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
+WF_SHA=290ffb19985e2bbbbe7c1cf96992cec9b7fc377b6427496ee7221cd62a4c2266
+[[ "$(sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' .github/workflows/*.yml | shasum -a 256)" == "$WF_SHA "* ]] ||
+  bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
 allowed_actions='actions/(checkout|attest-build-provenance|attest-sbom)|anchore/sbom-action|github/codeql-action/upload-sarif|ossf/scorecard-action|trufflesecurity/trufflehog|zizmorcore/zizmor-action'
 for wf in .github/workflows/*; do
   [[ -f "$wf" && "$wf" == *.yml ]] || { bad "$wf: only .yml files are checked here"; continue; }
   [[ "$(grep -cE '^on:$' "$wf")" == 1 ]] || bad "$wf: write 'on:' alone on its line, so that each trigger can be checked"
-  # The lines under on: that are a trigger, and any line there that is not indented like one.
-  triggers="$(awk '/^on:$/ {on = 1; next} on && /^[^ #-]/ {exit} !on || /^ *(#|$)/ {next}
-    /^  [^ ]/ {seen = 1; sub(/^  /, ""); sub(/:.*/, ""); print; next} !seen || !/^   / {print}' "$wf")"
+  triggers="$(awk '/^on:$/ {on = 1; next} on && /^[^ #]/ {exit} on && /^  [^ #]/ {sub(/^  /, ""); sub(/:.*/, ""); print}' "$wf")"
   while IFS= read -r t; do
     [[ -n "$t" && "$allowed_triggers" == *" $t "* ]] || bad "$wf: trigger '$t' (a stranger's text or code starts a workflow with this repository's rights)"
   done <<<"$triggers"
-  forbid "$wf" '^[[:space:]-]*["'"'"'][^"'"'"']*["'"'"'][[:space:]]*:' "a key in quotes hides from these checks"
   while IFS= read -r line; do
     [[ "$line" =~ ^'    runs-on: '(ubuntu-24\.04|macos-15)$ ]] || bad "$wf: '$line' (a stranger's code runs on a computer that is not thrown away)"
   done < <(grep -iE 'runs-on|self-hosted' "$wf")
@@ -527,13 +528,13 @@ hidden_paths='\.agents/[a-z]+\.md|\.claude/skills/(barograph-health|verify/SKILL
 hidden_paths+='|\.github/(CODEOWNERS|PULL_REQUEST_TEMPLATE\.md|dependabot\.yml|trufflehog-exclude\.txt|(ISSUE_TEMPLATE|workflows)/[a-z_-]+\.yml|rulesets/[a-z-]+\.json)'
 hidden_paths+='|\.(coderabbit\.yaml|gitignore|gitleaks\.toml|shellcheckrc)'
 autorun="$(grep -E '(^|/)\.' <<<"$repo" | grep -vxE "$hidden_paths"
-  grep -vxE "AGENTS\.md|CLAUDE\.md|$hidden_paths" <<<"$repo" |
-    grep -iE '(^|/)((claude|agents?|gemini|copilot-instructions)(\.[^/]*)?\.md|package\.json|makefile|conftest\.py|sitecustomize\.py|vercel\.json|netlify\.toml)$')"
+  grep -vxE 'AGENTS\.md|CLAUDE\.md' <<<"$repo" |
+    grep -iE '(^|/)((claude|agents?|review|gemini|copilot-instructions)(\.[^/]*)?\.md|package\.json|makefile|conftest\.py|sitecustomize\.py|vercel\.json|netlify\.toml)$')"
 [[ -z "$autorun" ]] || bad "files that a tool or an AI agent runs or obeys by itself: $(sort -u <<<"$autorun" | tr '\n' ' ')"
 [[ "$(cat CLAUDE.md)" == '@AGENTS.md' ]] || bad "CLAUDE.md: must only point to AGENTS.md (one page of instructions to review)"
 # Characters that a person does not see and an AI reads: zero-width, right-to-left, blank letters, tags, variation selectors.
-invisible=$'\xe2\x80[\x8b-\x8f\xa8-\xae]|\xe2\x81[\xa0-\xaf]|\xef\xbb\xbf|\xc2\xad|\xd8\x9c|\xe1\xa0\x8e|\xe1\x85[\x9f\xa0]|\xe3\x85\xa4|\xef\xbe\xa0|\xe2\xa0\x80|\xef\xb8[\x80-\x8f]|\xf3\xa0[\x80-\x87]'
-hidden="$(grep -v '\.png$' <<<"$repo" | tr '\n' '\0' | LC_ALL=C xargs -0 grep -laE -- "$invisible" 2>/dev/null)"
+invisible=$'\xe2\x80[\x8b-\x8f\xa8-\xae]|\xe2\x81[\xa0-\xaf]|\xef\xbb\xbf|\xc2\xad|\xd8\x9c|\xe1\xa0[\x8b-\x8f]|\xe1\x9e[\xb4\xb5]|\xef\xbf[\xb9-\xbb]|\xe1\x85[\x9f\xa0]|\xe3\x85\xa4|\xef\xbe\xa0|\xe2\xa0\x80|\xef\xb8[\x80-\x8f]|\xf3\xa0[\x80-\x87]'
+hidden="$(grep -vxE 'docs/images/[a-z-]+\.png' <<<"$repo" | tr '\n' '\0' | LC_ALL=C xargs -0 grep -laE -- "$invisible" 2>/dev/null)"
 [[ -z "$hidden" ]] || bad "invisible characters, which can hide instructions or change code: $(tr '\n' ' ' <<<"$hidden")"
 # The scheduled tasks run without a person, and read text that anybody can write.
 IM=.claude/skills/improve/SKILL.md
