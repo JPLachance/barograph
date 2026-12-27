@@ -41,8 +41,6 @@ struct ProtoReader {
     /// Counts one decoded item against the request's budget.
     func take() throws { try budget.take() }
 
-    var atEnd: Bool { i >= end }
-
     /// The next field number and wire type, or nil at the end of the message.
     mutating func next() throws -> (field: UInt64, wire: UInt8)? {
         guard i < end else { return nil }

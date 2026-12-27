@@ -85,20 +85,3 @@ package func sanitize(_ s: String) -> String {
     while out.hasSuffix("_") { out.removeLast() }
     return out.isEmpty ? "unnamed" : out
 }
-
-/// "SystemLoad" -> "system_load", "Device Utilization %" -> "device_utilization"
-package func snakeCase(_ s: String) -> String {
-    var out = ""
-    var prevLower = false
-    for ch in s {
-        if ch.isUppercase {
-            if prevLower { out += "_" }
-            out += ch.lowercased()
-            prevLower = false
-        } else {
-            out.append(ch)
-            prevLower = ch.isLowercase || ch.isNumber
-        }
-    }
-    return sanitize(out).lowercased()
-}
