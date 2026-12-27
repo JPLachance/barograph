@@ -535,6 +535,8 @@ gate_job="$(sed -n '/^  gate:$/,$p' $FW)"
 FG=scripts/factory/gate.py FP=scripts/factory/proposal.py
 require $FG 'TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn")' "the factory publishes a weakness before its fix"
 require $FG '{"contents": "write", "pull_requests": "write"}' "the robot's token can do more than propose"
+require $FG 'with HTTPS_ONLY.open(request, timeout=30)' "a redirect carries the token of the factory's robot elsewhere"
+forbid $FG 'urlopen|build_opener|HTTPRedirectHandler' "a redirect carries the token of the factory's robot elsewhere"
 require $FG 'narrow_token(app, MAILBOX, {"contents": "read"})' "the gate can write in the private repository"
 require $FG 'login in (None, user["login"]) and repository == "%s/%s" % (OWNER, PUBLIC)' "a stranger's pull request passes for the robot's"
 require $FG 'if made["sha"] != change.tree:' "the gate publishes something else than what it checked"

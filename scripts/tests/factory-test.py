@@ -14,6 +14,8 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -485,6 +487,14 @@ class Factory(Workshop):
 
 
 class Pass(unittest.TestCase):
+    def test_the_token_goes_only_to_the_server_that_was_asked(self):
+        for url in ("file:///etc/hosts", "http://127.0.0.1/", "ftp://127.0.0.1/"):
+            with self.assertRaisesRegex(urllib.error.URLError, "unknown url type"):
+                gate.HTTPS_ONLY.open(url)
+        request = urllib.request.Request("https://api.github.com/")
+        with self.assertRaises(urllib.error.HTTPError):   # a redirect stops here, and nobody follows it
+            gate.HTTPS_ONLY.error("https", request, io.BytesIO(), 302, "Found", {"Location": "https://example.com/"})
+
     def test_the_pass_is_signed_with_the_key(self):
         with tempfile.TemporaryDirectory() as folder:
             key, public, text, signature = (Path(folder) / name for name in ("key", "public", "text", "signature"))

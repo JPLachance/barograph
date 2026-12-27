@@ -52,6 +52,11 @@ READ_CLOSELY = (
     (("scripts/", "skills/", "config/", "exporter/"), "it changes what runs on a Mac after an installation."),
 )
 
+# Python's own opener also reads files, and sends the token along when an answer points to another server.
+HTTPS_ONLY = urllib.request.OpenerDirector()
+for handler in (urllib.request.HTTPSHandler, urllib.request.HTTPErrorProcessor, urllib.request.HTTPDefaultErrorHandler, urllib.request.UnknownHandler):
+    HTTPS_ONLY.add_handler(handler())
+
 
 class GitHub:
     """One token, one kind of access."""
@@ -64,7 +69,7 @@ class GitHub:
             "Authorization": "Bearer " + self.token, "Accept": "application/vnd.github+json", "User-Agent": "barograph-factory",
             "X-GitHub-Api-Version": "2022-11-28"})
         try:
-            with urllib.request.urlopen(request, timeout=30) as answer:
+            with HTTPS_ONLY.open(request, timeout=30) as answer:
                 return json.loads(answer.read() or b"null")
         except urllib.error.HTTPError as error:
             raise Failure("GitHub answered %d" % error.code, error.code) from None

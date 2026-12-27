@@ -144,6 +144,8 @@ mutations=(
   "scripts/factory/gate.py|s/\"pull_requests\": \"write\"}/\"pull_requests\": \"write\", \"workflows\": \"write\"}/"
   "scripts/factory/gate.py|s/MAILBOX, {\"contents\": \"read\"}/MAILBOX, {\"contents\": \"write\"}/"
   "scripts/factory/gate.py|s/ and repository == \"%s\/%s\" % (OWNER, PUBLIC)//"
+  "scripts/factory/gate.py|s/HTTPS_ONLY.open(request/urllib.request.urlopen(request/"
+  "scripts/factory/gate.py|s/= urllib.request.OpenerDirector()/= urllib.request.build_opener()/"
   "scripts/factory/gate.py|s/if made\[\"sha\"\] != change.tree:/if False:/"
   "scripts/factory/proposal.py|s/if is_judge(path):/if False:/"
   "scripts/factory/proposal.py|s/if not SAFE_PATH.fullmatch(path):/if False:/"
