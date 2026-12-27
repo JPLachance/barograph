@@ -2,8 +2,8 @@
 
 The other tasks repair. This one asks what would make barograph much better for its users. It changes no code.
 
-1. Read [Product](../../../../docs/maintain/product.md), the open issues, the discussions and the last month
-   of the [changelog](../../../../CHANGELOG.md).
+1. Read [Product](../../../../docs/maintain/product.md), the maintainer's open issues
+   (`python3 -I scripts/tests/owner_text.py issues`) and the last month of the [changelog](../../../../CHANGELOG.md).
 2. Look outside: what do people ask for in similar tools, and what do they complain about? What can macOS,
    Claude or our components do now that they could not do three months ago?
 3. Look back: what did we stop, or call too difficult? A newer model may do it now.

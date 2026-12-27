@@ -20,6 +20,9 @@ jobs:
     name: Build, attest and publish
     runs-on: macos-15
     timeout-minutes: 30
+    # The maintainer approves each release on GitHub: a pushed tag alone publishes nothing.
+    # The rule is in the repository's settings (docs/maintain/release.md).
+    environment: release
     permissions:
       contents: write # create the release
       id-token: write # sign attestations with Sigstore

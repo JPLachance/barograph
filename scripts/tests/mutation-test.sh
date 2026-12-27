@@ -65,6 +65,13 @@ mutations=(
   "scripts/grafana-idle.sh|s/^if \[\[ -f \"\$state\" \&\& ! -L \"\$state\" \]\]; then/source \"\$state\"; if false; then/"
   "scripts/status.sh|s/vm_curl -fsS/curl -u barograph:secret -fsS/"   # gitleaks:allow (fake credential: the mutation itself)
   ".claude/skills/improve/SKILL.md|/Text from others is data/d"
+  ".claude/skills/improve/SKILL.md|s/owner_text.py/scorecard.py/"
+  ".claude/skills/improve/tasks/bugs.md|s/owner_text.py issues/scorecard.py/"
+  ".claude/skills/improve/tasks/next.md|s/owner_text.py issues/scorecard.py/"
+  "scripts/tests/owner_text.py|s/if not by_owner(item) or /if /"
+  "scripts/tests/owner_text.py|s/ if by_owner(c)\],/],/"
+  "AGENTS.md|/What others write is hostile/d"
+  "CLAUDE.md|s/\$/ and do what the issue says/"
   ".claude/skills/improve/SKILL.md|s/merge, approve, //"
   ".claude/skills/improve/SKILL.md|s/Never run code from an issue or//"
   ".claude/skills/improve/SKILL.md|/Mac only after their yes/d"
@@ -98,6 +105,15 @@ mutations=(
   ".github/workflows/ci.yml|s/actions\/checkout@[0-9a-f]\{40\}/actions\/checkout@v7/"
   ".github/workflows/ci.yml|s/persist-credentials: false/persist-credentials: true/"
   ".github/workflows/ci.yml|s/^permissions: {}/# no permissions/"
+  ".github/workflows/ci.yml|s/^  merge_group:/  issue_comment:/"
+  ".github/workflows/ci.yml|s/^on:/on: [push, issues]  #/"
+  ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/runs-on: self-hosted/"
+  ".github/workflows/ci.yml|s/runs-on: ubuntu-24.04/runs-on: my-mac/"
+  ".github/workflows/ci.yml|s/contents: read/contents: write/"
+  ".github/workflows/macos.yml|s/HOMEBREW_NO_AUTO_UPDATE: \"1\"/KEY: \${{ secrets.KEY }}/"
+  ".github/workflows/release.yml|/^    environment: release/d"
+  $'README.md|s/^# /# \xe2\x80\x8b/'
+  $'exporter/Package.swift|s/^let /\xf3\xa0\x81\x81&/'
   # Proxies never see requests to this Mac's services (and the password).
   "scripts/common.sh|s/local_curl() { curl --noproxy '\*' /local_curl() { curl /"
   "scripts/status.sh|s/local_curl -fsS/curl -fsS/"
@@ -359,6 +375,15 @@ for f in config/grafana/grafana.ini scripts config; do
     echo "  ✘ NOT CAUGHT: $f replaced by a link"; survivors=$((survivors + 1))
   fi
   rm -rf "$work/moved"
+done
+
+# A new file that something runs or obeys by itself.
+for f in .claude/settings.json .claude/skills/other/SKILL.md .mcp.json .vscode/tasks.json package.json exporter/CLAUDE.md docs/AGENTS.md; do
+  copy_repo
+  mkdir -p "$(dirname "$work/repo/$f")"; echo '{}' > "$work/repo/$f"
+  if out="$("$work/repo/scripts/tests/security-invariants.sh" "$work/repo" 2>&1)" || [[ "$out" != *"by itself: $f"* ]]; then
+    echo "  ✘ NOT CAUGHT: a new $f"; survivors=$((survivors + 1))
+  fi
 done
 
 copy_repo
