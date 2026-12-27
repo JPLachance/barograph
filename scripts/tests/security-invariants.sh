@@ -491,8 +491,8 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=290ffb19985e2bbbbe7c1cf96992cec9b7fc377b6427496ee7221cd62a4c2266
-[[ "$(sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' .github/workflows/*.yml | shasum -a 256)" == "$WF_SHA "* ]] ||
+WF_SHA=202ba2e44ef03df19dfc7d89b08491ece392f49cbe19adaf2127aa34a0948ca6
+[[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
 allowed_actions='actions/(checkout|attest-build-provenance|attest-sbom)|anchore/sbom-action|github/codeql-action/upload-sarif|ossf/scorecard-action|trufflesecurity/trufflehog|zizmorcore/zizmor-action'

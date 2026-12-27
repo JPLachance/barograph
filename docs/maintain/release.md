@@ -6,7 +6,8 @@ push `v*` tags.
 ## Set up the approval
 
 Do this once, before the next release. Without it, GitHub publishes each tag without asking. With it, GitHub
-waits for a person before it publishes, so a tag that a stolen token pushed publishes nothing.
+waits for a person before it publishes, so a pushed tag alone publishes nothing. Two limits remain: a stolen token that
+can also approve a deployment, and a tag on a commit that is older than this approval, whose workflow does not ask.
 
 1. Open [Settings > Environments](https://github.com/JPLachance/barograph/settings/environments), and create
    the environment `release`.

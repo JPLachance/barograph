@@ -120,6 +120,12 @@ mutations=(
   ".github/workflows/ci.yml|s/uses: actions\/checkout@/uses: Actions\/Cache@/"
   ".github/workflows/ci.yml|s/uses: actions\/checkout@/uses: Anthropics\/Claude-Code-Action@/"
   $'.claude/skills/improve/tasks/docs.md|s/$/\xef\xb8\x81/'
+  ".github/workflows/ci.yml|s/persist-credentials: false/&\\
+          allow-unsafe-pr-checkout: true/"
+  ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/    secrets: inherit\\
+&/"
+  ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/&\\
+    env: {TOOL: gemini}/"
   ".github/workflows/ci.yml|s/contents: read/contents: write/"
   ".github/workflows/macos.yml|s/HOMEBREW_NO_AUTO_UPDATE: \"1\"/KEY: \${{ secrets.KEY }}/"
   ".github/workflows/release.yml|/^    environment: release/d"
@@ -413,6 +419,11 @@ only() {   # <words of the check> <file> <text to add>
 only "file names with other characters" docs/é/notes.md text
 only "only .yml files" .github/workflows/x.yaml text
 only "update WF_SHA" .github/workflows/ci.yml '"\u006fn": issue_comment'
+copy_repo
+mv "$work/repo/.github/workflows/macos.yml" "$work/repo/.github/workflows/macos-extra.yml"
+if out="$("$work/repo/scripts/tests/security-invariants.sh" "$work/repo" 2>&1)" || [[ "$out" != *"update WF_SHA"* ]]; then
+  echo "  ✘ NOT CAUGHT: a workflow with another name"; survivors=$((survivors + 1))
+fi
 
 copy_repo
 rm "$work/repo/.claude/skills/barograph-health"; ln -s /etc "$work/repo/.claude/skills/barograph-health"
