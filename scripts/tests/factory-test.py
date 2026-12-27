@@ -245,6 +245,8 @@ class FakeGitHub:
             return [p for p in self.pulls if "state=" + p["state"] in path]
         _, number, *rest = path.split("/")
         pull = self.pulls[int(number) - 1]
+        if method == "PATCH":
+            pull.update(body)
         if rest == ["reviews"]:
             return self.reviews
         if rest == ["requested_reviewers"]:
@@ -373,6 +375,17 @@ class Factory(Workshop):
             self.assertEqual(self.tick()["docs"], said)
             self.assertEqual(pull["head"]["sha"], self.github.refs["factory/docs"])
         self.assertEqual(len(self.github.pulls), 1)
+
+    def test_the_page_describes_the_new_version_also_after_a_stop(self):
+        pull = self.publish()
+        self.wait_for(files={"scripts/install.sh": "x\n"}, message="Change the installer")
+        self.github.fail = "PATCH /repos/JPLachance/barograph/git/refs"
+        self.assertEqual(self.tick(well=False)["docs"], "failed: GitHub answered 500")
+        self.github.fail = None
+        self.assertEqual(self.tick()["docs"], "updated")
+        self.assertEqual(pull["title"], "Change the installer")
+        self.assertIn("Read closely", pull["body"])
+        self.assertIn("Not tested on a real Mac", pull["body"])
 
     def test_what_the_maintainer_reads_does_not_change(self):
         pull = self.publish()

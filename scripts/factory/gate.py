@@ -206,8 +206,8 @@ class Gate:
                 raise
             self.robot("POST", HERE + "/git/refs", {"ref": "refs/heads/factory/" + name, "sha": commit})
 
-    def publish(self, name, change):
-        self.push(name, self.commit(change, 0))
+    def page(self, name, change):
+        """The title and text of the pull request. They always describe the change that the branch has."""
         body = "Improvement task: %s\n\nA scheduled task proposed this change, and a program published it. No person has read it yet.\n" % name
         for paths, warning in READ_CLOSELY:
             if any(path.startswith(paths) for path, _, _ in change.files):
@@ -216,7 +216,17 @@ class Gate:
             body += "\n**Not tested on a real Mac:** GitHub's Macs do not show the menu bar, the installer, the battery or the heat.\n"
         if change.text:
             body += "\nThe task's own words, not checked by anybody:\n\n```text\n%s\n```\n" % change.text
-        self.robot("POST", HERE + "/pulls", {"title": change.title, "body": body, "head": "factory/" + name, "base": "main", "draft": True})
+        return {"title": change.title, "body": body}
+
+    def publish(self, name, change):
+        self.push(name, self.commit(change, 0))
+        self.robot("POST", HERE + "/pulls", dict(self.page(name, change), head="factory/" + name, base="main", draft=True))
+
+    def update(self, name, pull, change, updates):
+        """The page first: if the gate stops between the two, the next run still sees the old branch and does both again."""
+        commit = self.commit(change, updates)
+        self.robot("PATCH", "%s/pulls/%d" % (HERE, pull["number"]), self.page(name, change))
+        self.push(name, commit)
 
     # --- follow -------------------------------------------------------------
 
@@ -292,7 +302,7 @@ class Gate:
                 return self.follow(pull)
             if mark[1] >= MAX_UPDATES:
                 return self.hand_over(pull, "it changed too often")
-            self.push(name, self.commit(change, mark[1] + 1))
+            self.update(name, pull, change, mark[1] + 1)
             return "updated"
         if not change:
             return "nothing waits"
