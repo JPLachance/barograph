@@ -491,7 +491,7 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=202ba2e44ef03df19dfc7d89b08491ece392f49cbe19adaf2127aa34a0948ca6
+WF_SHA=10f3d8b509fefd14db5a93c93a7bdab51d52123b9036a80e2f12e76150a69c06
 [[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
@@ -509,15 +509,41 @@ for wf in .github/workflows/*; do
   while IFS= read -r line; do
     [[ "$line" =~ ^[[:space:]-]*uses:\ ($allowed_actions)@ ]] || bad "$wf: '$line' (an action that nobody reviewed: a shared cache, or an AI that obeys strangers)"
   done < <(grep -iE '(^|[^[:alnum:]_])uses[[:space:]]*:' "$wf")
-  forbid "$wf" '\$\{\{[^}]*[Ss][Ee][Cc][Rr][Ee][Tt][Ss]|secrets:[[:space:]]*inherit' "a workflow holds a secret that code from a pull request could steal"
+  if [[ "$wf" != .github/workflows/factory.yml ]]; then
+    forbid "$wf" '\$\{\{[^}]*[Ss][Ee][Cc][Rr][Ee][Tt][Ss]|secrets:[[:space:]]*inherit' "a workflow holds a secret that code from a pull request could steal"
+    forbid "$wf" 'environment:.*factory|name:[[:space:]]*["'"'"']?factory' "another workflow could read the key of the factory's robot"
+  fi
   forbid "$wf" 'allow-unsafe-pr-checkout' "a pull request's code could change what a trusted workflow uses"
   forbid "$wf" '[Cc]laude|[Aa]nthropic|[Oo]pen[Aa][Ii]|[Gg]emini|[Cc]opilot' "an AI in a workflow obeys text that a stranger wrote"
   case "$wf" in
-    .github/workflows/release.yml|.github/workflows/scorecard.yml)
+    .github/workflows/release.yml|.github/workflows/scorecard.yml|.github/workflows/factory.yml)
       [[ "$triggers" != *pull_request* ]] || bad "$wf: a pull request starts a workflow that can write" ;;
     *) forbid "$wf" ':[[:space:]]*["'"'"']?write' "a workflow that runs code from a pull request can write" ;;
   esac
 done
+# The factory's gate holds a key, so nothing from outside starts it, and the job with the key can write nothing else.
+FW=.github/workflows/factory.yml
+[[ "$(awk '/^on:$/ {on = 1; next} on && /^[^ #]/ {exit} on && /^  [^ #]/ {print $1}' $FW | tr '\n' ' ')" == "schedule: workflow_dispatch: " ]] ||
+  bad "$FW: another trigger (a stranger starts the job that holds the robot's key)"
+[[ "$(grep -iE 'secrets' $FW)" == '          FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}' ]] || bad "$FW: a secret is used in another way"
+gate_job="$(sed -n '/^  gate:$/,$p' $FW)"
+[[ "$(grep -c 'environment:' $FW)" == 1 && "$gate_job" == *$'\n    environment: factory\n'* && "$gate_job" == *'secrets.FACTORY_APP_KEY'* ]] ||
+  bad "$FW: only the gate job, in the environment that only main can use, may hold the robot's key"
+[[ "$(grep -c '^  [a-z][a-z-]*:$' <<<"$gate_job")" == 1 ]] || bad "$FW: the gate job must be the last one, so that it can be checked"
+! grep -E ':[[:space:]]*["'"'"']?write' <<<"$gate_job" >/dev/null || bad "$FW: the job with the robot's key can also start a stranger's run"
+[[ "$(grep -c "^    if: github.ref == 'refs/heads/main' && vars.FACTORY == 'on'$" $FW)" == 2 ]] || bad "$FW: a job runs from a branch, or cannot be switched off"
+FG=scripts/factory/gate.py FP=scripts/factory/proposal.py
+require $FG 'TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn")' "the factory publishes a weakness before its fix"
+require $FG '{"contents": "write", "pull_requests": "write"}' "the robot's token can do more than propose"
+require $FG 'narrow_token(app, MAILBOX, {"contents": "read"})' "the gate can write in the private repository"
+require $FG 'login in (None, user["login"]) and repository == "%s/%s" % (OWNER, PUBLIC)' "a stranger's pull request passes for the robot's"
+require $FG 'if made["sha"] != change.tree:' "the gate publishes something else than what it checked"
+require $FP 'if is_judge(path):' "a proposal changes what judges it"
+require $FP 'if not SAFE_PATH.fullmatch(path):' "a proposal adds a file that a tool or an AI obeys by itself"
+require $FP 'if not {old_mode, mode} <= set(MODES + (NONE,)):' "a proposal adds a link to another file"
+require $FP 'resource.setrlimit(resource.RLIMIT_AS, (GIT_MEMORY, GIT_MEMORY))' "a small bundle fills the memory, and stops the gate for every task"
+require $FP 'if any(len(line) > MAX_LINE for line in added)' "a proposal hides a command at the end of a long line"
+require $FP '"GIT_CONFIG_GLOBAL": "/dev/null"' "Git reads a hostile bundle with settings that nobody checked"
 # Every file of the repository: what Git has or would add, or in a copy without .git, what is there.
 if [[ -e .git ]]; then repo="$(git -c core.quotePath=true ls-files --cached --others --exclude-standard)"
 else repo="$(find . -name .build -prune -o ! -type d -print | sed 's|^\./||')"; fi
@@ -586,6 +612,11 @@ want="$(printf 'version: 3\nreviews:\n  behavior:\n    auto_approvals:\n'
 # checks are ci.yml's: CodeQL's don't run on forks, and nobody could merge one.
 RS=.github/rulesets/main-checks.json RS_SHA=1f7446a202f86260ba141bde7d387f5ebcfc95e6ddd4e29fff0fbc9dbdb70796
 [[ "$(shasum -a 256 < $RS 2>/dev/null)" == "$RS_SHA "* ]] || bad "$RS: changed (check that it still binds everyone on main, update RS_SHA here, then import it again)"
+# What the factory's robot cannot write: every tag, and every branch but its own.
+for pair in other-branches.json:f8686c03d6da5b6583a95d4bedd01400c5c090f371271445cce168ce16b54ff4 all-tags.json:24fe3ce5b13b856ce13f8af671d58be4d721adf6e308ad3940bc3919df328b52; do
+  f=".github/rulesets/${pair%%:*}"
+  [[ "$(shasum -a 256 < "$f" 2>/dev/null)" == "${pair#*:} "* ]] || bad "$f: changed (check who can pass over it, update its checksum here, then import it again)"
+done
 [[ -f SECURITY.md ]] || bad "SECURITY.md is missing (vulnerability reporting)"
 
 if (( failures )); then

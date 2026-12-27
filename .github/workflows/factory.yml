@@ -1,0 +1,60 @@
+name: Factory
+
+# The gate: publishes what the scheduled tasks propose, as pull requests by a robot that cannot merge.
+# docs/maintain/improve.md explains it. It holds the robot's key, so it never runs a proposal's code, and
+# it runs only from main. The variable FACTORY is its switch: any value but "on" stops it.
+on:
+  schedule:
+    - cron: "13,43 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# One gate at a time, and never stop one half-way.
+concurrency:
+  group: factory
+  cancel-in-progress: false
+
+jobs:
+  # The right to start a job again could also approve a stranger's run. So this job has no key.
+  restart:
+    name: Start the jobs again that got no Mac
+    if: github.ref == 'refs/heads/main' && vars.FACTORY == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read # which ones are the robot's?
+      actions: write # start a job again
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start them again
+        env:
+          WORKFLOW_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/factory/gate.py --restart
+
+  gate:
+    name: Gate
+    if: github.ref == 'refs/heads/main' && vars.FACTORY == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Only main can use this environment. Create it before the switch is on: GitHub creates a missing one
+    # without that limit.
+    environment: factory
+    permissions:
+      contents: read
+      checks: read # is the pull request green?
+      actions: read # did a job get no Mac?
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # a proposal starts from a commit of main
+      - name: Publish and follow the proposals
+        env:
+          FACTORY_APP_ID: ${{ vars.FACTORY_APP_ID }}
+          FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}
+          WORKFLOW_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/factory/gate.py

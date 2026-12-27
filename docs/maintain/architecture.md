@@ -20,6 +20,7 @@ works](../explain/how-it-works.md) first: it shows the parts and how data moves 
 | Reports for AI agents, and `barograph claude tune` | `skills/` |
 | Tests | `scripts/tests/`, `exporter/Tests/` |
 | CI and releases | `.github/workflows/` |
+| The gate that publishes the scheduled tasks' changes | `scripts/factory/`, `.github/workflows/factory.yml` |
 
 ### barograph-exporter
 
