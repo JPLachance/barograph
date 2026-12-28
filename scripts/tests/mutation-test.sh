@@ -129,6 +129,42 @@ mutations=(
   ".github/workflows/ci.yml|s/contents: read/contents: write/"
   ".github/workflows/macos.yml|s/HOMEBREW_NO_AUTO_UPDATE: \"1\"/KEY: \${{ secrets.KEY }}/"
   ".github/workflows/release.yml|/^    environment: release/d"
+  ".github/workflows/factory.yml|s/^  workflow_dispatch:/  workflow_run:/"
+  ".github/workflows/factory.yml|s/^  schedule:/  repository_dispatch:\\
+  schedule:/"
+  ".github/workflows/factory.yml|/^    environment: factory/d"
+  ".github/workflows/factory.yml|s/^    environment: factory/    environment: other/"
+  ".github/workflows/factory.yml|s/WORKFLOW_TOKEN: .*/WORKFLOW_TOKEN: \${{ secrets.FACTORY_APP_KEY }}/"
+  ".github/workflows/factory.yml|s/actions: read/actions: write/"
+  ".github/workflows/factory.yml|s/^    if: github.ref == 'refs\/heads\/main' \&\& /    if: /"
+  ".github/workflows/factory.yml|s/ \&\& vars.FACTORY == 'on'//"
+  ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/    environment: factory\\
+&/"
+  ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/    environment:\\
+      name: factory\\
+&/"
+  ".github/workflows/factory.yml|s/^        run: python3 -I scripts.factory.gate.py$/&\\
+  later:\\
+    runs-on: ubuntu-24.04\\
+    steps:\\
+      - run: \"true\"/"
+  "scripts/factory/gate.py|s/\"bugs\", \"docs\"/\"security\", \"docs\"/"
+  "scripts/factory/gate.py|s/\"pull_requests\": \"write\"}/\"pull_requests\": \"write\", \"workflows\": \"write\"}/"
+  "scripts/factory/gate.py|s/MAILBOX, {\"contents\": \"read\"}/MAILBOX, {\"contents\": \"write\"}/"
+  "scripts/factory/gate.py|s/ and repository == \"%s\/%s\" % (OWNER, PUBLIC)//"
+  "scripts/factory/gate.py|s/HTTPS_ONLY.open(request/urllib.request.urlopen(request/"
+  "scripts/factory/gate.py|s/= urllib.request.OpenerDirector()/= urllib.request.build_opener()/"
+  "scripts/factory/gate.py|s/if made\[\"sha\"\] != change.tree:/if False:/"
+  "scripts/factory/gate.py|s/if self.mark(there) != change.id:/if False:/"
+  "scripts/factory/gate.py|s/self.robot(\"POST\", HERE + \"\/git\/refs\"/self.robot(\"PATCH\", HERE + \"\/git\/refs\"/"
+  "scripts/factory/proposal.py|s/if is_judge(path):/if False:/"
+  "scripts/factory/proposal.py|s/if not SAFE_PATH.fullmatch(path):/if False:/"
+  "scripts/factory/proposal.py|s/if not {old_mode, mode} <= .*/if False:/"
+  "scripts/factory/proposal.py|/RLIMIT_AS/d"
+  "scripts/factory/proposal.py|s/if any(len(line) > MAX_LINE for line in added)/if False/"
+  "scripts/factory/proposal.py|s/\"GIT_CONFIG_GLOBAL\": /\"X\": /"
+  ".github/rulesets/other-branches.json|s/refs\/heads\/factory/refs\/heads/"
+  ".github/rulesets/all-tags.json|s/~ALL/refs\/tags\/v*/"
   $'README.md|s/^# /# \xe2\x80\x8b/'
   $'exporter/Package.swift|s/^let /\xf3\xa0\x81\x81&/'
   # Proxies never see requests to this Mac's services (and the password).

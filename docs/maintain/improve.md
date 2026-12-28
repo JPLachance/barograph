@@ -26,13 +26,67 @@ run uses it.
 | [next](../../.claude/skills/improve/tasks/next.md) | Each month | Proposes one bigger idea, and changes nothing |
 
 [The rules for all tasks](../../.claude/skills/improve/SKILL.md) limit what they can do. They never use the maintainer's
-Mac, and they never open a pull request: a conversation that the maintainer starts reads the change, tests it on the
-Mac after a yes, and opens it. If two of their changes wait for the maintainer, the tasks start nothing new.
+Mac, and they never open a pull request. While [the gate](#how-a-change-becomes-a-pull-request) is off, a conversation that
+the maintainer starts reads the change, tests it on the Mac after a yes, and opens it. If two of their changes wait for the maintainer, the tasks start nothing new.
 
 No scheduled task has access to this repository on GitHub: each clones it like anybody. *targets* and *learn* need
 that access to read the checks and the reviews, so they have no schedule.
 
 You can also run one by hand. In Claude Code, write: *Use the improve skill to do the bugs task.*
+
+## How a change becomes a pull request
+
+A task never opens a pull request. *The gate* does: a program without AI, in `scripts/factory/`. GitHub starts it two
+times each hour from `main`, in [factory.yml](../../.github/workflows/factory.yml). It works only while the repository
+variable `FACTORY` is `on`.
+
+1. A task saves its change as a Git bundle, `improve/NAME.bundle`, in the private repository `barograph-upkeep`, the
+   mailbox.
+2. The gate reads the bundle as data. It never runs it.
+3. The gate opens a draft pull request, as a robot that cannot merge.
+4. CI tests the draft. If GitHub had no free Mac, the gate starts that job again, five times at most.
+5. When each check is green, the gate ends the draft and asks the maintainer for a review. If a check fails, it says so on the
+   pull request, and asks too.
+
+The gate refuses a change that:
+
+- has more than 400 lines or 30 files
+- adds a line of more than 600 characters, or more than 40,000 characters
+- does not start from a commit of `main`
+- has a hidden file, a link, a binary file or a file that becomes a program
+- changes a file that judges changes or instructs an AI, such as CI, the security tests, a `SKILL.md` or the gate. The list
+  is `JUDGES` in `scripts/factory/proposal.py`.
+
+A refused change waits in the mailbox for a conversation, as in section 4 of the skill. The *security* task never uses the
+gate, because a public fix also shows the problem.
+
+At most four of these pull requests are open, one for each task. The gate never changes a pull request after it opened it. A
+newer proposal of that task waits until the pull request is merged or closed. To see what the gate did, read its last run on
+the *Actions* page.
+
+### Set up the gate
+
+Do these steps in this order. The switch is last, because GitHub creates a missing environment without any protection.
+
+1. Create the mailbox: a private repository, `barograph-upkeep`. In the text of each scheduled task, say that *the project's
+   files* in the skill are this repository, and that the task commits its files there, in `improve/`, and pushes them. Do not do
+   this for the *security* task: give it a private repository of its own. Otherwise another task could copy a weakness
+   into a public change before its fix.
+2. In [Rules](https://github.com/JPLachance/barograph/settings/rules), import
+   [all-tags.json](../../.github/rulesets/all-tags.json) and [other-branches.json](../../.github/rulesets/other-branches.json).
+   They keep the robot away from tags and from other branches. Dependabot and CodeRabbit can pass over the second one.
+3. Create a private GitHub App with two repository permissions: *Contents* and *Pull requests*, both *Read and write*. Turn off
+   its webhook. Install it only on this repository and on the mailbox.
+4. In [Environments](https://github.com/JPLachance/barograph/settings/environments), create `factory`. Under *Deployment
+   branches and tags*, allow only the branch `main`.
+5. In that environment, add the App's private key as the secret `FACTORY_APP_KEY`. Then delete the file.
+6. In [Variables](https://github.com/JPLachance/barograph/settings/variables/actions), add `FACTORY_APP_ID`, the App's client ID.
+7. Try the real robot, because the tests use a false GitHub. GitHub must refuse its merge, its push to `main`, its tag and its
+   branch outside `factory/`. It must accept and sign the robot's commit, and send you its request for a review.
+   GitHub never gives a secret back, so make a second key for this. Delete it on GitHub after.
+8. Add the variable `FACTORY` with the value `on`.
+
+To stop the gate, delete the variable `FACTORY`. To stop the robot, suspend the App.
 
 ## The targets
 
