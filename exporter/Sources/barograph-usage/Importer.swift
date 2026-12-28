@@ -22,8 +22,6 @@ final class ImportLog {
     /// The import's end: lines from then on are left to the live reader.
     var until = Double.infinity
     var reachedUntil = false
-    /// From then on barograph had recorded both usage and what requests carried.
-    var recordedFrom: Double { max(usageBefore, contextBefore) }
     /// On a try after a failure, how far the first try read each file.
     var limits: [String: Int]?
     /// When barograph started recording usage (tokens, cost, requests...) and
@@ -35,8 +33,6 @@ final class ImportLog {
     private var projects: [String: String] = [:]
     private var requestCount = 0, checkpointCount = 0
     var checkpointLimit = ImportLog.maxCheckpoints
-
-    var totalRequests: Int { requestCount }
 
     func request(session: String, project: String, model: String, priced: Double) {
         guard priced > 0, priced.isFinite, requestCount < Self.maxRequests else { return }
