@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the skill's health report: the hours that it says were not recorded, and
-what it says that barograph itself costs.
+what it says that barograph itself costs, and the time between two samples.
 
 Run: python3 -I scripts/tests/health-report-test.py
 """
@@ -35,6 +35,20 @@ class FakeVM:
             if count or "or vector(0)" in query:
                 values.append([t, str(count)])
         return [{"metric": {}, "values": values}] if values else []
+
+
+def report(hours, answers, settings=None, times=()):
+    """The report from a VictoriaMetrics that has only these {query: value or rows}, and
+    samples at these times."""
+    rows = {q: a if isinstance(a, list) else [({}, a)] for q, a in answers.items()}
+    vm = mock.Mock(auth="Basic x")
+    vm.vector.side_effect = lambda q: rows.get(q, [])
+    vm.scalar.side_effect = lambda q: rows[q][0][1] if q in rows else None
+    vm.matrix.return_value = []
+    vm.times.return_value = list(times)
+    nowhere = {"var": Path("/nonexistent"), "logs": Path("/nonexistent"), "settings": settings or {}, "port": "18428"}
+    with mock.patch.object(hr, "VM", return_value=vm), mock.patch.object(hr, "locate", return_value=nowhere):
+        return hr.build(hours)
 
 
 class Unrecorded(unittest.TestCase):
@@ -80,16 +94,35 @@ class OwnCost(unittest.TestCase):
         # Grafana used 400 MB in a quarter of 1,000 samples: 100 MB on average, not 400.
         total = 'sum by (app) (sum_over_time(barograph_process_footprint_bytes{app=~"%s"}[24h]))' % hr.BAROGRAPH_APPS
         samples = "scalar(count_over_time(barograph_memory_available_percent[24h]))"
-        answers = {"count(barograph_exporter_info)": [({}, 1.0)],
-                   "%s / %s" % (total, samples): [({"app": "grafana"}, 250 * 400e6 / 1000)]}
-        vm = mock.Mock(auth="Basic x")
-        vm.vector.side_effect = lambda q: answers.get(q, [])
-        vm.scalar.side_effect = lambda q: answers[q][0][1] if q in answers else None
-        vm.matrix.return_value = []
-        nowhere = {"var": Path("/nonexistent"), "logs": Path("/nonexistent"), "settings": {}, "port": "18428"}
-        with mock.patch.object(hr, "VM", return_value=vm), mock.patch.object(hr, "locate", return_value=nowhere):
-            cost = hr.build(24)["barograph_cost"]
+        cost = report(24, {"count(barograph_exporter_info)": 1.0,
+                           "%s / %s" % (total, samples): [({"app": "grafana"}, 250 * 400e6 / 1000)]})["barograph_cost"]
         self.assertEqual(cost["memory_mb_avg_by_app"], [{"name": "grafana", "value": 100.0}])
+
+
+class SamplingInterval(unittest.TestCase):
+    def coverage(self, times, busiest_hour, setting="99"):
+        """`busiest_hour` is the most samples that a full clock hour has."""
+        metric = "barograph_memory_available_percent"
+        answers = {"count(barograph_exporter_info)": 1.0, "count_over_time(%s[24h])" % metric: float(len(times))}
+        if busiest_hour:
+            answers["max_over_time(count_over_time(%s[1h])[24h:1h])" % metric] = float(busiest_hour)
+        got = report(24, answers, {"BAROGRAPH_INTERVAL": setting} if setting else {}, times)["coverage"]
+        return got["sampling_interval_s"], got["recorded_hours"]
+
+    def test_the_first_hour_is_not_counted_as_a_full_one(self):
+        # Ten minutes after the installation. An hour ended 20 seconds after the first sample.
+        self.assertEqual(self.coverage(range(0, 601, 10), 3), (10, 0.2))
+
+    def test_short_wakes_and_a_restart_do_not_change_it(self):
+        wakes = [wake + t for wake in range(0, 20 * HOUR, 480) for t in range(0, 61, 10)]
+        self.assertEqual(self.coverage(sorted(wakes + [13]), 56), (10, 2.9))
+
+    def test_a_longer_interval_since_yesterday_does_not_change_the_busiest_hour(self):
+        self.assertEqual(self.coverage(range(0, 10 * HOUR, 30), 360)[0], 10)
+
+    def test_the_setting_counts_before_two_samples(self):
+        self.assertEqual(self.coverage([0], 1, "30")[0], 30)
+        self.assertEqual(self.coverage([0], None, None)[0], 10)
 
 
 if __name__ == "__main__":

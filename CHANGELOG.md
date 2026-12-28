@@ -27,6 +27,8 @@ change is listed under **Changed**.
   sometimes counted as if it ran all the time.
 - The health report left out the hours in which nothing at all was recorded, so a Mac that
   slept for a full night could show no gap. It now lists each gap with its start and end.
+- The health report's recorded hours, CPU hours and disk writes were many times too high in the
+  first two hours after the installation, and on a Mac that never woke for a full hour.
 
 ## [0.3.0] - 2026-12-23
 
