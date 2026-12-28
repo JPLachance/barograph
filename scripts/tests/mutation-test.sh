@@ -165,6 +165,11 @@ mutations=(
   "scripts/tests/sarif-check.sh|s/^\[\[ -z \"\$findings\" \]\] ||/true ||/"
   "scripts/tests/sarif-check.sh|s/ && \"\${GITHUB_EVENT_NAME:-}\" != pull_request//"
   ".github/workflows/factory.yml|s/^  workflow_dispatch:/  workflow_run:/"
+  ".github/workflows/factory.yml|/^    branches: \[main\]/d"
+  ".github/workflows/factory.yml|s/^    branches: \[main\]/&\\
+    tags: ['*'] # cron:/"
+  ".github/workflows/factory.yml|s/WORKFLOW_TOKEN: .*/&\\
+          TEXT: \${{ github.event.head_commit.message }}/"
   ".github/workflows/factory.yml|s/^  schedule:/  repository_dispatch:\\
   schedule:/"
   ".github/workflows/factory.yml|/^    environment: factory/d"

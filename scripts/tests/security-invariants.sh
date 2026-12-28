@@ -514,7 +514,7 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=ad854607020bb902b03bf320ec46d0cfd75dd4abd04dd632b78de80f262c8ac8
+WF_SHA=74fbee72628269916cc9d442cc4c1c92495edf8b5adf5889047f5f16c4c629fe
 [[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
@@ -568,8 +568,10 @@ require scripts/tests/sarif-check.sh '&& "${GITHUB_EVENT_NAME:-}" != pull_reques
 require scripts/tests/sarif-check.sh '[[ -z "$findings" ]] || {' "a weakness in the Swift code leaves the check green"
 # The factory's gate holds a key, so nothing from outside starts it, and the job with the key can write nothing else.
 FW=.github/workflows/factory.yml
-[[ "$(awk '/^on:$/ {on = 1; next} on && /^[^ #]/ {exit} on && /^  [^ #]/ {print $1}' $FW | tr '\n' ' ')" == "schedule: workflow_dispatch: " ]] ||
+[[ "$(awk '/^on:$/ {on = 1; next} on && /^[^ #]/ {exit} on && /^ *[^ #]/' $FW | grep -vE '^    - cron: "[0-9,*/ ]+"$')" == \
+  $'  schedule:\n  push:\n    branches: [main]\n  workflow_dispatch:' ]] ||
   bad "$FW: another trigger (a stranger starts the job that holds the robot's key)"
+forbid $FW 'github\.event|github *\[|toJSON|GITHUB_EVENT' "text of others, such as a commit message, reaches the job with the robot's key"
 [[ "$(grep -iE 'secrets' $FW)" == '          FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}' ]] || bad "$FW: a secret is used in another way"
 gate_job="$(sed -n '/^  gate:$/,$p' $FW)"
 [[ "$(grep -c 'environment:' $FW)" == 1 && "$gate_job" == *$'\n    environment: factory\n'* && "$gate_job" == *'secrets.FACTORY_APP_KEY'* ]] ||
