@@ -18,7 +18,8 @@ home folder.
 | A dashboard's queries, on Linux | `scripts/tests/demo-stack.sh python3 -I scripts/tests/dashboard-check.py` |
 | Documentation | `python3 -I scripts/tests/docs-check.py` |
 | A security measure | `scripts/tests/security-invariants.sh && scripts/tests/mutation-test.sh` |
-| Installation, Grafana or VictoriaMetrics settings | `(cd exporter && swift build -c release) && scripts/tests/e2e-stack.sh`, which starts the real programs |
+| Installation, Grafana or VictoriaMetrics settings | `(cd exporter && swift build -c release) && scripts/tests/e2e-stack.sh`, which starts the real programs. On Linux with Docker, only `scripts/tests/e2e-stack.sh`, and not as root. |
+| A shell script or Python, without a Mac | `scripts/tests/bash-3.2.sh bash scripts/tests/common-test.sh`, or `scripts/tests/python-3.9.sh` |
 
 Before you push, run everything:
 
@@ -92,11 +93,16 @@ So:
 | Lint, dashboards, documentation, licenses | Every pull request |
 | Workflow security (zizmor), secrets (TruffleHog), code (Semgrep) | Every pull request |
 | CodeQL for Python and GitHub Actions | Every pull request and each week, through GitHub's default setup. It is a setting on GitHub, not a workflow in this repository. |
-| CodeQL for Swift, in [swift-scan.yml](../../.github/workflows/swift-scan.yml). A finding makes the check red. It is not in GitHub's Security tab. | Pull requests that change the Swift code, and each week |
-| Swift that does not need a Mac, and the dashboards' queries, on Linux | Every pull request |
-| Build, unit tests and end-to-end test on macOS | Pull requests that change what runs on a Mac |
+| CodeQL for Swift, in [swift-scan.yml](../../.github/workflows/swift-scan.yml). A finding makes the check red. It is not in GitHub's Security tab. | Pull requests that change the Swift code, and two times each week. It needs a Mac: CodeQL cannot read Swift on Linux. |
+| Swift that does not need a Mac, the dashboards' queries and the end-to-end test, on Linux | Every pull request |
+| Everything that needs a Mac, in [macos.yml](../../.github/workflows/macos.yml): the exporter, the menu bar view, and the scripts with macOS's own tools | Pull requests that change `exporter/`, `scripts/barograph` or a shell script in `scripts/`, and two times each week |
 | OpenSSF Scorecard | Each week, and on `main` |
 | Record of what each job contacts (Harden-Runner) | Every job, except the release and the factory |
+
+GitHub has few Macs for public repositories. A job that gets none stops after 15 minutes, and says nothing about the
+change. So put a new check on Linux if it can run there. No Mac job is a required check of `main`.
+
+Do not add your own Mac as a runner. The repository is public, so a pull request could then run a stranger's code on it.
 
 ## See what CI contacts
 

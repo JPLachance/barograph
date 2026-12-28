@@ -22,6 +22,7 @@ export PATH="/tmp/checks/bin:$PATH"
 | You changed | Do this | Then look at |
 |---|---|---|
 | Swift for Claude Code usage or metric items | `scripts/tests/linux-swift.sh` | The test that you added |
+| A shell script, or a setting of Grafana, VictoriaMetrics or Telegraf | `scripts/tests/bash-3.2.sh bash scripts/tests/common-test.sh`, then `scripts/tests/e2e-stack.sh` as a user other than root | The lines of `barograph doctor` |
 | A dashboard | `scripts/tests/demo-stack.sh python3 -I scripts/tests/dashboard-check.py`, then `scripts/tests/demo-stack.sh node scripts/tests/screenshot.js UID /tmp/dashboard.png`. UID is the changed dashboard: `barograph-overview`, `barograph-processes` or `barograph-claude` | The picture: open it, and read each panel that you changed |
 | The health report | `scripts/tests/demo-stack.sh python3 -I skills/barograph-health/scripts/health_report.py --hours 6` | The numbers, against `docs/images/demo_data.py` |
 | Another Python script | Its test in `scripts/tests/`, then the script itself | Its output |
@@ -40,7 +41,8 @@ pull request.
 
 ## 4. Use a Mac
 
-Linux cannot run `barograph-exporter`, the menu bar view, the installation or `barograph doctor`.
+Linux cannot run `barograph-exporter`, the menu bar view or the installation, and its `stat`, `sed` and `ls` are not
+macOS's.
 For these, run `scripts/tests/local-ci.sh` on a Mac, from a separate copy of the branch. It uses
 its own ports and a temporary home folder. Never run `barograph install` for a test: it restarts
 the user's barograph.

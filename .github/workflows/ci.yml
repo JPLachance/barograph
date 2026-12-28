@@ -34,6 +34,8 @@ jobs:
         run: scripts/tests/mutation-test.sh
       - name: Security helpers behave (validation, secrets, purge guard)
         run: scripts/tests/common-test.sh
+      - name: Security helpers behave with Bash 3.2, the version in macOS
+        run: scripts/tests/bash-3.2.sh bash scripts/tests/common-test.sh
 
   lint:
     name: Lint (shellcheck, dashboards, licenses)
@@ -50,8 +52,10 @@ jobs:
           persist-credentials: false
       - name: Shellcheck (preinstalled on the runner)
         run: shellcheck -x scripts/*.sh scripts/barograph scripts/tests/*.sh .githooks/pre-commit
-      - name: Python tests, and dashboards are up to date (macOS repeats these with its older Python)
+      - name: Python tests, and dashboards are up to date
         run: scripts/tests/python-compat.sh python3
+      - name: The same with Python 3.9, the version in macOS
+        run: scripts/tests/python-3.9.sh
       - name: Documentation matches the code
         run: python3 -I scripts/tests/docs-check.py
       - name: License audit (committed SBOMs)
@@ -73,6 +77,23 @@ jobs:
       # GitHub often has no free Mac. This finds most Swift problems without one.
       - name: Build (warnings are errors) and unit tests
         run: scripts/tests/linux-swift.sh
+
+  stack:
+    name: End-to-end security test (real services)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # With Bash 3.2, the version in macOS.
+      - name: barograph doctor against VictoriaMetrics, Grafana, Telegraf and barograph-usage
+        run: scripts/tests/bash-3.2.sh scripts/tests/e2e-stack.sh
 
   dashboards:
     name: Dashboards (every query is valid)

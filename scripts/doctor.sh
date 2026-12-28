@@ -20,7 +20,8 @@ loopback_only() {   # <port>
   [[ -n "$addrs" ]] && ! grep -qvE '^(127\.0\.0\.1|\[::1\]):' <<<"$addrs"
 }
 
-mode_of() { stat -f '%Lp' "$1" 2>/dev/null; }
+# GNU stat first: it can come before macOS's own in PATH, and its -f means something else.
+mode_of() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null; }
 
 echo "VictoriaMetrics (127.0.0.1:$BAROGRAPH_VM_PORT)"
 vm="http://127.0.0.1:$BAROGRAPH_VM_PORT"

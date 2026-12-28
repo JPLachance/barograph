@@ -14,7 +14,6 @@
 set -euo pipefail
 (( $# )) || { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-if [[ "$(uname)" != Linux ]] || ! docker info >/dev/null 2>&1; then echo "needs Docker on Linux" >&2; exit 1; fi
 
 ports=(28428 23000)   # VictoriaMetrics, Grafana
 for port in "${ports[@]}"; do
@@ -22,6 +21,9 @@ for port in "${ports[@]}"; do
 done
 
 tmp="$(mktemp -d)"
+# shellcheck source=containers.sh
+source "$repo/scripts/tests/containers.sh"
+need_docker
 containers=()
 cleanup() { (( ${#containers[@]} )) && docker rm -f "${containers[@]}" >/dev/null 2>&1; rm -rf "$tmp"; }
 trap cleanup EXIT
@@ -38,24 +40,16 @@ mkdir -p "$BAROGRAPH_VAR"/{victoriametrics,grafana/plugins} "$BAROGRAPH_LOGS"
 ensure_secrets
 BAROGRAPH_VM_PASSWORD="$(<"$VM_PASSWORD_FILE")"
 
-# start <name> <image> <docker run option...> -- <argument...>: as you, on this machine's network.
+# start <name> <in_container argument...>
 start() {
-  local name="barograph-demo-$1-$$" image="$2" options=(); shift 2
-  while [[ "$1" != -- ]]; do options+=("$1"); shift; done; shift
+  local name="barograph-demo-$1-$$"; shift
   containers+=("$name")
-  docker run --detach --name "$name" --network host --user "$(id -u):$(id -g)" \
-    --volume "$tmp:$tmp" "${options[@]}" "$image" "$@" >/dev/null
+  (in_container --detach --name "$name" "$@") >/dev/null
 }
-# The latest versions, as Homebrew gives them to users.
 vm_args
-start vm victoriametrics/victoria-metrics:latest -- "${VM_ARGS[@]}" -search.latencyOffset=0s
-export BAROGRAPH_HOME="$repo" BAROGRAPH_VAR BAROGRAPH_URL BAROGRAPH_VM_PASSWORD   # by name: not in docker's arguments
-# The image points Grafana at folders of its own; grafana.ini's must win.
-image_paths=(--env GF_PATHS_PROVISIONING= --env GF_PATHS_DATA= --env GF_PATHS_LOGS= --env GF_PATHS_PLUGINS=)
-start grafana grafana/grafana:latest --volume "$repo:$repo:ro" --entrypoint grafana "${image_paths[@]}" \
-  --env HOME --env BAROGRAPH_HOME --env BAROGRAPH_VAR --env BAROGRAPH_URL --env BAROGRAPH_HOST \
-  --env BAROGRAPH_VM_PORT --env BAROGRAPH_GRAFANA_PORT --env BAROGRAPH_VM_PASSWORD \
-  -- server --config "$repo/config/grafana/grafana.ini" --homepath /usr/share/grafana
+start vm "$VM_IMAGE" "${VM_ARGS[@]}" -search.latencyOffset=0s
+export BAROGRAPH_HOME="$repo" BAROGRAPH_VAR BAROGRAPH_URL BAROGRAPH_VM_PASSWORD
+start grafana "${GRAFANA_CONTAINER[@]}" server --config "$repo/config/grafana/grafana.ini" --homepath /usr/share/grafana
 unset BAROGRAPH_VM_PASSWORD
 
 vm="http://127.0.0.1:$BAROGRAPH_VM_PORT" ready=false

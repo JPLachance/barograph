@@ -491,7 +491,7 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=307335b68bc94d2474c47afb9b8334d1d4746c86f8a44e27e651f5a1d7b3effe
+WF_SHA=ab0955d8f999de64ba7caf04d20365afb2b64f48f6c6e1d86186bc15ab12892f
 [[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
@@ -600,6 +600,9 @@ require scripts/tests/python-compat.sh 'for test in scripts/tests/*-test.py; do 
 require $IM '**Never** merge, approve, publish a version, push a tag, change a setting on GitHub, or weaken' "a scheduled task could ship its own change"
 require scripts/tests/linux-swift.sh '--network none' "the Swift tests could reach the network"
 require scripts/tests/linux-swift.sh ':/repo:ro"' "the Swift tests could change your files"
+require scripts/tests/python-3.9.sh '--network none' "the Python tests could reach the network"
+require scripts/tests/python-3.9.sh ':/repo:ro"' "the Python tests could change your files"
+require scripts/tests/bash-3.2.sh 'image=bash@sha256:' "a moved tag brings another program into CI"
 require scripts/tests/demo-stack.sh 'umask 077' "other accounts could read the demo's password"
 require $IM 'scripts/tests/owner_text.py' "a scheduled task reads what a stranger wrote on GitHub"
 require .claude/skills/improve/tasks/bugs.md 'owner_text.py issues' "a scheduled task reads a stranger's issue"
