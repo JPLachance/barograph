@@ -140,6 +140,12 @@ mutations=(
       - uses: step-security\/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1\\
         with:\\
           egress-policy: audit/"
+  ".github/workflows/swift-scan.yml|s/^        run: scripts.tests.sarif-check.*/        run: \"true\"/"
+  ".github/workflows/swift-scan.yml|s/upload: never/upload: always/"
+  ".github/workflows/swift-scan.yml|/upload-database: false/d"
+  ".github/workflows/swift-scan.yml|/queries: security-extended/d"
+  "scripts/tests/sarif-check.sh|s/^\[\[ -z \"\$findings\" \]\] ||/true ||/"
+  "scripts/tests/sarif-check.sh|s/ && \"\${GITHUB_EVENT_NAME:-}\" != pull_request//"
   ".github/workflows/factory.yml|s/^  workflow_dispatch:/  workflow_run:/"
   ".github/workflows/factory.yml|s/^  schedule:/  repository_dispatch:\\
   schedule:/"

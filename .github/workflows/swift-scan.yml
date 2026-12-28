@@ -1,0 +1,57 @@
+name: Swift scan
+
+# CodeQL's queries for the exporter's Swift code. GitHub's default setup scans the other languages. For Swift it
+# needs a Mac, often gets none, and cannot start a lost scan again. This job can.
+# It uploads nothing, so it needs no right to write: a finding makes the check red.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "exporter/**"
+      - "scripts/tests/sarif-check.sh"
+      - ".github/workflows/swift-scan.yml"
+  pull_request:
+    paths:
+      - "exporter/**"
+      - "scripts/tests/sarif-check.sh"
+      - ".github/workflows/swift-scan.yml"
+  schedule:
+    - cron: "27 4 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: swift-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Swift scan (CodeQL)
+    runs-on: macos-15
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: swift
+          build-mode: manual
+          queries: security-extended
+      - name: Build
+        working-directory: exporter
+        run: swift build --force-resolved-versions
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          upload: never
+          upload-database: false
+          output: ${{ runner.temp }}/results
+      - name: No findings
+        env:
+          RESULTS: ${{ runner.temp }}/results
+        run: scripts/tests/sarif-check.sh "$RESULTS/swift.sarif"

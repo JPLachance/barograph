@@ -91,7 +91,8 @@ So:
 | Security invariants, mutation test, script and Python tests | Every pull request |
 | Lint, dashboards, documentation, licenses | Every pull request |
 | Workflow security (zizmor), secrets (TruffleHog), code (Semgrep) | Every pull request |
-| CodeQL | Every pull request and each week, through GitHub's default setup. It is a setting on GitHub, not a workflow in this repository. |
+| CodeQL for Python and GitHub Actions | Every pull request and each week, through GitHub's default setup. It is a setting on GitHub, not a workflow in this repository. |
+| CodeQL for Swift, in [swift-scan.yml](../../.github/workflows/swift-scan.yml). A finding makes the check red. It is not in GitHub's Security tab. | Pull requests that change the Swift code, and each week |
 | Swift that does not need a Mac, and the dashboards' queries, on Linux | Every pull request |
 | Build, unit tests and end-to-end test on macOS | Pull requests that change what runs on a Mac |
 | OpenSSF Scorecard | Each week, and on `main` |
@@ -127,6 +128,21 @@ Know these limits:
 - **It is free only for public repositories** on GitHub's own runners.
 
 `security-invariants.sh` fails if a job does not start with it, or if `release.yml` or `factory.yml` does.
+
+## See what the Swift scan found
+
+GitHub's logs are public. For a pull request, the log shows each finding. For `main`, it shows only their number,
+because the weakness is not corrected yet. To see them, scan on your Mac. Nobody has tried these commands yet:
+
+```bash
+brew install codeql jq
+db="$(mktemp -d /tmp/barograph-swift.XXXXXX)"  # CodeQL splits a path that has a space
+codeql database create "$db/swift" --language=swift --source-root=exporter \
+  --command="swift build --scratch-path $db/build"
+codeql database analyze "$db/swift" --download --format=sarif-latest --output="$db/swift.sarif" \
+  codeql/swift-queries:codeql-suites/swift-security-extended.qls
+scripts/tests/sarif-check.sh "$db/swift.sarif"
+```
 
 ## Look for new security problems
 

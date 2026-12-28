@@ -54,6 +54,7 @@ reviews:
           - scripts/tests/mutation-test.sh
           - scripts/tests/owner-text-test.py
           - scripts/tests/owner_text.py
+          - scripts/tests/sarif-check.sh
           - scripts/tests/security-invariants.sh
           - scripts/tests/semgrep.sh
           - sbom/reviewed.json
