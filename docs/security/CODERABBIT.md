@@ -80,9 +80,15 @@ reviews:
             - docs/security/**
             - scripts/install-hooks.sh
             - scripts/sbom_audit.py
-            - scripts/tests/*.sh
+            - scripts/tests/common-test.sh
+            - scripts/tests/e2e-stack.sh
+            - scripts/tests/local-ci.sh
+            - scripts/tests/mutation-test.sh
             - scripts/tests/owner-text-test.py
             - scripts/tests/owner_text.py
+            - scripts/tests/sarif-check.sh
+            - scripts/tests/security-invariants.sh
+            - scripts/tests/semgrep.sh
             - sbom/reviewed.json
 ```
 
