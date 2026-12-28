@@ -425,6 +425,18 @@ class Factory(Workshop):
         self.wait_for(files={"docs/page.md": "better\n"})
         self.assertEqual(self.tick()["docs"], "published")
 
+    def test_a_change_that_a_person_completed_does_not_come_back(self):
+        for branch in ("kept", "deleted"):
+            with self.subTest(branch):
+                self.github = FakeGitHub(self.bare)
+                pull = self.publish()
+                self.github.commits["theirs"] = {"author": {"login": "JPLachance"}, "commit": {"message": "Better", "verification": {"verified": True}}}
+                pull["head"]["sha"] = self.github.refs[pull["head"]["ref"]] = "theirs"
+                pull["state"] = "closed"
+                if branch == "deleted":
+                    self.github.refs.clear()
+                self.assertEqual((self.tick()["docs"], self.github.wrote()), ("already merged or closed", []))
+
     def test_a_run_that_stopped_half_way_is_finished_by_the_next_one(self):
         for step in ("POST /repos/JPLachance/barograph/git/commits", "POST /repos/JPLachance/barograph/git/refs", "POST /repos/JPLachance/barograph/pulls"):
             with self.subTest(step):

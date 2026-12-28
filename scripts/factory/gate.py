@@ -39,7 +39,6 @@ TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn")
 MAX_OPEN = 4
 MAX_ATTEMPTS = 6    # of a job that never got a Mac
 MAX_HOURS = 24      # without a result, a person looks
-MAX_CLOSED = 20     # of one task, to recognize a change that was merged or refused
 PAGE = 100
 GOOD = ("success", "neutral", "skipped")
 MARK = re.compile(r"^Factory-Change: ([0-9a-f]{64})$", re.M)
@@ -227,8 +226,7 @@ class Gate:
             body += "\nThe task's own words, not checked by anybody:\n\n```text\n%s\n```\n" % change.text
         return {"title": change.title, "body": body}
 
-    def publish(self, name, change):
-        branch = "factory/%s-%s" % (name, change.id[:12])
+    def publish(self, name, branch, change):
         self.push(branch, change)
         self.robot("POST", HERE + "/pulls", dict(self.page(name, change), head=branch, base="main", draft=True))
 
@@ -300,11 +298,12 @@ class Gate:
             return "refused: %s" % refused
         if not change:
             return "nothing waits"
-        if any(self.mark(old["head"]["sha"]) == change.id for old in closed[:MAX_CLOSED]):
+        branch = "factory/%s-%s" % (name, change.id[:12])
+        if any(old["head"]["ref"] == branch for old in closed):   # also if a person added a commit to it
             return "already merged or closed"
         if slots < 1:
             return "waits: %d pull requests are open" % MAX_OPEN
-        self.publish(name, change)
+        self.publish(name, branch, change)
         return "published"
 
     def run(self):
