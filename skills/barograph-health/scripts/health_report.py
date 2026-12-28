@@ -15,6 +15,7 @@ import netrc
 import os
 import platform
 import re
+import statistics
 import subprocess
 import sys
 import time
@@ -104,6 +105,13 @@ class VM:
         v = self.vector(q)
         return v[0][1] if v else None
 
+    def times(self, selector):
+        """When each raw sample of one series was recorded."""
+        try:
+            return [t for s in self._get("/api/v1/query", {"query": selector})[:1] for t, _ in s["values"]]
+        except Exception:
+            return []
+
     def matrix(self, q, start, step):
         try:
             return self._get("/api/v1/query_range",
@@ -182,6 +190,22 @@ def top(vm, q, n=8, scale=1.0, label="app"):
     return out
 
 
+def sampling_interval(vm, hours, setting):
+    """Seconds between two samples, read from the data, so that a changed BAROGRAPH_INTERVAL
+    does not skew totals. The setting counts only before there are two samples."""
+    metric, found = "barograph_memory_available_percent", []
+    # The busiest hour has the most samples. That is too long if no hour was recorded in full:
+    # barograph is new, or the Mac wakes for minutes at a time.
+    per_hour = vm.scalar("max_over_time(count_over_time(%s[1h])[%dh:1h])" % (metric, hours))
+    if per_hour and per_hour > 1:
+        found.append(3600 / per_hour)
+    # So never longer than the usual step of the last day: the median ignores gaps and restarts.
+    times = vm.times("%s[%dh]" % (metric, min(hours, 24)))
+    if len(times) > 1:
+        found.append(statistics.median(b - a for a, b in zip(times, times[1:])))
+    return min(found) if found else float(setting or 10)
+
+
 def unrecorded(vm, first, interval):
     """The clock hours since the first sample with less than half of their samples,
     neighbours joined: the Mac slept or was off, or barograph was stopped."""
@@ -217,10 +241,7 @@ def build(hours):
                         "Run `barograph status` or `barograph doctor`." % (loc["port"], why))
         return rep
 
-    # The sampling interval actually used: the busiest hour has the most samples.
-    # Read from the data, so a changed BAROGRAPH_INTERVAL doesn't skew totals.
-    per_hour = vm.scalar("max_over_time(count_over_time(barograph_memory_available_percent[1h])[%s:1h])" % W)
-    iv = 3600 / per_hour if per_hour else float(loc["settings"].get("BAROGRAPH_INTERVAL") or 10)
+    iv = sampling_interval(vm, hours, loc["settings"].get("BAROGRAPH_INTERVAL"))
     # Subquery resolution: fine for short windows, coarser for long ones (keeps queries fast).
     sub = "%dm" % max(1, int(hours * 60 / 1500))
     samples = vm.scalar("count_over_time(barograph_memory_available_percent[%s])" % W) or 0
