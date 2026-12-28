@@ -523,17 +523,19 @@ for wf in .github/workflows/*; do
 done
 # Harden-Runner starts each job and records what it contacts. It runs as root and gets the job's token, so it stays
 # out of the jobs that hold a key or can change the repository. Its own default is to block, so audit is written.
-watcher='^      - uses: step-security/harden-runner@[0-9a-f]+ # v[0-9.]+\|        with:\|          egress-policy: audit$'
+watcher='^      - uses: step-security/harden-runner@[0-9a-f]+ # v[0-9.]+\|        with:\|          egress-policy: audit\|      - '
 for wf in .github/workflows/*.yml; do
   case "$wf" in
     .github/workflows/release.yml|.github/workflows/factory.yml)
       forbid "$wf" 'harden-runner' "a third party's program runs as root next to a key, or in the build of a release" ;;
     *)
-      first="$(awk '/^    steps:$/ {getline a; getline b; getline c; print a "|" b "|" c}' "$wf")"
+      first="$(awk '/^    steps:$/ {getline a; getline b; getline c; getline d; print a "|" b "|" c "|" d}' "$wf")"
       [[ "$(grep -cE "$watcher" <<<"$first")" == "$(grep -c '^    runs-on:' "$wf")" ]] ||
         bad "$wf: a job does not start with Harden-Runner in audit mode (nobody sees where a hostile tool sends data)" ;;
   esac
 done
+require .github/workflows/ci.yml '--volume "$PWD:/src:ro"' "Semgrep's container can change the source"
+require .github/workflows/ci.yml 'semgrep/semgrep@sha256:' "a moved tag brings another program into CI"
 # The factory's gate holds a key, so nothing from outside starts it, and the job with the key can write nothing else.
 FW=.github/workflows/factory.yml
 [[ "$(awk '/^on:$/ {on = 1; next} on && /^[^ #]/ {exit} on && /^  [^ #]/ {print $1}' $FW | tr '\n' ' ')" == "schedule: workflow_dispatch: " ]] ||
