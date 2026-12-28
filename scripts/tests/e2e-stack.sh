@@ -1,22 +1,47 @@
 #!/usr/bin/env bash
-# End-to-end security test: starts VictoriaMetrics, Grafana and Telegraf (Homebrew) with
+# End-to-end security test: starts VictoriaMetrics, Grafana and Telegraf with
 # the exact flags and config barograph installs, on spare ports, in a temporary
-# HOME; pushes data with the exporter, and Claude Code usage through barograph-usage;
+# HOME; pushes data with the exporter (on a Mac), and Claude Code usage through barograph-usage;
 # then runs `barograph doctor` against them.
-# Never touches your installed services or data. Needs: brew install
-# victoriametrics grafana telegraf, and a built exporter (swift build -c release).
+# Never touches your installed services or data.
+# On a Mac, it needs: brew install victoriametrics grafana telegraf, and a built exporter
+# (swift build -c release). On Linux, it needs Docker, a user other than root, and glibc 2.38
+# or later (Ubuntu 24.04, Debian 13). It runs everything but the exporter there.
 #
 # Usage: scripts/tests/e2e-stack.sh
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
-BREW="$(brew --prefix)"
 tmp="$(mktemp -d)"
 pids=()
-cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; rm -rf "$tmp"; }
+mac=true; [[ "$(uname)" == Darwin ]] || mac=false
+container_name() { echo "barograph-e2e-$1-$$"; }
+cleanup() {
+  for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+  # Stopping docker's client does not prove that its container stopped.
+  $mac || for name in victoriametrics grafana telegraf; do docker rm -f "$(container_name "$name")" >/dev/null 2>&1 || true; done
+  wait 2>/dev/null || true
+  rm -rf "$tmp"
+}
 trap cleanup EXIT
 
+if $mac; then
+  opt="$(brew --prefix)/opt"
+  programs="$repo/exporter/.build/release" grafana_home="$opt/grafana/share/grafana"
+else
+  # shellcheck source=containers.sh
+  source "$repo/scripts/tests/containers.sh"
+  need_docker
+  (( $(id -u) )) || { echo "barograph-usage refuses to run as root: run this test as another user" >&2; exit 1; }
+  get_images
+  mkdir "$tmp/programs"
+  programs="$tmp/programs" grafana_home=/usr/share/grafana
+  "$repo/scripts/tests/linux-swift.sh" "$programs"
+fi
+
+export DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"   # Docker finds its server there
+# Your own settings of barograph and Grafana must not reach the test: it would use your data, or another address.
+unset CLAUDE_CONFIG_DIR "${!BAROGRAPH_@}" "${!GF_@}"
 export HOME="$tmp/home" BAROGRAPH_VM_PORT=28428 BAROGRAPH_GRAFANA_PORT=23000 BAROGRAPH_OTLP_PORT=24318 BAROGRAPH_HOST=mac.localhost
-unset CLAUDE_CONFIG_DIR
 mkdir -p "$HOME"
 # shellcheck source=../common.sh
 source "$repo/scripts/common.sh"
@@ -24,8 +49,18 @@ umask 077
 mkdir -p "$BAROGRAPH_VAR"/{victoriametrics,grafana,log} "$BAROGRAPH_LOGS"
 ensure_secrets
 
+# service <victoriametrics|grafana|telegraf> <argument...>: becomes it, so start it with &.
+service() {
+  local name="$1"; shift
+  $mac || container "$name" --rm --name "$(container_name "$name")" -- "$@"
+  case "$name" in
+    victoriametrics) exec "$opt/victoriametrics/bin/victoria-metrics" "$@" ;;
+    *) exec "$opt/$name/bin/$name" "$@" ;;
+  esac
+}
+
 vm_args
-"$BREW/opt/victoriametrics/bin/victoria-metrics" "${VM_ARGS[@]}" -search.latencyOffset=0s >"$tmp/vm.log" 2>&1 &
+service victoriametrics "${VM_ARGS[@]}" -search.latencyOffset=0s >"$tmp/vm.log" 2>&1 &
 pids+=($!)
 
 # The same environment the launchd agent gives Grafana in on-demand mode
@@ -35,8 +70,8 @@ BAROGRAPH_HOME="$repo" BAROGRAPH_VAR="$BAROGRAPH_VAR" BAROGRAPH_URL="$BAROGRAPH_
   BAROGRAPH_VM_PORT="$BAROGRAPH_VM_PORT" BAROGRAPH_GRAFANA_PORT="$BAROGRAPH_GRAFANA_PORT" BAROGRAPH_VM_PASSWORD="$(<"$VM_PASSWORD_FILE")" \
   GF_METRICS_ENABLED=true GF_METRICS_BASIC_AUTH_USERNAME="$GRAFANA_METRICS_USER" \
   GF_METRICS_BASIC_AUTH_PASSWORD="\$__file{$GRAFANA_METRICS_PASSWORD_FILE}" \
-  "$BREW/opt/grafana/bin/grafana" server --config "$repo/config/grafana/grafana.ini" \
-  --homepath "$BREW/opt/grafana/share/grafana" >"$tmp/grafana.log" 2>&1 &
+  service grafana server --config "$repo/config/grafana/grafana.ini" \
+  --homepath "$grafana_home" >"$tmp/grafana.log" 2>&1 &
 pids+=($!)
 
 for _ in $(seq 1 120); do
@@ -48,18 +83,20 @@ done
 curl -fs -o /dev/null "$BAROGRAPH_URL/api/health" || { tail -20 "$tmp/grafana.log" "$tmp/vm.log"; echo "stack did not start"; exit 1; }
 
 # The exporter must be able to write with the password, and only with it.
-exporter="$repo/exporter/.build/release/barograph-exporter"
-"$exporter" --interval 1 --push-url "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus" \
-  --push-password-file "$VM_PASSWORD_FILE" >"$tmp/exporter.log" 2>&1 &
-pids+=($!)
-seen=""
-for _ in $(seq 1 30); do
-  seen="$(vm_curl -fs "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/series?match[]=barograph_exporter_info" || true)"
-  [[ "$seen" == *barograph_exporter_info* ]] && break
-  sleep 1
-done
-[[ "$seen" == *barograph_exporter_info* ]] || { cat "$tmp/exporter.log"; echo "exporter data never arrived"; exit 1; }
-echo "exporter: authenticated push works"
+if $mac; then
+  exporter="$programs/barograph-exporter"
+  "$exporter" --interval 1 --push-url "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus" \
+    --push-password-file "$VM_PASSWORD_FILE" >"$tmp/exporter.log" 2>&1 &
+  pids+=($!)
+  seen=""
+  for _ in $(seq 1 30); do
+    seen="$(vm_curl -fs "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/series?match[]=barograph_exporter_info" || true)"
+    [[ "$seen" == *barograph_exporter_info* ]] && break
+    sleep 1
+  done
+  [[ "$seen" == *barograph_exporter_info* ]] || { cat "$tmp/exporter.log"; echo "exporter data never arrived"; exit 1; }
+  echo "exporter: authenticated push works"
+fi
 
 # The import's key resets the query cache and opens no admin endpoint; the admin key
 # is not needed for it. The keys reach curl on standard input, never argv.
@@ -76,7 +113,7 @@ echo "victoriametrics: the cache-reset key resets the cache and nothing else"
 
 # Telegraf must write with the password from its environment (the shipped telegraf.conf).
 BAROGRAPH_VM_PORT="$BAROGRAPH_VM_PORT" BAROGRAPH_VM_PASSWORD="$(<"$VM_PASSWORD_FILE")" \
-  "$BREW/opt/telegraf/bin/telegraf" --strict-env-handling --config "$repo/config/telegraf.conf" >"$tmp/telegraf.log" 2>&1 &
+  service telegraf --strict-env-handling --config "$repo/config/telegraf.conf" >"$tmp/telegraf.log" 2>&1 &
 pids+=($!)
 seen=""
 for _ in $(seq 1 60); do
@@ -99,7 +136,7 @@ echo "telegraf: no deprecation warnings"
 q=""
 for _ in $(seq 1 60); do
   q="$(curl -s "$BAROGRAPH_URL/api/ds/query" -H 'Content-Type: application/json' -d '{"from":"now-5m","to":"now","queries":[
-        {"refId":"A","datasource":{"uid":"barograph-vm","type":"prometheus"},"expr":"count(barograph_exporter_info)","instant":true}]}' || true)"
+        {"refId":"A","datasource":{"uid":"barograph-vm","type":"prometheus"},"expr":"count(cpu_usage_active)","instant":true}]}' || true)"
   [[ "$q" == *'"values":[['* ]] && break
   sleep 1
 done
@@ -143,7 +180,7 @@ echo "grafana: /metrics needs its password"
 # barograph-usage: Claude Code's OpenTelemetry export arrives with the token, and only with it.
 mkdir -p "$USAGE_DIR" "$BAROGRAPH_CLAUDE_DIR/projects"
 echo otlp > "$USAGE_SOURCE_FILE"
-"$repo/exporter/.build/release/barograph-usage" --state-dir "$USAGE_DIR" --claude-dir "$BAROGRAPH_CLAUDE_DIR" \
+"$programs/barograph-usage" --state-dir "$USAGE_DIR" --claude-dir "$BAROGRAPH_CLAUDE_DIR" \
   --otlp-port "$BAROGRAPH_OTLP_PORT" --otlp-token-file "$OTLP_TOKEN_FILE" --interval 1 \
   --push-url "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus" --push-password-file "$VM_PASSWORD_FILE" >"$tmp/usage.log" 2>&1 &
 pids+=($!)

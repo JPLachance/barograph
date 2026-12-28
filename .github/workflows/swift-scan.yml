@@ -1,22 +1,17 @@
 name: Swift scan
 
 # CodeQL's queries for the exporter's Swift code. GitHub's default setup scans the other languages. For Swift it
-# needs a Mac, often gets none, and cannot start a lost scan again. This job can.
+# needs a Mac (CodeQL cannot read Swift on Linux), often gets none, and cannot start a lost scan again.
+# This job can. On main it runs twice a week, in case one of the two gets no Mac.
 # It uploads nothing, so it needs no right to write: a finding makes the check red.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "exporter/**"
-      - "scripts/tests/sarif-check.sh"
-      - ".github/workflows/swift-scan.yml"
   pull_request:
     paths:
       - "exporter/**"
       - "scripts/tests/sarif-check.sh"
       - ".github/workflows/swift-scan.yml"
   schedule:
-    - cron: "27 4 * * 1"
+    - cron: "27 4 * * 1,4"
 
 permissions: {}
 

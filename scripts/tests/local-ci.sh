@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Every check CI runs, run on this Mac, plus free scanners that CI runs less
-# often (macOS runners are slow and busy, so CI runs them only when a pull
-# request needs them). Run it before you push or tag a release.
+# Every check CI runs, run on this Mac, plus free scanners that CI does not
+# run. GitHub has few Macs, so CI uses one only for what needs it. Run it before you push or tag a release.
 # Exits non-zero if any check fails, after running them all.
 #
 # Needs: brew install shellcheck gitleaks zizmor actionlint semgrep
@@ -47,15 +46,21 @@ workflows() {
 actions_syntax() { have actionlint || return 0; actionlint; }
 semgrep_scan() { have semgrep || return 0; scripts/tests/semgrep.sh --quiet; }
 e2e() { have victoria-metrics && have grafana && have telegraf || return 0; scripts/tests/e2e-stack.sh; }
+e2e_linux() {
+  (( $(id -u) )) || { echo "skipped: it does not run as root; CI runs it"; return; }
+  scripts/tests/bash-3.2.sh scripts/tests/e2e-stack.sh
+}
 
 step "Security invariants" scripts/tests/security-invariants.sh
 step "Mutation test (the invariants catch each removal)" scripts/tests/mutation-test.sh
 bash5="$(brew --prefix 2>/dev/null)/bin/bash"
 if [[ -x "$bash5" ]]; then step "Security helper tests (Homebrew's bash)" "$bash5" scripts/tests/common-test.sh
 else echo "skipped: bash 5 tests (brew install bash); CI runs them on Linux"; fi
-step "Security helper tests (macOS's bash 3.2)" env PATH="/bin:/usr/bin:$PATH" /bin/bash scripts/tests/common-test.sh
+if $mac; then step "Security helper tests (macOS's bash 3.2)" env PATH="/bin:/usr/bin:$PATH" /bin/bash scripts/tests/common-test.sh
+else step "Security helper tests (bash 3.2)" scripts/tests/bash-3.2.sh bash scripts/tests/common-test.sh; fi
 step "Python tests, and dashboards are up to date" scripts/tests/python-compat.sh python3
-$mac && step "Python scripts under macOS's own python3 (3.9)" scripts/tests/python-compat.sh /usr/bin/python3
+if $mac; then step "Python scripts under macOS's own python3 (3.9)" scripts/tests/python-compat.sh /usr/bin/python3
+else step "Python scripts under Python 3.9" scripts/tests/python-3.9.sh; fi
 step "Shellcheck" lint
 step "Documentation matches the code" python3 -I scripts/tests/docs-check.py
 step "License audit (committed SBOMs)" sh -c 'python3 scripts/sbom_audit.py > /dev/null'
@@ -70,12 +75,13 @@ step "Secret scan, full history (gitleaks)" secrets
 step "Workflow security (zizmor, online audits)" workflows
 step "Workflow syntax (actionlint)" actions_syntax
 step "Static analysis (Semgrep community rules)" semgrep_scan
-if $mac && ! $quick; then step "End-to-end security test" e2e; fi
+if $quick; then :; elif $mac; then step "End-to-end security test" e2e
+else step "End-to-end security test" e2e_linux; fi
 
 echo
 (( ${#missing[@]} )) && echo "Not installed, so not run: ${missing[*]}"
 if (( ${#failed[@]} )); then
   printf '\033[31mFailed:\033[0m\n'; printf '  - %s\n' "${failed[@]}"; exit 1
 fi
-$mac || echo "Not run without a Mac: barograph-exporter, barograph-menubar and the end-to-end test"
+$mac || echo "Not run without a Mac: barograph-exporter, barograph-menubar, and the scripts with macOS's own tools"
 echo "local CI: all checks passed"

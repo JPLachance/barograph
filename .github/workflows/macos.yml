@@ -1,27 +1,20 @@
 name: macOS
 
-# Builds and tests the exporter and runs the end-to-end security test. swift-scan.yml looks for
-# weaknesses in it. macOS runners are slower and scarcer than Linux ones, so this runs
-# only when a pull request or a push to main changes what it tests, or on demand.
-# scripts/tests/local-ci.sh runs the same checks on your Mac.
+# Only what needs a Mac: the exporter, the menu bar view, and the shell scripts with macOS's own tools.
+# GitHub has few Macs for public repositories, and a job often gets none. So this runs only when a pull
+# request changes one of those, and twice a week on main, in case one of the two gets no Mac.
+# ci.yml tests everything else on Linux. scripts/tests/local-ci.sh runs the same checks on your Mac.
 on:
   pull_request:
     paths:
       - "exporter/**"
-      - "scripts/**"
-      - "config/**"
-      - "dashboards/**"
-      - "skills/**"
+      - "scripts/*.sh"
+      - "scripts/barograph"
+      - "scripts/tests/common-test.sh"
+      - "scripts/tests/e2e-stack.sh"
       - ".github/workflows/macos.yml"
-  push:
-    branches: [main]
-    paths:
-      - "exporter/**"
-      - "scripts/**"
-      - "config/**"
-      - "dashboards/**"
-      - "skills/**"
-      - ".github/workflows/macos.yml"
+  schedule:
+    - cron: "57 4 * * 1,4"
   workflow_dispatch:
 
 permissions: {}
@@ -55,9 +48,9 @@ jobs:
           out="$(exporter/.build/release/barograph-exporter --once)"
           grep -q '^barograph_process_footprint_bytes{' <<<"$out"
           grep -q '^barograph_memory_used_bytes ' <<<"$out"
-      - name: Security helper tests under macOS's own bash 3.2 (Linux covers bash 5)
+      - name: Security helper tests with macOS's own Bash and tools
         run: PATH="/bin:/usr/bin:$PATH" /bin/bash scripts/tests/common-test.sh
-      - name: Python scripts under macOS's own python3 (3.9; Linux runs a newer one)
+      - name: Python scripts under macOS's own python3
         run: scripts/tests/python-compat.sh /usr/bin/python3
       - name: Install VictoriaMetrics, Grafana and Telegraf
         env:
