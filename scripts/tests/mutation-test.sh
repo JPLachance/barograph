@@ -129,6 +129,17 @@ mutations=(
   ".github/workflows/ci.yml|s/contents: read/contents: write/"
   ".github/workflows/macos.yml|s/HOMEBREW_NO_AUTO_UPDATE: \"1\"/KEY: \${{ secrets.KEY }}/"
   ".github/workflows/release.yml|/^    environment: release/d"
+  ".github/workflows/ci.yml|/^  secrets:/,/egress-policy/{/harden-runner@/d;/^        with:/d;/egress-policy/d;}"
+  ".github/workflows/macos.yml|s/egress-policy: audit/egress-policy: block/"
+  ".github/workflows/macos.yml|s/egress-policy: audit/&\\
+        if: false/"
+  ".github/workflows/ci.yml|s/:\/src:ro/:\/src/"
+  ".github/workflows/ci.yml|s/semgrep@sha256:[0-9a-f]*/semgrep:latest/"
+  ".github/workflows/scorecard.yml|s/egress-policy: audit/disable-file-monitoring: true/"
+  ".github/workflows/factory.yml|s/^    steps:/&\\
+      - uses: step-security\/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1\\
+        with:\\
+          egress-policy: audit/"
   ".github/workflows/factory.yml|s/^  workflow_dispatch:/  workflow_run:/"
   ".github/workflows/factory.yml|s/^  schedule:/  repository_dispatch:\\
   schedule:/"
