@@ -625,13 +625,20 @@ require scripts/tests/python-compat.sh 'for test in scripts/tests/*-test.py; do 
 require $IM '**Never** merge, approve, publish a version, push a tag, change a setting on GitHub, or weaken' "a scheduled task could ship its own change"
 require scripts/tests/linux-swift.sh '--network none' "the Swift tests could reach the network"
 require scripts/tests/linux-swift.sh ':/repo:ro"' "the Swift tests could change your files"
-require scripts/tests/python-3.9.sh '--network none' "the Python tests could reach the network"
-require scripts/tests/python-3.9.sh ':/repo:ro"' "the Python tests could change your files"
+[[ "$(grep 'docker run' scripts/tests/python-3.9.sh)" == 'docker run --rm --network none --volume "$PWD:/repo:ro" "$image" '* ]] || bad "scripts/tests/python-3.9.sh: the Python tests could reach the network, or change your files"
 require scripts/tests/containers.sh 'exec docker run --network host --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges' "a test's container gets more rights than yours"
 [[ "$(grep -cE '^(VM|GRAFANA|TELEGRAF)_IMAGE=[a-z/-]+@sha256:[0-9a-f]{64}$' scripts/tests/containers.sh)" == 3 ]] || bad "scripts/tests/containers.sh: a moved tag brings another program into a cloud session of the maintainer"
 forbid scripts/tests/containers.sh '\$tmp|\$HOME|"\$repo:' "a test's container reads or changes more than it needs"
 require scripts/tests/containers.sh 'options+=(--volume "$file:$file:ro")' "a test's container can replace a password file"
-require scripts/tests/bash-3.2.sh 'image=bash@sha256:' "a moved tag brings another program into CI"
+# Any option of docker can give a container more. This is the whole function: change it only on purpose.
+[[ "$(sed -n '/^container() {/,/^}/p' scripts/tests/containers.sh | shasum -a 256)" == "4a172f9474407d0294f220c407e33a792724be05545614003b240c5226cc6d07  -" ]] || bad "scripts/tests/containers.sh: container() changed: check what each container can read, write and do, then update its checksum here"
+for f in demo-stack e2e-stack; do
+  forbid scripts/tests/$f.sh 'docker (run|create)|--(privileged|cap-add|volume|mount|device|security-opt|user)' "a test's container gets more than containers.sh gives"
+  require scripts/tests/$f.sh 'unset CLAUDE_CONFIG_DIR "${!BAROGRAPH_@}" "${!GF_@}"' "a test uses your real data, or opens Grafana to the network"
+done
+for f in bash python; do
+  grep -qE "^image=$f@sha256:[0-9a-f]{64}( |\$)" scripts/tests/$f-3.*.sh || bad "scripts/tests/$f-3.*.sh: a moved tag brings another program into CI"
+done
 require scripts/tests/demo-stack.sh 'umask 077' "other accounts could read the demo's password"
 require $IM 'scripts/tests/owner_text.py' "a scheduled task reads what a stranger wrote on GitHub"
 require .claude/skills/improve/tasks/bugs.md 'owner_text.py issues' "a scheduled task reads a stranger's issue"

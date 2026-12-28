@@ -20,18 +20,20 @@ for port in "${ports[@]}"; do
   if (: <"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then echo "port $port is in use: does another demo run?" >&2; exit 1; fi
 done
 
-tmp="$(mktemp -d)"
 # shellcheck source=containers.sh
 source "$repo/scripts/tests/containers.sh"
 need_docker
+tmp="$(mktemp -d)"
 containers=()
 cleanup() { (( ${#containers[@]} )) && docker rm -f "${containers[@]}" >/dev/null 2>&1; rm -rf "$tmp"; }
 trap cleanup EXIT
 
 real_home="$HOME"
 export DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"   # Docker finds its server there
+hours="${BAROGRAPH_DEMO_HOURS:-6}" data="${BAROGRAPH_DEMO_DATA:-$repo/docs/images/demo_data.py}"
+# Your own settings of barograph and Grafana must not reach the demo: it would use your data, or another address.
+unset CLAUDE_CONFIG_DIR "${!BAROGRAPH_@}" "${!GF_@}"
 export HOME="$tmp/home" BAROGRAPH_VM_PORT="${ports[0]}" BAROGRAPH_GRAFANA_PORT="${ports[1]}" BAROGRAPH_HOST=mac.localhost
-unset BAROGRAPH_VAR BAROGRAPH_LOGS
 mkdir -p "$HOME"
 # shellcheck source=../common.sh
 source "$repo/scripts/common.sh"
@@ -59,7 +61,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 $ready || { for c in "${containers[@]}"; do docker logs --tail 20 "$c"; done; echo "the demo stack did not start" >&2; exit 1; }
-python3 -I "${BAROGRAPH_DEMO_DATA:-$repo/docs/images/demo_data.py}" "$(date +%s)" "${BAROGRAPH_DEMO_HOURS:-6}" | vm_curl -fsS --data-binary @- "$vm/api/v1/import/prometheus"
+python3 -I "$data" "$(date +%s)" "$hours" | vm_curl -fsS --data-binary @- "$vm/api/v1/import/prometheus"
 # VictoriaMetrics shows new data after a moment.
 for _ in $(seq 1 30); do
   [[ "$(vm_curl -fs "$vm/api/v1/query?query=count(barograph_process_count)" || true)" == *'"value"'* ]] && break

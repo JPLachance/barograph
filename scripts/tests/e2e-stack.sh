@@ -5,18 +5,25 @@
 # then runs `barograph doctor` against them.
 # Never touches your installed services or data.
 # On a Mac, it needs: brew install victoriametrics grafana telegraf, and a built exporter
-# (swift build -c release). On Linux, it needs Docker and a user other than root, and runs
-# everything but the exporter.
+# (swift build -c release). On Linux, it needs Docker, a user other than root, and glibc 2.38
+# or later (Ubuntu 24.04, Debian 13). It runs everything but the exporter there.
 #
 # Usage: scripts/tests/e2e-stack.sh
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
 pids=()
-cleanup() { for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; rm -rf "$tmp"; }
+mac=true; [[ "$(uname)" == Darwin ]] || mac=false
+container_name() { echo "barograph-e2e-$1-$$"; }
+cleanup() {
+  for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+  # Stopping docker's client does not prove that its container stopped.
+  $mac || for name in victoriametrics grafana telegraf; do docker rm -f "$(container_name "$name")" >/dev/null 2>&1 || true; done
+  wait 2>/dev/null || true
+  rm -rf "$tmp"
+}
 trap cleanup EXIT
 
-mac=true; [[ "$(uname)" == Darwin ]] || mac=false
 if $mac; then
   opt="$(brew --prefix)/opt"
   programs="$repo/exporter/.build/release" grafana_home="$opt/grafana/share/grafana"
@@ -32,8 +39,9 @@ else
 fi
 
 export DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"   # Docker finds its server there
+# Your own settings of barograph and Grafana must not reach the test: it would use your data, or another address.
+unset CLAUDE_CONFIG_DIR "${!BAROGRAPH_@}" "${!GF_@}"
 export HOME="$tmp/home" BAROGRAPH_VM_PORT=28428 BAROGRAPH_GRAFANA_PORT=23000 BAROGRAPH_OTLP_PORT=24318 BAROGRAPH_HOST=mac.localhost
-unset CLAUDE_CONFIG_DIR
 mkdir -p "$HOME"
 # shellcheck source=../common.sh
 source "$repo/scripts/common.sh"
@@ -44,7 +52,7 @@ ensure_secrets
 # service <victoriametrics|grafana|telegraf> <argument...>: becomes it, so start it with &.
 service() {
   local name="$1"; shift
-  $mac || container "$name" --rm -- "$@"
+  $mac || container "$name" --rm --name "$(container_name "$name")" -- "$@"
   case "$name" in
     victoriametrics) exec "$opt/victoriametrics/bin/victoria-metrics" "$@" ;;
     *) exec "$opt/$name/bin/$name" "$@" ;;

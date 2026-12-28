@@ -29,6 +29,8 @@ change is listed under **Changed**.
   slept for a full night could show no gap. It now lists each gap with its start and end.
 - The health report's recorded hours, CPU hours and disk writes were many times too high in the
   first two hours after the installation, and on a Mac that never woke for a full hour.
+- `barograph doctor` no longer reports wrong file permissions when GNU's `stat` comes before
+  macOS's in your `PATH`.
 
 ### Security
 
