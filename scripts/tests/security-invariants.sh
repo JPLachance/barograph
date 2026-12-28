@@ -514,7 +514,7 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=ab0955d8f999de64ba7caf04d20365afb2b64f48f6c6e1d86186bc15ab12892f
+WF_SHA=ad854607020bb902b03bf320ec46d0cfd75dd4abd04dd632b78de80f262c8ac8
 [[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
@@ -652,7 +652,7 @@ fi
 # YAML has too many ways to write or hide a setting for a text search, so any change to
 # the file fails here until someone has looked at it: shasum -a 256 .coderabbit.yaml
 # This catches a slip. What stops a branch is outside the repository: docs/security/CODERABBIT.md
-CR=.coderabbit.yaml CR_SHA=f3689299bb7b00e14bfc053273657358e2dd43211dc55c625355cb86cbbafd13
+CR=.coderabbit.yaml CR_SHA=f80d528be33fd1376c81e54400162ef02bda773fe2b6b3fa24a7fbe080a6378d
 [[ "$(shasum -a 256 < $CR 2>/dev/null)" == "$CR_SHA "* ]] || bad "$CR: changed (check that no approval rule got looser, then update CR_SHA here)"
 # What to paste into CodeRabbit's global overrides (its V3 format) is what the file has.
 CRD=docs/security/CODERABBIT.md

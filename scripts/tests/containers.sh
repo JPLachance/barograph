@@ -7,12 +7,16 @@
 VM_IMAGE=victoriametrics/victoria-metrics:latest
 TELEGRAF_IMAGE=telegraf:latest
 # The image points Grafana at folders of its own; grafana.ini's must win.
+GRAFANA_IMAGE=grafana/grafana:latest
 GRAFANA_CONTAINER=(--volume "$repo:$repo:ro" --entrypoint grafana --env GF_PATHS_PROVISIONING= --env GF_PATHS_DATA=
-  --env GF_PATHS_LOGS= --env GF_PATHS_PLUGINS= grafana/grafana:latest)
+  --env GF_PATHS_LOGS= --env GF_PATHS_PLUGINS= "$GRAFANA_IMAGE")
 
 need_docker() {
   if [[ "$(uname)" != Linux ]] || ! docker info >/dev/null 2>&1; then echo "needs Docker on Linux" >&2; exit 1; fi
 }
+
+# Before a wait starts: a download can take longer than a service gets to start.
+get_images() { for image in "$VM_IMAGE" "$GRAFANA_IMAGE" "$TELEGRAF_IMAGE"; do docker pull --quiet "$image" >/dev/null; done; }
 
 # in_container <docker run option...> <image> <argument...>: as you, on this machine's network.
 # It becomes docker, so that whoever stops it stops the service: call it with & or in ( ).

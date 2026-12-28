@@ -13,7 +13,7 @@ set -euo pipefail
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d)"
 pids=()
-cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; rm -rf "$tmp"; }
+cleanup() { for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT
 
 mac=true; [[ "$(uname)" == Darwin ]] || mac=false
@@ -25,6 +25,7 @@ else
   source "$repo/scripts/tests/containers.sh"
   need_docker
   (( $(id -u) )) || { echo "barograph-usage refuses to run as root: run this test as another user" >&2; exit 1; }
+  get_images
   mkdir "$tmp/programs"
   programs="$tmp/programs" grafana_home=/usr/share/grafana
   "$repo/scripts/tests/linux-swift.sh" "$programs"

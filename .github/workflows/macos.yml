@@ -10,6 +10,8 @@ on:
       - "exporter/**"
       - "scripts/*.sh"
       - "scripts/barograph"
+      - "scripts/tests/common-test.sh"
+      - "scripts/tests/e2e-stack.sh"
       - ".github/workflows/macos.yml"
   schedule:
     - cron: "57 4 * * 1,4"
