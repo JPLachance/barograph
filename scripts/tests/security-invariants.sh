@@ -491,7 +491,7 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=5c4433ff68787cd9d9e81ff605f097fe6411e71641840b69a1f163ddd182a69b
+WF_SHA=307335b68bc94d2474c47afb9b8334d1d4746c86f8a44e27e651f5a1d7b3effe
 [[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
@@ -541,6 +541,7 @@ require $SW 'run: scripts/tests/sarif-check.sh "$RESULTS/swift.sarif"' "a weakne
 require $SW 'upload: never' "the scan of a pull request writes GitHub's security results"
 require $SW 'upload-database: false' "the scan sends its copy of the code to GitHub"
 require $SW 'queries: security-extended' "the Swift scan looks for fewer weaknesses"
+require scripts/tests/sarif-check.sh '&& "${GITHUB_EVENT_NAME:-}" != pull_request ]]' "the public log of main shows a weakness before its fix"
 require scripts/tests/sarif-check.sh '[[ -z "$findings" ]] || {' "a weakness in the Swift code leaves the check green"
 # The factory's gate holds a key, so nothing from outside starts it, and the job with the key can write nothing else.
 FW=.github/workflows/factory.yml
@@ -625,7 +626,7 @@ fi
 # YAML has too many ways to write or hide a setting for a text search, so any change to
 # the file fails here until someone has looked at it: shasum -a 256 .coderabbit.yaml
 # This catches a slip. What stops a branch is outside the repository: docs/security/CODERABBIT.md
-CR=.coderabbit.yaml CR_SHA=0b296c0329427070267f703cd2b72210d8367a9036f69a6188945684ad6595e9
+CR=.coderabbit.yaml CR_SHA=f3689299bb7b00e14bfc053273657358e2dd43211dc55c625355cb86cbbafd13
 [[ "$(shasum -a 256 < $CR 2>/dev/null)" == "$CR_SHA "* ]] || bad "$CR: changed (check that no approval rule got looser, then update CR_SHA here)"
 # What to paste into CodeRabbit's global overrides (its V3 format) is what the file has.
 CRD=docs/security/CODERABBIT.md

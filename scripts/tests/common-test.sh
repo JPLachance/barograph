@@ -308,6 +308,7 @@ if [[ "$(uname -s)" == Darwin ]]; then (
 # The Swift scan's only judge: a finding is red, and so is a scan that saw nothing.
 (
   f="$tmp/scan.sarif"
+  export GITHUB_ACTIONS=true GITHUB_EVENT_NAME=pull_request
   scan() {   # <rules> <files> <results>
     printf '{"runs": [{"tool": {"driver": {}, "extensions": [{"rules": [%s]}]}, "artifacts": [%s], "results": [%s]}]}' "$@" > "$f"
     "$scripts/tests/sarif-check.sh" "$f"
@@ -316,6 +317,10 @@ if [[ "$(uname -s)" == Darwin ]]; then (
   scan '{}' '{}' '' >/dev/null || { echo "  ✘ a clean scan is red"; exit 1; }
   if out="$(scan '{}' '{}' "$found")"; then echo "  ✘ a finding is green"; exit 1; fi
   [[ "$out" == '"swift/x in a.swift:3: a\n::error::b"' ]] || { echo "  ✘ a finding is not one quoted line: $out"; exit 1; }
+  for event in schedule push ''; do
+    if out="$(GITHUB_EVENT_NAME="$event" scan '{}' '{}' "$found")"; then echo "  ✘ a finding on main is green"; exit 1; fi
+    [[ "$out" == "findings: 1. "* && "$out" != *swift* ]] || { echo "  ✘ the public log of main shows a weakness: $out"; exit 1; }
+  done
   if scan '{}' '{}' '{"ruleId": "swift/x", "message": {}}' >/dev/null; then echo "  ✘ a finding without a place is green"; exit 1; fi
   if scan '' '{}' '' >/dev/null; then echo "  ✘ a scan without rules is green"; exit 1; fi
   if scan '{}' '' '' >/dev/null; then echo "  ✘ a scan that read no code is green"; exit 1; fi

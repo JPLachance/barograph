@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Fails if a CodeQL result file has a finding, or if the scan proves nothing: no rules, or no code read.
+# GitHub's logs are public, so on main it only counts: nobody has corrected that weakness yet. A pull request's
+# code is public already.
 # Usage: scripts/tests/sarif-check.sh <file.sarif>
 set -euo pipefail
 
@@ -13,5 +15,12 @@ jq -e '(.runs | length > 0) and all(.runs[];
 findings="$(jq '.runs[].results[] | "\(.ruleId) in "
   + ([.locations[]?.physicalLocation | "\(.artifactLocation.uri):\(.region.startLine)"] | join(", "))
   + ": \(.message.text)"' "$1")"
-[[ -z "$findings" ]] || { printf '%s\n' "$findings"; exit 1; }
+[[ -z "$findings" ]] || {
+  if [[ -n "${GITHUB_ACTIONS:-}" && "${GITHUB_EVENT_NAME:-}" != pull_request ]]; then
+    echo "findings: $(wc -l <<<"$findings" | tr -d ' '). To see them, scan on your Mac: docs/maintain/develop.md"
+  else
+    printf '%s\n' "$findings"
+  fi
+  exit 1
+}
 echo "no findings"

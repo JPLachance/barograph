@@ -129,6 +129,21 @@ Know these limits:
 
 `security-invariants.sh` fails if a job does not start with it, or if `release.yml` or `factory.yml` does.
 
+## See what the Swift scan found
+
+GitHub's logs are public. For a pull request, the log shows each finding. For `main`, it shows only their number,
+because the weakness is not corrected yet. To see them, scan on your Mac. Nobody has tried these commands yet:
+
+```bash
+brew install codeql
+db="$(mktemp -d)"
+codeql database create "$db/swift" --language=swift --source-root=exporter \
+  --command="swift build --scratch-path $db/build"
+codeql database analyze "$db/swift" --download --format=sarif-latest --output="$db/swift.sarif" \
+  codeql/swift-queries:codeql-suites/swift-security-extended.qls
+scripts/tests/sarif-check.sh "$db/swift.sarif"
+```
+
 ## Look for new security problems
 
 These checks stop old problems from coming back, and find known patterns. They do not find a bad

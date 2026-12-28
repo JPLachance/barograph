@@ -45,7 +45,7 @@ jobs:
           queries: security-extended
       - name: Build
         working-directory: exporter
-        run: swift build
+        run: swift build --force-resolved-versions
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           upload: never
