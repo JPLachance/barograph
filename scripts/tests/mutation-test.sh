@@ -140,9 +140,11 @@ mutations=(
   ".github/workflows/factory.yml|s/ \&\& vars.FACTORY == 'on'//"
   ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/    environment: factory\\
 &/"
-  ".github/workflows/factory.yml|s/^        run: python3 -I scripts.factory.gate.py$/\&\\
+  ".github/workflows/factory.yml|s/^        run: python3 -I scripts.factory.gate.py$/&\\
   later:\\
-    runs-on: ubuntu-24.04/"
+    runs-on: ubuntu-24.04\\
+    steps:\\
+      - run: \"true\"/"
   "scripts/factory/gate.py|s/\"bugs\", \"docs\"/\"security\", \"docs\"/"
   "scripts/factory/gate.py|s/\"pull_requests\": \"write\"}/\"pull_requests\": \"write\", \"workflows\": \"write\"}/"
   "scripts/factory/gate.py|s/MAILBOX, {\"contents\": \"read\"}/MAILBOX, {\"contents\": \"write\"}/"
