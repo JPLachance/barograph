@@ -213,6 +213,14 @@ class Proposals(Workshop):
             proposal.Proposal(bundle, self.bare, new).move_to(new)
         self.assertEqual(str(caught.exception), "it conflicts with main")
 
+    def test_a_git_that_fails_is_not_a_conflict(self):
+        change = proposal.Proposal(self.propose(), self.bare, self.main)
+        with self.assertRaises(subprocess.CalledProcessError):   # exit code 1, like a conflict, but without a tree
+            change.move_to("0" * 40)
+        for failure in (subprocess.CalledProcessError(128, "git", b"tree"), subprocess.TimeoutExpired("git", 60)):
+            with unittest.mock.patch.object(proposal, "git", side_effect=failure), self.assertRaises(type(failure)):
+                change.move_to(self.main)
+
     def test_a_change_that_main_already_has_is_refused(self):
         bundle = self.propose()
         _, new = self.advance({"docs/page.md": "one\n2\n"})

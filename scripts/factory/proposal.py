@@ -84,7 +84,7 @@ class Proposal:
         heads = [line.split() for line in git(self.repository, "bundle", "list-heads", path).splitlines()]
         if len({commit for commit, _ in heads}) != 1:
             raise Refused("the bundle has no version, or more than one")
-        head = heads[0][0].decode()
+        self.head = head = heads[0][0].decode()
         git(self.repository, "-c", "transfer.fsckObjects=true", "fetch", "-q", "--no-tags", path,
             "+%s:refs/proposal" % heads[0][1].decode())
         self.base = git(self.repository, "merge-base", main, head).decode().strip()
@@ -104,8 +104,10 @@ class Proposal:
         """The same change on the newest main, checked again. On an older one, GitHub refuses the robot's branch as soon as
         main changed a workflow since: the branch would bring the old workflow back."""
         try:
-            tree = git(self.repository, "-c", "merge.renames=false", "merge-tree", "--write-tree", main, "refs/proposal").decode().split("\n")[0]
-        except subprocess.SubprocessError:
+            tree = git(self.repository, "-c", "merge.renames=false", "merge-tree", "--write-tree", main, self.head).decode().split("\n")[0]
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 1 or not error.stdout:   # no tree: Git itself failed, which must not look like a conflict
+                raise
             raise Refused("it conflicts with main") from None
         self.base, self.base_tree, self.tree = main, self._tree(main), tree
         self.files = self._files(tree)
