@@ -40,7 +40,8 @@ A task never opens a pull request. *The gate* does: a program without AI, in `sc
 times each hour from `main`, in [factory.yml](../../.github/workflows/factory.yml). It works only while the repository
 variable `FACTORY` is `on`.
 
-1. A task saves its change as a Git bundle in a private repository, the mailbox.
+1. A task saves its change as a Git bundle, `improve/NAME.bundle`, in the private repository `barograph-upkeep`, the
+   mailbox.
 2. The gate reads the bundle as data. It never runs it.
 3. The gate opens a draft pull request, as a robot that cannot merge.
 4. CI tests the draft. If GitHub had no free Mac, the gate starts that job again, five times at most.
@@ -67,8 +68,10 @@ the *Actions* page.
 
 Do these steps in this order. The switch is last, because GitHub creates a missing environment without any protection.
 
-1. Give the *security* task a private repository of its own, and remove the mailbox from it. Otherwise another task could
-   copy a weakness into a public change before its fix.
+1. Create the mailbox: a private repository, `barograph-upkeep`. In the text of each scheduled task, say that *the project's
+   files* in the skill are this repository, and that the task commits its files there, in `improve/`, and pushes them. Do not do
+   this for the *security* task: give it a private repository of its own. Otherwise another task could copy a weakness
+   into a public change before its fix.
 2. In [Rules](https://github.com/JPLachance/barograph/settings/rules), import
    [all-tags.json](../../.github/rulesets/all-tags.json) and [other-branches.json](../../.github/rulesets/other-branches.json).
    They keep the robot away from tags and from other branches. Dependabot and CodeRabbit can pass over the second one.
@@ -80,6 +83,7 @@ Do these steps in this order. The switch is last, because GitHub creates a missi
 6. In [Variables](https://github.com/JPLachance/barograph/settings/variables/actions), add `FACTORY_APP_ID`, the App's client ID.
 7. Try the real robot, because the tests use a false GitHub. GitHub must refuse its merge, its push to `main`, its tag and its
    branch outside `factory/`. It must accept and sign the robot's commit, and send you its request for a review.
+   GitHub never gives a secret back, so make a second key for this. Delete it on GitHub after.
 8. Add the variable `FACTORY` with the value `on`.
 
 To stop the gate, delete the variable `FACTORY`. To stop the robot, suspend the App.

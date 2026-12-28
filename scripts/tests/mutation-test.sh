@@ -140,6 +140,9 @@ mutations=(
   ".github/workflows/factory.yml|s/ \&\& vars.FACTORY == 'on'//"
   ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/    environment: factory\\
 &/"
+  ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/    environment:\\
+      name: factory\\
+&/"
   ".github/workflows/factory.yml|s/^        run: python3 -I scripts.factory.gate.py$/&\\
   later:\\
     runs-on: ubuntu-24.04\\
@@ -153,6 +156,7 @@ mutations=(
   "scripts/factory/gate.py|s/= urllib.request.OpenerDirector()/= urllib.request.build_opener()/"
   "scripts/factory/gate.py|s/if made\[\"sha\"\] != change.tree:/if False:/"
   "scripts/factory/gate.py|s/if self.mark(there) != change.id:/if False:/"
+  "scripts/factory/gate.py|s/self.robot(\"POST\", HERE + \"\/git\/refs\"/self.robot(\"PATCH\", HERE + \"\/git\/refs\"/"
   "scripts/factory/proposal.py|s/if is_judge(path):/if False:/"
   "scripts/factory/proposal.py|s/if not SAFE_PATH.fullmatch(path):/if False:/"
   "scripts/factory/proposal.py|s/if not {old_mode, mode} <= .*/if False:/"

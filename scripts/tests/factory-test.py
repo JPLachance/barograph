@@ -383,6 +383,11 @@ class Factory(Workshop):
         self.tick()
         self.assertIn("it changes a test", self.github.pulls[-1]["body"])
 
+    def test_a_changed_dashboard_is_named(self):
+        self.wait_for(files={"dashboards/generate.py": "x\n"})
+        self.tick()
+        self.assertIn("this change's own generator", self.github.pulls[-1]["body"])
+
     def test_what_the_maintainer_reads_does_not_change(self):
         pull = self.publish()
         self.github.check()
@@ -397,6 +402,34 @@ class Factory(Workshop):
         pull["head"]["sha"] = "theirs"
         self.assertEqual(self.tick()["docs"], "a person changed the branch, so it is theirs")
         self.assertEqual(self.github.wrote(), [])
+
+    def test_a_person_who_changes_the_branch_during_the_run_keeps_it(self):
+        pull = self.publish()
+        self.github.check()
+        self.github.commits["theirs"] = {"author": {"login": "JPLachance"}, "commit": {"message": "Better", "verification": {"verified": True}}}
+        listed = dict(pull, head=dict(pull["head"]))   # what the list said, just before
+        pull["head"]["sha"] = "theirs"
+        real = self.github.pages
+        with unittest.mock.patch.object(self.github, "pages", lambda path, key=None: [listed] if "pulls?state=open" in path else real(path, key)):
+            self.assertEqual(self.tick()["docs"], "a person changed the branch, so it is theirs")
+        self.assertEqual(self.github.wrote(), [])
+
+    def test_an_old_pull_request_that_a_person_opens_again_counts_and_is_followed(self):
+        old = self.publish()
+        old["state"] = "closed"
+        self.wait_for(files={"docs/page.md": "a new version\n"})
+        self.tick()
+        old["state"] = "open"
+        for name in ("bugs", "simplify", "skills"):
+            self.wait_for(name)
+        self.assertEqual(list(self.tick().values()).count("published"), gate.MAX_OPEN - 2)
+        self.github.check(conclusion="failure")
+        self.tick()
+        self.assertEqual([pull["number"] for pull in self.github.pulls if not pull["requested_reviewers"]], [])
+        self.github.runs = [{"id": 7, "status": "completed", "conclusion": "cancelled", "run_attempt": 1}]
+        self.github.jobs = [{"conclusion": "cancelled", "runner_name": None}]
+        self.restart()
+        self.assertEqual(len(self.github.wrote()), gate.MAX_OPEN)
 
     def test_a_commit_that_github_did_not_sign_is_not_the_robots(self):
         pull = self.publish()

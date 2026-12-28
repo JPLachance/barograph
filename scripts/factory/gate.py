@@ -49,6 +49,7 @@ NEEDS_A_REAL_MAC = ("exporter/Sources/", "scripts/install", "scripts/uninstall",
 READ_CLOSELY = (
     (("docs/maintain/", "skills/"), "an AI follows a page that this changes."),
     (("scripts/tests/", "exporter/Tests/"), "it changes a test, and CI judges the change with that test."),
+    (("dashboards/",), "it changes the dashboards, and CI compares them only with this change's own generator."),
     (("scripts/", "skills/", "config/", "exporter/"), "it changes what runs on a Mac after an installation."),
 )
 
@@ -140,8 +141,8 @@ def starved_runs(workflow, sha):
 def restart(workflow):
     """In its own job, which has no key: the right to start a job again could also approve a stranger's run."""
     well = True
-    for name, pulls in ours(workflow.pages(HERE + "/pulls?state=open")).items():
-        for run in starved_runs(workflow, pulls[0]["head"]["sha"]):
+    for name, pull in [(name, pull) for name, pulls in ours(workflow.pages(HERE + "/pulls?state=open")).items() for pull in pulls]:
+        for run in starved_runs(workflow, pull["head"]["sha"]):
             if run["run_attempt"] < MAX_ATTEMPTS:
                 try:
                     workflow("POST", "%s/actions/runs/%d/rerun-failed-jobs" % (HERE, run["id"]), {})
@@ -262,6 +263,8 @@ class Gate:
     def follow(self, pull):
         pull = self.robot("GET", "%s/pulls/%d" % (HERE, pull["number"]))
         sha = pull["head"]["sha"]
+        if not self.mark(sha):
+            return "a person changed the branch, so it is theirs"
         if pull["mergeable"] is False:
             return self.hand_over(pull, "it conflicts with main")
         verdict = self.verdict(sha)
@@ -288,8 +291,6 @@ class Gate:
 
     def tend(self, name, pull, closed, slots):
         """What the task's proposal and pull request need now, in a few words of ours. closed: its finished ones."""
-        if pull and not self.mark(pull["head"]["sha"]):
-            return "a person changed the branch, so it is theirs"
         if pull:
             return self.follow(pull)   # it never changes: a newer proposal waits until this one is merged or closed
         try:
@@ -310,10 +311,11 @@ class Gate:
         """True if every task went well. One that fails does not stop the others."""
         opened, closed = (ours(self.robot.pages("%s/pulls?state=%s&sort=created&direction=desc" % (HERE, state)), self.login) for state in ("open", "closed"))
         well = True
-        slots = MAX_OPEN - len(opened)
-        for name in TASKS:
+        slots = MAX_OPEN - sum(map(len, opened.values()))
+        # One each, but a person can open an old one again.
+        for name, pull in [(name, pull) for name in TASKS for pull in opened.get(name, [None])]:
             try:
-                said = self.tend(name, opened.get(name, [None])[0], closed.get(name, []), slots)
+                said = self.tend(name, pull, closed.get(name, []), slots)
                 slots -= said == "published"
             except Failure as failure:
                 said, well = "failed: %s" % failure, False
