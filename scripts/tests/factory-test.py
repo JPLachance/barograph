@@ -93,7 +93,8 @@ class Proposals(Workshop):
 
     def test_every_path_that_coderabbit_may_not_approve_is_refused(self):
         paths = re.findall(r"^            - \"?([^\"\n]+)", (ROOT / "docs/security/CODERABBIT.md").read_text(), re.M)
-        self.assertGreater(len(paths), 20)
+        self.assertEqual((paths[0], paths[-1]), ("**/.*", "sbom/reviewed.json"))   # it read the whole list
+        self.assertIn("scripts/tests/*.sh", paths)
         for path in paths:
             path = path.replace("**/", "").replace("**", "x").replace("*", "x")
             with self.subTest(path):
