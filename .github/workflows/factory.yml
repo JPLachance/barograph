@@ -2,10 +2,13 @@ name: Factory
 
 # The gate: publishes what the scheduled tasks propose, as pull requests by a robot that cannot merge.
 # docs/maintain/improve.md explains it. It holds the robot's key, so it never runs a proposal's code, and
-# it runs only from main. The variable FACTORY is its switch: any value but "on" stops it.
+# it runs only from main, and reads nothing about what started it. The variable FACTORY is its switch: any value but "on" stops it.
 on:
+  # GitHub drops many scheduled runs of a public repository, so ask often. A run that finds nothing new changes nothing.
   schedule:
-    - cron: "13,43 * * * *"
+    - cron: "3,13,23,33,43,53 * * * *"
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}

@@ -36,16 +36,19 @@ You can also run one by hand. In Claude Code, write: *Use the improve skill to d
 
 ## How a change becomes a pull request
 
-A task never opens a pull request. *The gate* does: a program without AI, in `scripts/factory/`. GitHub starts it two
-times each hour from `main`, in [factory.yml](../../.github/workflows/factory.yml). It works only while the repository
-variable `FACTORY` is `on`.
+A task never opens a pull request. *The gate* does: a program without AI, in `scripts/factory/`. GitHub starts
+[factory.yml](../../.github/workflows/factory.yml) from `main`, after each merge and on a schedule. It works only while the
+repository variable `FACTORY` is `on`.
+
+GitHub drops many scheduled runs, and stops a schedule after 60 days without activity in the repository. To start the gate
+now, open [Factory](https://github.com/JPLachance/barograph/actions/workflows/factory.yml) and press *Run workflow*.
 
 1. A task saves its change as a Git bundle, `improve/NAME.bundle`, in the private repository `barograph-upkeep`, the
    mailbox.
 2. The gate reads the bundle as data. It never runs it.
 3. The gate opens a draft pull request, as a robot that cannot merge.
 4. CI tests the draft. If GitHub had no free Mac, the gate starts that job again, five times at most.
-5. When each check is green, the gate ends the draft and asks the maintainer for a review. If a check fails, it says so on the
+5. When each check is green, also the Swift scan if the change needs it, the gate ends the draft and asks the maintainer for a review. If a check fails, it says so on the
    pull request, and asks too.
 
 The gate refuses a change that:

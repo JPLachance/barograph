@@ -43,6 +43,9 @@ PAGE = 100
 GOOD = ("success", "neutral", "skipped")
 MARK = re.compile(r"^Factory-Change: ([0-9a-f]{64})$", re.M)
 BRANCH = re.compile(r"factory/([a-z]+)-[0-9a-f]{12}")   # the task, and the start of the change's ID
+# swift-scan.yml scans only a change of these files, so its check exists only then.
+SWIFT_SCAN = "Swift scan (CodeQL)"
+SCANNED = ("exporter/", "scripts/tests/sarif-check.sh", ".github/workflows/swift-scan.yml")
 # Where a green check proves less than usual: no GitHub machine tests these for real.
 NEEDS_A_REAL_MAC = ("exporter/Sources/", "scripts/install", "scripts/uninstall", "scripts/barograph", "scripts/ui.sh")
 
@@ -233,16 +236,24 @@ class Gate:
 
     # --- follow -------------------------------------------------------------
 
-    def verdict(self, sha):
+    def expected(self, pull):
+        """The checks that must be there: main's rules don't know the one for Swift."""
+        files = self.robot.pages("%s/pulls/%d/files" % (HERE, pull["number"]))
+        touched = [path for file in files for path in (file["filename"], file.get("previous_filename", ""))]
+        return self.required | ({SWIFT_SCAN} if any(path.startswith(SCANNED) for path in touched) else set())
+
+    def verdict(self, pull):
         """"waiting", "failed", "no Mac" or "green"."""
+        sha = pull["head"]["sha"]
         starved = [run["run_attempt"] for run in starved_runs(self.workflow, sha)]
         if starved:
             return "no Mac" if max(starved) >= MAX_ATTEMPTS else "waiting"   # restart() starts it again
         checks = self.workflow.pages("%s/commits/%s/check-runs?filter=latest" % (HERE, sha), "check_runs")
         if any(check["status"] == "completed" and check["conclusion"] not in GOOD for check in checks):
             return "failed"
-        names = {check["name"] for check in checks}
-        return "green" if self.required <= names and all(check["status"] == "completed" for check in checks) else "waiting"
+        # A Swift scan that was skipped scanned nothing.
+        names = {check["name"] for check in checks if check["name"] != SWIFT_SCAN or check["conclusion"] == "success"}
+        return "green" if self.expected(pull) <= names and all(check["status"] == "completed" for check in checks) else "waiting"
 
     def ask_review(self, pull):
         number = pull["number"]
@@ -267,7 +278,7 @@ class Gate:
             return "a person changed the branch, so it is theirs"
         if pull["mergeable"] is False:
             return self.hand_over(pull, "it conflicts with main")
-        verdict = self.verdict(sha)
+        verdict = self.verdict(pull)
         if verdict == "failed":
             return self.hand_over(pull, "a check failed")
         if verdict == "no Mac":
