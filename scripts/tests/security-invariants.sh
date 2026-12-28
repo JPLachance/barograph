@@ -491,11 +491,11 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=10f3d8b509fefd14db5a93c93a7bdab51d52123b9036a80e2f12e76150a69c06
+WF_SHA=f09411be006f8966549f767cba1f71ecdef713936516fe49437950f05eff3c24
 [[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
-allowed_actions='actions/(checkout|attest-build-provenance|attest-sbom)|anchore/sbom-action|github/codeql-action/upload-sarif|ossf/scorecard-action|trufflesecurity/trufflehog|zizmorcore/zizmor-action'
+allowed_actions='actions/(checkout|attest-build-provenance|attest-sbom)|anchore/sbom-action|github/codeql-action/upload-sarif|ossf/scorecard-action|step-security/harden-runner|trufflesecurity/trufflehog|zizmorcore/zizmor-action'
 for wf in .github/workflows/*; do
   [[ -f "$wf" && "$wf" == *.yml ]] || { bad "$wf: only .yml files are checked here"; continue; }
   [[ "$(grep -cE '^on:$' "$wf")" == 1 ]] || bad "$wf: write 'on:' alone on its line, so that each trigger can be checked"
@@ -519,6 +519,19 @@ for wf in .github/workflows/*; do
     .github/workflows/release.yml|.github/workflows/scorecard.yml|.github/workflows/factory.yml)
       [[ "$triggers" != *pull_request* ]] || bad "$wf: a pull request starts a workflow that can write" ;;
     *) forbid "$wf" ':[[:space:]]*["'"'"']?write' "a workflow that runs code from a pull request can write" ;;
+  esac
+done
+# Harden-Runner starts each job and records what it contacts. It runs as root and gets the job's token, so it stays
+# out of the jobs that hold a key or can change the repository. Its own default is to block, so audit is written.
+watcher='^      - uses: step-security/harden-runner@[0-9a-f]+ # v[0-9.]+\|        with:\|          egress-policy: audit$'
+for wf in .github/workflows/*.yml; do
+  case "$wf" in
+    .github/workflows/release.yml|.github/workflows/factory.yml)
+      forbid "$wf" 'harden-runner' "a third party's program runs as root next to a key, or in the build of a release" ;;
+    *)
+      first="$(awk '/^    steps:$/ {getline a; getline b; getline c; print a "|" b "|" c}' "$wf")"
+      [[ "$(grep -cE "$watcher" <<<"$first")" == "$(grep -c '^    runs-on:' "$wf")" ]] ||
+        bad "$wf: a job does not start with Harden-Runner in audit mode (nobody sees where a hostile tool sends data)" ;;
   esac
 done
 # The factory's gate holds a key, so nothing from outside starts it, and the job with the key can write nothing else.

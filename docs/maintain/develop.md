@@ -95,6 +95,37 @@ So:
 | Swift that does not need a Mac, and the dashboards' queries, on Linux | Every pull request |
 | Build, unit tests and end-to-end test on macOS | Pull requests that change what runs on a Mac |
 | OpenSSF Scorecard | Each week, and on `main` |
+| Record of what each job contacts (Harden-Runner) | Every job, except the release and the factory |
+
+## See what CI contacts
+
+[Harden-Runner](https://github.com/step-security/harden-runner), by the company StepSecurity, is the
+first step of each job. It runs in *audit* mode: it records, and does not limit what the job may contact.
+It has one exception: on Linux it also blocks the addresses on StepSecurity's list of known attacks.
+
+It records each address that a step contacts, the program that did it, and changes to our source files
+during the job. This shows an attack that no scan of the code can show: an action or a tool that was
+good yesterday, and today sends what it finds to a stranger.
+
+To see the record:
+
+1. Open a run on GitHub, and select its summary.
+2. Follow the link of Harden-Runner. You do not have to sign in.
+3. Look at *Network Events*. Ask of each address: does this step need it?
+
+After about 100 runs of a job, StepSecurity knows its usual addresses and marks a new one. The free plan
+does not send an alert, so look at the page.
+
+Know these limits:
+
+- **The record is public,** like the logs of our CI. It goes to StepSecurity's servers.
+- **`release.yml` and `factory.yml` do not use it.** It is a third party's program that runs as root and
+  gets the job's token. Those jobs hold a key, or can change the repository. The gate of the factory uses
+  only `actions/checkout` and our own code.
+- **On macOS, its program is not open source.** On Linux, it is.
+- **It is free only for public repositories** on GitHub's own runners.
+
+`security-invariants.sh` fails if a job does not start with it, or if `release.yml` or `factory.yml` does.
 
 ## Look for new security problems
 
