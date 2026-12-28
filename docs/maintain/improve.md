@@ -104,3 +104,4 @@ The targets for the Mac follow [what we tell users](../explain/costs.md). If you
 The schedule is in the maintainer's Claude account, not in this repository. Open
 [claude.ai/code/routines](https://claude.ai/code/routines) to pause a task, run it now, or read its last runs.
 A schedule contains only the name of its task and where to report.
+
