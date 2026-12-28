@@ -539,6 +539,8 @@ require $FG 'with HTTPS_ONLY.open(request, timeout=30)' "a redirect carries the 
 forbid $FG 'urlopen|build_opener|HTTPRedirectHandler' "a redirect carries the token of the factory's robot elsewhere"
 require $FG 'narrow_token(app, MAILBOX, {"contents": "read"})' "the gate can write in the private repository"
 require $FG 'login in (None, user["login"]) and repository == "%s/%s" % (OWNER, PUBLIC)' "a stranger's pull request passes for the robot's"
+require $FG 'if self.mark(there) != change.id:' "the gate publishes a branch that somebody else changed"
+forbid $FG '"force"|"PATCH"' "the gate replaces the work of a person on a branch"
 require $FG 'if made["sha"] != change.tree:' "the gate publishes something else than what it checked"
 require $FP 'if is_judge(path):' "a proposal changes what judges it"
 require $FP 'if not SAFE_PATH.fullmatch(path):' "a proposal adds a file that a tool or an AI obeys by itself"

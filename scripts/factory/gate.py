@@ -37,18 +37,19 @@ HERE = "/repos/%s/%s" % (OWNER, PUBLIC)
 # Not "security", whose fix would show the hole to everybody, and not "next", which changes nothing.
 TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn")
 MAX_OPEN = 4
-MAX_UPDATES = 2     # new versions of an open pull request
 MAX_ATTEMPTS = 6    # of a job that never got a Mac
 MAX_HOURS = 24      # without a result, a person looks
 MAX_CLOSED = 20     # of one task, to recognize a change that was merged or refused
 PAGE = 100
 GOOD = ("success", "neutral", "skipped")
-MARK = re.compile(r"^Factory-Change: ([0-9a-f]{64})\nFactory-Update: ([0-9])$", re.M)
+MARK = re.compile(r"^Factory-Change: ([0-9a-f]{64})$", re.M)
+BRANCH = re.compile(r"factory/([a-z]+)-[0-9a-f]{12}")   # the task, and the start of the change's ID
 # Where a green check proves less than usual: no GitHub machine tests these for real.
 NEEDS_A_REAL_MAC = ("exporter/Sources/", "scripts/install", "scripts/uninstall", "scripts/barograph", "scripts/ui.sh")
 
 READ_CLOSELY = (
     (("docs/maintain/", "skills/"), "an AI follows a page that this changes."),
+    (("scripts/tests/", "exporter/Tests/"), "it changes a test, and CI judges the change with that test."),
     (("scripts/", "skills/", "config/", "exporter/"), "it changes what runs on a Mac after an installation."),
 )
 
@@ -120,10 +121,10 @@ def ours(pulls, login=None):
     found = {}
     for pull in pulls:
         repository = (pull["head"].get("repo") or {}).get("full_name")
-        prefix, _, name = pull["head"]["ref"].partition("/")
+        branch = BRANCH.fullmatch(pull["head"]["ref"])
         user = pull["user"] or {}
-        if user.get("type") == "Bot" and login in (None, user["login"]) and repository == "%s/%s" % (OWNER, PUBLIC) and prefix == "factory" and name in TASKS:
-            found.setdefault(name, []).append(pull)
+        if user.get("type") == "Bot" and login in (None, user["login"]) and repository == "%s/%s" % (OWNER, PUBLIC) and branch and branch[1] in TASKS:
+            found.setdefault(branch[1], []).append(pull)
     return found
 
 
@@ -162,13 +163,13 @@ class Gate:
 
     # --- what GitHub knows --------------------------------------------------
 
-    def mark(self, pull):
-        """(the ID of the published change, how often it was updated), or None if another account changed the branch."""
-        commit = self.robot("GET", "%s/commits/%s" % (HERE, pull["head"]["sha"]))
+    def mark(self, sha):
+        """The ID of the change that the robot published in this commit, or None if the commit is not the robot's."""
+        commit = self.robot("GET", "%s/commits/%s" % (HERE, sha))
         found = MARK.search(commit["commit"]["message"])
         # GitHub takes the author from an email that anybody can type. Its signature is what proves the robot.
         theirs = (commit["author"] or {}).get("login") != self.login or not commit["commit"]["verification"]["verified"]
-        return None if theirs or not found else (found[1], int(found[2]))
+        return None if theirs or not found else found[1]
 
     def waiting(self, name):
         """The proposal of a task, or None."""
@@ -185,7 +186,7 @@ class Gate:
 
     # --- publish ------------------------------------------------------------
 
-    def commit(self, change, updates):
+    def commit(self, change):
         """Builds the commit through GitHub, which then signs it for the robot: main accepts only signed commits."""
         tree = []
         for path, mode, blob in change.files:
@@ -196,23 +197,26 @@ class Gate:
         made = self.robot("POST", HERE + "/git/trees", {"base_tree": change.base_tree, "tree": tree})
         if made["sha"] != change.tree:
             raise Failure("GitHub built another change than the one that was checked")
-        message = "%s\n\nFactory-Change: %s\nFactory-Update: %d" % (change.title, change.id, updates)
+        message = "%s\n\nFactory-Change: %s" % (change.title, change.id)
         commit = self.robot("POST", HERE + "/git/commits", {"message": message, "tree": change.tree, "parents": [change.base]})
         if not commit["verification"]["verified"]:
             raise Failure("GitHub did not sign the commit")
         return commit["sha"]
 
-    def push(self, name, commit):
-        """The branch can exist already: from a run that stopped here, or a pull request that was closed."""
+    def push(self, branch, change):
+        """Only makes a branch, and never moves one: a person's work can be on it."""
         try:
-            self.robot("PATCH", "%s/git/refs/heads/factory/%s" % (HERE, name), {"sha": commit, "force": True})
+            self.robot("POST", HERE + "/git/refs", {"ref": "refs/heads/" + branch, "sha": self.commit(change)})
         except Failure as failure:
-            if failure.code not in (404, 422):
+            if failure.code != 422:
                 raise
-            self.robot("POST", HERE + "/git/refs", {"ref": "refs/heads/factory/" + name, "sha": commit})
+            # It exists already, if a run stopped before it opened the pull request.
+            there = self.robot("GET", "%s/git/ref/heads/%s" % (HERE, branch))["object"]["sha"]
+            if self.mark(there) != change.id:
+                raise Failure("a person changed the branch of this change") from None
 
     def page(self, name, change):
-        """The title and text of the pull request. They always describe the change that the branch has."""
+        """The title and text of the pull request."""
         body = "Improvement task: %s\n\nA scheduled task proposed this change, and a program published it. No person has read it yet.\n" % name
         for paths, warning in READ_CLOSELY:
             if any(path.startswith(paths) for path, _, _ in change.files):
@@ -224,14 +228,9 @@ class Gate:
         return {"title": change.title, "body": body}
 
     def publish(self, name, change):
-        self.push(name, self.commit(change, 0))
-        self.robot("POST", HERE + "/pulls", dict(self.page(name, change), head="factory/" + name, base="main", draft=True))
-
-    def update(self, name, pull, change, updates):
-        """The page first: if the gate stops between the two, the next run still sees the old branch and does both again."""
-        commit = self.commit(change, updates)
-        self.robot("PATCH", "%s/pulls/%d" % (HERE, pull["number"]), self.page(name, change))
-        self.push(name, commit)
+        branch = "factory/%s-%s" % (name, change.id[:12])
+        self.push(branch, change)
+        self.robot("POST", HERE + "/pulls", dict(self.page(name, change), head=branch, base="main", draft=True))
 
     # --- follow -------------------------------------------------------------
 
@@ -254,7 +253,7 @@ class Gate:
             self.robot("POST", "%s/pulls/%d/requested_reviewers" % (HERE, number), {"reviewers": [OWNER]})
 
     def hand_over(self, pull, reason):
-        """Once for each version: says why, and calls the maintainer. The pull request stays a draft."""
+        """Once for each commit: says why, and calls the maintainer. The pull request stays a draft."""
         path = "%s/issues/%d/comments" % (HERE, pull["number"])
         text = "The factory stopped at %s: %s. This one needs you." % (pull["head"]["sha"][:12], reason)
         if not any(c["body"] == text and (c["user"] or {}).get("login") == self.login for c in self.robot.pages(path)):
@@ -291,27 +290,17 @@ class Gate:
 
     def tend(self, name, pull, closed, slots):
         """What the task's proposal and pull request need now, in a few words of ours. closed: its finished ones."""
-        mark = self.mark(pull) if pull else None
-        if pull and not mark:
+        if pull and not self.mark(pull["head"]["sha"]):
             return "a person changed the branch, so it is theirs"
-        if pull and not pull["draft"]:
-            return self.follow(pull)   # what the maintainer reads does not change while they read
+        if pull:
+            return self.follow(pull)   # it never changes: a newer proposal waits until this one is merged or closed
         try:
             change = self.waiting(name)
         except proposal.Refused as refused:
-            if not pull:
-                return "refused: %s" % refused
-            change = None
-        if pull:
-            if not change or change.id == mark[0]:
-                return self.follow(pull)
-            if mark[1] >= MAX_UPDATES:
-                return self.hand_over(pull, "it changed too often")
-            self.update(name, pull, change, mark[1] + 1)
-            return "updated"
+            return "refused: %s" % refused
         if not change:
             return "nothing waits"
-        if any((self.mark(old) or ("",))[0] == change.id for old in closed[:MAX_CLOSED]):
+        if any(self.mark(old["head"]["sha"]) == change.id for old in closed[:MAX_CLOSED]):
             return "already merged or closed"
         if slots < 1:
             return "waits: %d pull requests are open" % MAX_OPEN

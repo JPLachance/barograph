@@ -86,7 +86,8 @@ class Proposals(Workshop):
 
     def test_what_judges_a_change_is_refused(self):
         for name in ("AGENTS.md", "docs/Claude.md", "CONTRIBUTING.md", "docs/security/deep/x.md", "scripts/factory/gate.py", "scripts/tests/x.sh",
-                     "scripts/tests/factory-test.py", "exporter/Package.swift", "exporter/Package@swift-6.swift", "sbom/reviewed.json", "skills/x/skill.md"):
+                     "scripts/tests/factory-test.py", "exporter/Package.swift", "exporter/Package@swift-6.swift", "sbom/reviewed.json", "skills/x/skill.md",
+                     "scripts/tests/claude-settings-test.py", "exporter/Tests/barograph-exporterTests/SecurityTests.swift"):
             with self.subTest(name):
                 self.refused("judges" if "@" not in name else "unusual", self.propose({name: HOSTILE}))
 
@@ -129,22 +130,8 @@ class Proposals(Workshop):
     def test_a_line_that_hides_its_end_is_refused(self):
         self.refused("too long", self.propose({"docs/x.md": "x" + " " * proposal.MAX_LINE + HOSTILE}))
         self.refused("too long", self.propose({"docs/x.md": "".join("%0500d\n" % n for n in range(100))}))
+        self.refused("too long", self.propose({"docs/x.md": ("x" * proposal.MAX_LINE + "\n") * 100}))   # the same line, again and again
         self.read(self.propose({"docs/x.md": "x" * proposal.MAX_LINE}))
-
-    def test_only_a_dashboard_that_ci_makes_again_can_be_long(self):
-        long = "x" * 900 + "\n" + "x\n" * proposal.MAX_LINES
-        for name in ("dashboards/evil.json", "dashboards/evil/deep.json", proposal.GENERATED[0]):   # each is new here
-            with self.subTest(name):
-                self.refused("too many lines", self.propose({name: long}))
-        self.git("checkout", "-q", "main")
-        self.write(proposal.GENERATED[0], "{}\n")
-        self.main = self.save("A dashboard")
-        self.git("push", "-q", str(self.bare), "main")
-        self.read(self.propose({proposal.GENERATED[0]: long}))
-
-    def test_the_generated_dashboards_are_the_ones_that_ci_makes(self):
-        written = re.search(r"for name, d in \[(.*)\]:", (ROOT / "dashboards/generate.py").read_text())[1]
-        self.assertEqual(sorted("dashboards/" + name for name in re.findall(r"\"([a-z-]+\.json)\"", written)), sorted(proposal.GENERATED))
 
     @unittest.skipUnless(sys.platform == "linux", "GitHub runs the gate on Linux")
     def test_a_small_bundle_cannot_fill_the_memory(self):
@@ -225,13 +212,13 @@ class FakeGitHub:
             sha = hashlib.sha1(repr((len(self.commits), body)).encode()).hexdigest()
             self.commits[sha] = {"author": {"login": ROBOT}, "commit": {"message": body["message"], "verification": {"verified": self.signed}, "committer": {"date": "2027-01-05T11:00:00Z"}}}
             return {"sha": sha, "verification": {"verified": self.signed}}
-        name = body.get("ref", path)[len("refs/heads/"):] if method == "POST" else path[len("git/refs/heads/"):]
-        if (name in self.refs) == (method == "POST"):
+        if method == "GET":
+            return {"object": {"sha": self.refs[path[len("git/ref/heads/"):]]}}
+        assert (method, path) == ("POST", "git/refs")   # it never moves a branch
+        name = body["ref"][len("refs/heads/"):]
+        if name in self.refs:
             raise gate.Failure("GitHub answered 422", 422)
         self.refs[name] = body["sha"]
-        for pull in self.pulls:
-            if pull["head"]["ref"] == name and pull["state"] == "open":
-                pull["head"]["sha"] = body["sha"]
         return {}
 
     def add_pull(self, ref, sha, login=ROBOT, repository="JPLachance/barograph", state="open", draft=True, body=""):
@@ -247,8 +234,6 @@ class FakeGitHub:
             return [p for p in self.pulls if "state=" + p["state"] in path]
         _, number, *rest = path.split("/")
         pull = self.pulls[int(number) - 1]
-        if method == "PATCH":
-            pull.update(body)
         if rest == ["reviews"]:
             return self.reviews
         if rest == ["requested_reviewers"]:
@@ -349,9 +334,9 @@ class Factory(Workshop):
         self.assertEqual(self.tick()["docs"], "needs you: GitHub gave it no Mac")
 
     def test_a_strangers_run_never_starts_again(self):
-        self.github.add_pull("factory/docs", "1", login="stranger", repository="stranger/barograph")
-        self.github.add_pull("factory/bugs", "1", repository="stranger/barograph")
-        self.github.add_pull("factory/bugs", "1", login="stranger")
+        self.github.add_pull("factory/docs-0123456789ab", "1", login="stranger", repository="stranger/barograph")
+        self.github.add_pull("factory/bugs-0123456789ab", "1", repository="stranger/barograph")
+        self.github.add_pull("factory/bugs-0123456789ab", "1", login="stranger")
         self.github.runs = [{"id": 7, "status": "completed", "conclusion": "cancelled", "run_attempt": 1}]
         self.github.jobs = [{"conclusion": "cancelled", "runner_name": None}]
         self.restart()
@@ -370,24 +355,33 @@ class Factory(Workshop):
         self.publish()["mergeable"] = False
         self.assertEqual(self.tick()["docs"], "needs you: it conflicts with main")
 
-    def test_a_new_version_updates_the_draft_twice_at_most(self):
+    def test_a_new_version_waits_until_the_first_one_is_closed(self):
         pull = self.publish()
-        for turn, said in ((1, "updated"), (2, "updated"), (3, "needs you: it changed too often")):
-            self.wait_for(files={"docs/page.md": "version %d\n" % turn})
-            self.assertEqual(self.tick()["docs"], said)
-            self.assertEqual(pull["head"]["sha"], self.github.refs["factory/docs"])
-        self.assertEqual(len(self.github.pulls), 1)
+        before = dict(pull, head=dict(pull["head"]))
+        self.wait_for(files={"docs/page.md": "a new version\n"}, message="Another title")
+        self.assertEqual((self.tick()["docs"], self.github.wrote()), ("waits for its checks", []))
+        self.github.check(conclusion="failure")
+        self.assertEqual(self.tick()["docs"], "needs you: a check failed")
+        self.assertEqual((pull["head"], pull["body"]), (before["head"], before["body"]))
+        pull["state"] = "closed"
+        self.assertEqual(self.tick()["docs"], "published")
+        self.assertEqual(len(self.github.refs), 2)
 
-    def test_the_page_describes_the_new_version_also_after_a_stop(self):
-        pull = self.publish()
-        self.wait_for(files={"scripts/install.sh": "x\n"}, message="Change the installer")
-        self.github.fail = "PATCH /repos/JPLachance/barograph/git/refs"
-        self.assertEqual(self.tick(well=False)["docs"], "failed: GitHub answered 500")
+    def test_the_work_of_a_person_on_a_branch_is_never_replaced(self):
+        self.wait_for()
+        self.github.fail = "POST /repos/JPLachance/barograph/pulls"
+        self.tick(well=False)
+        (branch, commit), = self.github.refs.items()
         self.github.fail = None
-        self.assertEqual(self.tick()["docs"], "updated")
-        self.assertEqual(pull["title"], "Change the installer")
-        self.assertIn("Read closely", pull["body"])
-        self.assertIn("Not tested on a real Mac", pull["body"])
+        self.github.commits["theirs"] = {"author": {"login": "JPLachance"}, "commit": {"message": self.github.commits[commit]["commit"]["message"], "verification": {"verified": True}}}
+        self.github.refs[branch] = "theirs"
+        self.assertEqual(self.tick(well=False)["docs"], "failed: a person changed the branch of this change")
+        self.assertEqual((self.github.refs[branch], self.github.pulls), ("theirs", []))
+
+    def test_a_changed_test_is_named(self):
+        self.wait_for(files={"scripts/tests/health-report-test.py": "x\n"})
+        self.tick()
+        self.assertIn("it changes a test", self.github.pulls[-1]["body"])
 
     def test_what_the_maintainer_reads_does_not_change(self):
         pull = self.publish()
@@ -410,7 +404,7 @@ class Factory(Workshop):
         self.assertEqual(self.tick()["docs"], "a person changed the branch, so it is theirs")
 
     def test_a_branch_with_a_longer_name_is_not_ours(self):
-        self.github.add_pull("x/factory/docs", "1")
+        self.github.add_pull("x/factory/docs-0123456789ab", "1")
         self.assertEqual(self.tick()["docs"], "nothing waits")
 
     def test_a_surprise_in_one_task_does_not_stop_the_others_or_show_its_text(self):
@@ -460,8 +454,8 @@ class Factory(Workshop):
         self.assertEqual(self.github.pulls, [])
 
     def test_a_pull_request_of_others_is_not_ours(self):
-        self.github.add_pull("factory/docs", "1", login="stranger", repository="stranger/barograph")
-        self.github.add_pull("factory/bugs", "1", repository="stranger/barograph")
+        self.github.add_pull("factory/docs-0123456789ab", "1", login="stranger", repository="stranger/barograph")
+        self.github.add_pull("factory/bugs-0123456789ab", "1", repository="stranger/barograph")
         self.assertEqual(self.tick()["docs"], "nothing waits")
         self.assertEqual(self.github.wrote(), [])
 

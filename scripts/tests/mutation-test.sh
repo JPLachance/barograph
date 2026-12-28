@@ -140,6 +140,9 @@ mutations=(
   ".github/workflows/factory.yml|s/ \&\& vars.FACTORY == 'on'//"
   ".github/workflows/ci.yml|s/^    runs-on: ubuntu-24.04/    environment: factory\\
 &/"
+  ".github/workflows/factory.yml|s/^        run: python3 -I scripts.factory.gate.py$/\&\\
+  later:\\
+    runs-on: ubuntu-24.04/"
   "scripts/factory/gate.py|s/\"bugs\", \"docs\"/\"security\", \"docs\"/"
   "scripts/factory/gate.py|s/\"pull_requests\": \"write\"}/\"pull_requests\": \"write\", \"workflows\": \"write\"}/"
   "scripts/factory/gate.py|s/MAILBOX, {\"contents\": \"read\"}/MAILBOX, {\"contents\": \"write\"}/"
@@ -147,6 +150,7 @@ mutations=(
   "scripts/factory/gate.py|s/HTTPS_ONLY.open(request/urllib.request.urlopen(request/"
   "scripts/factory/gate.py|s/= urllib.request.OpenerDirector()/= urllib.request.build_opener()/"
   "scripts/factory/gate.py|s/if made\[\"sha\"\] != change.tree:/if False:/"
+  "scripts/factory/gate.py|s/if self.mark(there) != change.id:/if False:/"
   "scripts/factory/proposal.py|s/if is_judge(path):/if False:/"
   "scripts/factory/proposal.py|s/if not SAFE_PATH.fullmatch(path):/if False:/"
   "scripts/factory/proposal.py|s/if not {old_mode, mode} <= .*/if False:/"

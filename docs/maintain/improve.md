@@ -49,7 +49,7 @@ variable `FACTORY` is `on`.
 
 The gate refuses a change that:
 
-- has more than 400 lines or 30 files, without the three generated dashboards
+- has more than 400 lines or 30 files
 - adds a line of more than 600 characters, or more than 40,000 characters
 - does not start from a commit of `main`
 - has a hidden file, a link, a binary file or a file that becomes a program
@@ -59,8 +59,9 @@ The gate refuses a change that:
 A refused change waits in the mailbox for a conversation, as in section 4 of the skill. The *security* task never uses the
 gate, because a public fix also shows the problem.
 
-At most four of these pull requests are open. When the maintainer has one to review, the gate no longer changes it. To see
-what the gate did, read its last run on the *Actions* page.
+At most four of these pull requests are open, one for each task. The gate never changes a pull request after it opened it. A
+newer proposal of that task waits until the pull request is merged or closed. To see what the gate did, read its last run on
+the *Actions* page.
 
 ### Set up the gate
 
@@ -77,7 +78,9 @@ Do these steps in this order. The switch is last, because GitHub creates a missi
    branches and tags*, allow only the branch `main`.
 5. In that environment, add the App's private key as the secret `FACTORY_APP_KEY`. Then delete the file.
 6. In [Variables](https://github.com/JPLachance/barograph/settings/variables/actions), add `FACTORY_APP_ID`, the App's client ID.
-7. Add the variable `FACTORY` with the value `on`.
+7. Try the real robot, because the tests use a false GitHub. GitHub must refuse its merge, its push to `main`, its tag and its
+   branch outside `factory/`. It must accept and sign the robot's commit, and send you its request for a review.
+8. Add the variable `FACTORY` with the value `on`.
 
 To stop the gate, delete the variable `FACTORY`. To stop the robot, suspend the App.
 

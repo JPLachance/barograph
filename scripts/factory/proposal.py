@@ -9,6 +9,7 @@ import re
 import resource
 import subprocess
 import sys
+from collections import Counter
 from fnmatch import fnmatchcase
 
 MAX_BUNDLE = 1 << 20
@@ -32,9 +33,8 @@ JUDGES = ("agents.md", "agent.md", "claude.md", "gemini.md", "review.md", "*/age
           "scripts/install-hooks.sh", "scripts/sbom_audit.py", "sbom/reviewed.json", "*package.swift", "package.resolved",
           "*/package.resolved", "scripts/tests/*.sh", "scripts/tests/owner_text.py", "scripts/tests/owner-text-test.py",
           "scripts/tests/factory-test.py", "scripts/tests/docs-check.py", "scripts/tests/dashboard-check.py",
-          "scripts/tests/scorecard.py")
-# CI fails if these differ from what dashboards/generate.py makes, so nobody has to count their lines.
-GENERATED = ("dashboards/macos-overview.json", "dashboards/macos-processes.json", "dashboards/claude-code.json")
+          "scripts/tests/scorecard.py", "scripts/tests/docs-check-test.py", "scripts/tests/scorecard-test.py",
+          "scripts/tests/sbom-audit-test.py", "scripts/tests/claude-settings-test.py", "*/securitytests.swift")
 
 
 class Refused(Exception):
@@ -50,7 +50,8 @@ def limit():
 def git(folder, *arguments):
     environment = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", "LC_ALL": "C",
                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"}
-    return subprocess.run(("git", "-C", str(folder)) + arguments, env=environment, stdin=subprocess.DEVNULL,
+    # No maintenance: it goes on after the command, in a folder that is deleted by then.
+    return subprocess.run(("git", "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-C", str(folder)) + arguments, env=environment, stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=GIT_SECONDS, check=True, preexec_fn=limit).stdout
 
 
@@ -114,23 +115,22 @@ class Proposal:
             if NONE not in (old_mode, mode) and old_mode != mode:
                 raise Refused("a file that starts or stops being a program")
             files.append((path, None, None) if status == "D" else (path, mode, blob))
-            if status == "D" or path not in GENERATED or old_mode == NONE:
-                texts.append((path, None if old_mode == NONE else old_blob, None if status == "D" else blob))
+            texts.append((None if old_mode == NONE else old_blob, None if status == "D" else blob))
         if len(files) > MAX_FILES:
             raise Refused("too many files")
         for path, _, blob in files:
             if blob and int(git(self.repository, "cat-file", "-s", blob)) > MAX_FILE:
                 raise Refused("a file is too big")
-        self._count(head, {path for path, _, _ in texts})
-        self._read_all(files, texts)
+        self._count(head)
+        self._read_all(texts)
         return files
 
-    def _read_all(self, files, texts):
+    def _read_all(self, texts):
         """Each file is text to its end, and a person can see all that it adds."""
-        for _, _, blob in files:
-            if blob:
-                self._lines(blob)
-        added = [line for _, old, new in texts if new for line in set(self._lines(new)) - set(self._lines(old) if old else ())]
+        added = []
+        for old, new in texts:
+            if new:
+                added += (Counter(self._lines(new)) - Counter(self._lines(old) if old else ())).elements()
         if any(len(line) > MAX_LINE for line in added) or sum(map(len, added)) > MAX_ADDED:
             raise Refused("lines that are too long to review")
 
@@ -143,14 +143,13 @@ class Proposal:
             raise Refused("a file that is not text")
         return text.split("\n")
 
-    def _count(self, head, counted):
+    def _count(self, head):
         lines = 0
         for row in git(self.repository, "diff-tree", "-r", "-z", "--no-renames", "--no-textconv", "--numstat", self.base, head).decode().split("\0")[:-1]:
-            added, deleted, path = row.split("\t", 2)
+            added, deleted, _ = row.split("\t", 2)
             if added == "-":
                 raise Refused("a file that is not text")
-            if path in counted:
-                lines += int(added) + int(deleted)
+            lines += int(added) + int(deleted)
         if lines > MAX_LINES:
             raise Refused("too many lines")
 
