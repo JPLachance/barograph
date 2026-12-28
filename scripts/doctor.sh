@@ -78,6 +78,10 @@ else
   [[ "$(code "$BAROGRAPH_URL/api/datasources/proxy/uid/barograph-vm/api/v1/query?query=1")" == 403 ]] &&
     pass "the raw data source proxy is closed" ||
     fail "the raw data source proxy is open: any local account can write fake metrics through Grafana; run: barograph install"
+  # Explore's route adds the password too. Its plugin must refuse a write path (a GET without a body writes nothing).
+  [[ "$(code "$BAROGRAPH_URL/api/datasources/uid/barograph-vm/resources/api/v1/import/prometheus")" == 403 ]] &&
+    pass "the data source's resources route refuses a write path" ||
+    fail "the data source's resources route did not refuse a write path: update Grafana (brew upgrade grafana), then run: barograph install"
   headers="$(local_curl -s -o /dev/null -D - --max-time 5 "$BAROGRAPH_URL/")"
   grep -qi '^content-security-policy:' <<<"$headers" &&
     pass "sends a Content-Security-Policy" || fail "sends no Content-Security-Policy"

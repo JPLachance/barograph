@@ -81,6 +81,7 @@ csp="$(ini $G security content_security_policy_template)"
 [[ "$csp" == *"frame-ancestors 'none'"* ]] || bad "$G: CSP must forbid framing (clickjacking)"
 [[ "$csp" != *"grafana.com"* && "$csp" != *"img-src *"* ]] || bad "$G: CSP must not allow third-party hosts or images from anywhere (exfiltration)"
 expect_ini $G security data_source_proxy_whitelist 127.0.0.1:0 "Grafana's raw proxy lets every local account write metrics with VictoriaMetrics' password"
+require scripts/doctor.sh '/api/datasources/uid/barograph-vm/resources/api/v1/import/prometheus")" == 403 ]]' "doctor no longer checks that Grafana's resources route refuses a write path"
 require scripts/doctor.sh '/api/datasources/proxy/uid/barograph-vm/api/v1/query?query=1")" == 403 ]]' "doctor no longer checks that Grafana's raw proxy is closed"
 
 DS=config/grafana/provisioning/datasources/victoriametrics.yaml
@@ -165,6 +166,8 @@ require $C 'path_setting_ok "$value"' "paths.env can set any value"
 require $U 'unset "${!BAROGRAPH_@}" CLAUDE_CONFIG_DIR' "as root, --purge deletes paths from the environment"
 require $U 'why="$(folders_safe_up_to "$script_dir" "")" ||' "sudo uninstall.sh runs code from a folder another account can change"
 require $U 'writable="$(unsafe "$script_dir")"' "sudo uninstall.sh runs scripts another account can write"
+require $U '    fail "$why: another account could change the scripts root runs.' "sudo uninstall.sh goes on in a folder another account can change"
+require $U '[[ -z "$writable" ]] || fail "$writable' "sudo uninstall.sh goes on with scripts another account can write"
 require $U 'source "$script_dir/common.sh"' "sudo uninstall.sh checks one path and runs another"
 require $U 'if $purge && $root_only; then' "--root-only --purge exits 0 and silently keeps the recorded data"
 
@@ -262,7 +265,8 @@ require $OPT 'out.update(("env." + k, plain(env[k])) for k in ENV if k in env)' 
 # Linking the skills: only links, only barograph's own, never over something of yours.
 SK=scripts/skills.sh
 require $SK 'if [[ -L "$link" || -e "$link" ]]; then' "linking a skill can replace one of yours"
-require $SK 'if [[ -L "$link" && "$(readlink "$link")" == "$source_dir" ]]; then rm -f -- "$link"; fi' "removing the skill links can delete a skill of yours"
+require $SK 'ours() { [[ -L "$1" ]] && { [[ "$(readlink "$1")" == "$2" ]] || [[ "$1" -ef "$2" ]]; }; }' "a skill of yours counts as barograph's"
+require $SK 'if ours "$link" "$source_dir"; then rm -f -- "$link"; fi' "removing the skill links can delete a skill of yours"
 require $SK '[[ $EUID -ne 0 ]] || die' "skills.sh as root writes through links in your home folder"
 forbid $SK 'rm -[a-zA-Z]*r|ln -[a-zA-Z]*f' "skills.sh must only create and remove its own links"
 # barograph claude tune apply, revert and pin: the only part of tune that writes. It

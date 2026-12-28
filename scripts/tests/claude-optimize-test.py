@@ -277,6 +277,16 @@ class Links(unittest.TestCase):
         self.assertEqual(self.run_it("remove").returncode, 0)
         self.assertEqual(os.listdir(self.skills), ["mine"])
 
+    def test_links_made_through_another_path_to_this_copy_are_removed(self):
+        alias = os.path.join(self.home, "alias")
+        os.symlink(ROOT, alias)
+        os.makedirs(self.skills)
+        for n in ("barograph-health", "barograph-optimize"):
+            os.symlink(os.path.join(alias, "skills", n), os.path.join(self.skills, n))
+        self.assertNotIn(b"already exists", self.run_it("add").stdout)
+        self.assertEqual(self.run_it("remove").returncode, 0)
+        self.assertEqual(os.listdir(self.skills), [])
+
     def test_a_skill_of_yours_with_the_same_name_is_left_alone(self):
         mine = os.path.join(self.skills, "barograph-optimize")
         os.makedirs(mine)

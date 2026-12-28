@@ -13,13 +13,16 @@ source "$(dirname "$0")/common.sh"
 [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
 
 folder="$BAROGRAPH_CLAUDE_DIR/skills"
+# A link to this copy of barograph, also when it was made through another path to the same
+# folder: under sudo, uninstall.sh runs this file through the checkout's real path.
+ours() { [[ -L "$1" ]] && { [[ "$(readlink "$1")" == "$2" ]] || [[ "$1" -ef "$2" ]]; }; }
 for name in barograph-health barograph-optimize; do
   source_dir="$BAROGRAPH_HOME/skills/$name"
   link="$folder/$name"
   [[ -z "${2:-}" || "$2" == "$name" ]] || continue
   case "${1:-}" in
     add)
-      if [[ -L "$link" && "$(readlink "$link")" == "$source_dir" ]]; then continue; fi
+      if ours "$link" "$source_dir"; then continue; fi
       if [[ -L "$link" || -e "$link" ]]; then
         warn "$link already exists, so barograph's skill of that name was not linked"
         continue
@@ -28,7 +31,7 @@ for name in barograph-health barograph-optimize; do
       ln -s "$source_dir" "$link"
       echo "    Skill: $link" ;;
     remove)
-      if [[ -L "$link" && "$(readlink "$link")" == "$source_dir" ]]; then rm -f -- "$link"; fi ;;
+      if ours "$link" "$source_dir"; then rm -f -- "$link"; fi ;;
     *) die "usage: scripts/skills.sh add|remove [name]" ;;
   esac
 done

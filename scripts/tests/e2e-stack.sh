@@ -111,13 +111,22 @@ echo "grafana: data source authenticates"
 # Without a login, Grafana must not pass a write on with its password. A GET with a body is
 # what its own checks let through.
 for method in GET POST PUT; do
-  for path in api/v1/import/prometheus write; do
-    curl -s -o /dev/null -X "$method" --data-binary 'barograph_e2e_forged value=1' "$BAROGRAPH_URL/api/datasources/proxy/uid/barograph-vm/$path"
-    curl -s -o /dev/null -X "$method" --data-binary 'barograph_e2e_forged 1' "$BAROGRAPH_URL/api/datasources/proxy/uid/barograph-vm/$path"
-    curl -s -o /dev/null -X "$method" --data-binary 'barograph_e2e_forged 1' "$BAROGRAPH_URL/api/datasources/uid/barograph-vm/resources/$path"
+  for route in proxy/uid/barograph-vm uid/barograph-vm/resources; do
+    for write in 'api/v1/import/prometheus|barograph_e2e_forged 1' 'write|barograph_e2e_forged value=1'; do
+      refused="$(curl -s -o /dev/null -w '%{http_code}' -X "$method" --data-binary "${write#*|}" "$BAROGRAPH_URL/api/datasources/$route/${write%%|*}" || true)"
+      [[ "$refused" == 403 ]] || { echo "an anonymous $method to $route/${write%%|*} answered $refused, not 403"; exit 1; }
+    done
   done
 done
-sleep 3   # longer than VictoriaMetrics takes to show a new sample
+# A write with the password, after the others: once it shows, a forged one would show too.
+vm_curl -fs --data-binary 'barograph_e2e_control 1' "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus"
+control=""
+for _ in $(seq 1 30); do
+  control="$(vm_curl -fs -g "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/series?match[]=barograph_e2e_control" || true)"
+  [[ "$control" == *barograph_e2e_control* ]] && break
+  sleep 1
+done
+[[ "$control" == *barograph_e2e_control* ]] || { echo "a write with the password does not show: $control"; exit 1; }
 forged="$(vm_curl -fs -g "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/series?match[]={__name__=~\"barograph_e2e_forged.*\"}")"
 [[ "$forged" == *'"data":[]'* ]] || { echo "an anonymous visitor wrote metrics through Grafana: $forged"; exit 1; }
 echo "grafana: anonymous visitors cannot write metrics"
