@@ -46,10 +46,11 @@ now, open [Factory](https://github.com/JPLachance/barograph/actions/workflows/fa
 1. A task saves its change as a Git bundle, `improve/NAME.bundle`, in the private repository `barograph-upkeep`, the
    mailbox.
 2. The gate reads the bundle as data. It never runs it.
-3. The gate opens a draft pull request, as a robot that cannot merge.
-4. CI tests the draft. If GitHub had no free Mac, the gate starts that job again, five times at most.
-5. When each check is green, also the Swift scan if the change needs it, the gate ends the draft and asks the maintainer for a review. If a check fails, it says so on the
-   pull request, and asks too.
+3. The gate moves the change onto the newest `main`. A change that conflicts with it waits for the task's next version.
+4. The gate opens a draft pull request, as a robot that cannot merge.
+5. CI tests the draft. If GitHub had no free Mac, the gate starts that job again, five times at most.
+6. When each check is green, also the Swift scan if the change needs it, the gate ends the draft and asks the maintainer
+   for a review. If a check fails, it says so on the pull request, and asks too.
 
 The gate refuses a change that:
 

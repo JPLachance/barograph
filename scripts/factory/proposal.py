@@ -88,8 +88,7 @@ class Proposal:
         git(self.repository, "-c", "transfer.fsckObjects=true", "fetch", "-q", "--no-tags", path,
             "+%s:refs/proposal" % heads[0][1].decode())
         self.base = git(self.repository, "merge-base", main, head).decode().strip()
-        self.base_tree = git(self.repository, "rev-parse", self.base + "^{tree}").decode().strip()
-        self.tree = git(self.repository, "rev-parse", head + "^{tree}").decode().strip()
+        self.base_tree, self.tree = self._tree(self.base), self._tree(head)
         self.files = self._files(head)
         message = git(self.repository, "log", "-1", "--format=%B", head).decode("utf-8", "replace")
         first, _, rest = message.strip().partition("\n")
@@ -97,6 +96,19 @@ class Proposal:
         self.text = plain(rest, 2000)
         # The same change has the same ID from another commit of main, and after a new commit message.
         self.id = hashlib.sha256(repr(sorted(self.files)).encode()).hexdigest()
+
+    def _tree(self, commit):
+        return git(self.repository, "rev-parse", commit + "^{tree}").decode().strip()
+
+    def move_to(self, main):
+        """The same change on the newest main, checked again. On an older one, GitHub refuses the robot's branch as soon as
+        main changed a workflow since: the branch would bring the old workflow back."""
+        try:
+            tree = git(self.repository, "-c", "merge.renames=false", "merge-tree", "--write-tree", main, "refs/proposal").decode().split("\n")[0]
+        except subprocess.SubprocessError:
+            raise Refused("it conflicts with main") from None
+        self.base, self.base_tree, self.tree = main, self._tree(main), tree
+        self.files = self._files(tree)
 
     def _files(self, head):
         """[(path, mode, blob)], with None for the mode and blob of a file that the proposal deletes."""

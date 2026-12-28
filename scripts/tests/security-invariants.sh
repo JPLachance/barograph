@@ -589,6 +589,7 @@ require $FG 'login in (None, user["login"]) and repository == "%s/%s" % (OWNER, 
 require $FG 'if self.mark(there) != change.id:' "the gate publishes a branch that somebody else changed"
 forbid $FG '"force"|"PATCH"' "the gate replaces the work of a person on a branch"
 require $FG 'if made["sha"] != change.tree:' "the gate publishes something else than what it checked"
+require $FP 'self.files = self._files(tree)' "a change that was moved to the newest main is published without a check"
 require $FP 'if is_judge(path):' "a proposal changes what judges it"
 require $FP 'if not SAFE_PATH.fullmatch(path):' "a proposal adds a file that a tool or an AI obeys by itself"
 require $FP 'if not {old_mode, mode} <= set(MODES + (NONE,)):' "a proposal adds a link to another file"

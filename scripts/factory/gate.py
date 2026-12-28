@@ -77,7 +77,7 @@ class GitHub:
             with HTTPS_ONLY.open(request, timeout=30) as answer:
                 return json.loads(answer.read() or b"null")
         except urllib.error.HTTPError as error:
-            raise Failure("GitHub answered %d" % error.code, error.code) from None
+            raise Failure("GitHub answered %d to %s %s" % (error.code, method, path.partition("?")[0]), error.code) from None
         except (OSError, ValueError):
             raise Failure("GitHub did not answer") from None
 
@@ -305,10 +305,7 @@ class Gate:
         """What the task's proposal and pull request need now, in a few words of ours. closed: its finished ones."""
         if pull:
             return self.follow(pull)   # it never changes: a newer proposal waits until this one is merged or closed
-        try:
-            change = self.waiting(name)
-        except proposal.Refused as refused:
-            return "refused: %s" % refused
+        change = self.waiting(name)
         if not change:
             return "nothing waits"
         branch = "factory/%s-%s" % (name, change.id[:12])
@@ -316,6 +313,7 @@ class Gate:
             return "already merged or closed"
         if slots < 1:
             return "waits: %d pull requests are open" % MAX_OPEN
+        change.move_to(self.main)
         self.publish(name, branch, change)
         return "published"
 
@@ -329,6 +327,8 @@ class Gate:
             try:
                 said = self.tend(name, pull, closed.get(name, []), slots)
                 slots -= said == "published"
+            except proposal.Refused as refused:
+                said = "refused: %s" % refused
             except Failure as failure:
                 said, well = "failed: %s" % failure, False
             except Exception as error:  # noqa: BLE001 (its text could be the proposal's, so only its kind is public)
