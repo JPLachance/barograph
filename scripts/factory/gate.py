@@ -24,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,7 +46,7 @@ MARK = re.compile(r"^Factory-Change: ([0-9a-f]{64})$", re.M)
 BRANCH = re.compile(r"factory/([a-z]+)-[0-9a-f]{12}")   # the task, and the start of the change's ID
 # swift-scan.yml scans only a change of these files, so its check exists only then.
 SWIFT_SCAN = "Swift scan (CodeQL)"
-SCANNED = ("exporter/", "scripts/tests/sarif-check.sh", ".github/workflows/swift-scan.yml")
+SCANNED = ("exporter/**", "scripts/tests/sarif-check.sh", ".github/workflows/swift-scan.yml")
 # Where a green check proves less than usual: no GitHub machine tests these for real.
 NEEDS_A_REAL_MAC = ("exporter/Sources/", "scripts/install", "scripts/uninstall", "scripts/barograph", "scripts/ui.sh")
 
@@ -240,7 +241,7 @@ class Gate:
         """The checks that must be there: main's rules don't know the one for Swift."""
         files = self.robot.pages("%s/pulls/%d/files" % (HERE, pull["number"]))
         touched = [path for file in files for path in (file["filename"], file.get("previous_filename", ""))]
-        return self.required | ({SWIFT_SCAN} if any(path.startswith(SCANNED) for path in touched) else set())
+        return self.required | ({SWIFT_SCAN} if any(fnmatchcase(path, pattern) for path in touched for pattern in SCANNED) else set())
 
     def verdict(self, pull):
         """"waiting", "failed", "no Mac" or "green"."""

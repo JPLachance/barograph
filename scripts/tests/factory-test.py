@@ -333,11 +333,16 @@ class Factory(Workshop):
                 scan.update(conclusion="success")
                 self.assertEqual(self.tick()["docs"], "ready to review")
 
+    def test_a_file_with_a_similar_name_waits_for_no_scan(self):
+        self.publish()
+        self.github.files = [{"filename": "scripts/tests/sarif-check.sh.md"}, {"filename": "docs/exporter/a.md"}]
+        self.github.check()
+        self.assertEqual(self.tick()["docs"], "ready to review")
+
     def test_the_gate_knows_what_the_swift_scan_scans(self):
         workflow = (ROOT / ".github/workflows/swift-scan.yml").read_text()
-        for trigger in ("push", "pull_request"):
-            block = re.search(r"^  %s:\n((?:    .*\n)+)" % trigger, workflow, re.M)[1]
-            self.assertEqual(sorted(path.replace("**", "") for path in re.findall(r'^      - "(.+)"$', block, re.M)), sorted(gate.SCANNED))
+        block = re.search(r"^  pull_request:\n((?:    .*\n)+)", workflow, re.M)[1]
+        self.assertEqual(sorted(re.findall(r'^      - "(.+)"$', block, re.M)), sorted(gate.SCANNED))
         self.assertIn("    name: %s\n" % gate.SWIFT_SCAN, workflow)
 
     def test_a_failed_check_calls_the_maintainer_once_and_stays_a_draft(self):
