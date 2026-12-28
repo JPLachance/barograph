@@ -30,6 +30,14 @@ change is listed under **Changed**.
 - The health report's recorded hours, CPU hours and disk writes were many times too high in the
   first two hours after the installation, and on a Mac that never woke for a full hour.
 
+### Security
+
+- Another account on your Mac could write fake metrics through Grafana, without a login.
+  Grafana's raw data source proxy is now closed. Run `barograph install` after you update;
+  `barograph doctor` checks it.
+- `sudo scripts/uninstall.sh` now refuses a copy of barograph that another account can
+  change, as `install-root-exporter.sh` does.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

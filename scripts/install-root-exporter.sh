@@ -27,8 +27,7 @@ USER_HOME="$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}
 [[ "$USER_HOME" == /* && -d "$USER_HOME" ]] || { echo "Cannot find the home folder of $SUDO_USER." >&2; exit 1; }
 HOME="$USER_HOME"
 # Settings come from the user's own files; nothing from sudo's environment.
-unset BAROGRAPH_VAR BAROGRAPH_LOGS BAROGRAPH_HOST BAROGRAPH_VM_PORT BAROGRAPH_GRAFANA_PORT BAROGRAPH_RETENTION \
-      BAROGRAPH_INTERVAL BAROGRAPH_GRAFANA_MODE BAROGRAPH_GRAFANA_IDLE_MINUTES
+unset "${!BAROGRAPH_@}" CLAUDE_CONFIG_DIR
 
 # Refuse a checkout that another account could have changed (shared folders,
 # group-writable clones or parent folders): root would run their code. Checked
