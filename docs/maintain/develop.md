@@ -135,8 +135,8 @@ GitHub's logs are public. For a pull request, the log shows each finding. For `m
 because the weakness is not corrected yet. To see them, scan on your Mac. Nobody has tried these commands yet:
 
 ```bash
-brew install codeql
-db="$(mktemp -d)"
+brew install codeql jq
+db="$(mktemp -d /tmp/barograph-swift.XXXXXX)"  # CodeQL splits a path that has a space
 codeql database create "$db/swift" --language=swift --source-root=exporter \
   --command="swift build --scratch-path $db/build"
 codeql database analyze "$db/swift" --download --format=sarif-latest --output="$db/swift.sarif" \
