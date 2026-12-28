@@ -181,6 +181,7 @@ class FakeGitHub:
         self.repository, self.bundles, self.commits, self.refs = repository, {}, {}, {}
         self.pulls, self.comments, self.reviews, self.runs, self.jobs, self.checks = [], [], [], [], [], []
         self.calls, self.signed, self.fail = [], True, None
+        self.files = [{"filename": "docs/a.md"}]
 
     def pages(self, path, key=None):
         found = self("GET", path)
@@ -234,6 +235,8 @@ class FakeGitHub:
             return [p for p in self.pulls if "state=" + p["state"] in path]
         _, number, *rest = path.split("/")
         pull = self.pulls[int(number) - 1]
+        if rest == ["files"]:
+            return self.files
         if rest == ["reviews"]:
             return self.reviews
         if rest == ["requested_reviewers"]:
@@ -311,6 +314,36 @@ class Factory(Workshop):
         self.github.check(status="in_progress", conclusion=None)
         self.assertEqual(self.tick()["docs"], "waits for its checks")
         self.assertEqual(self.tick(NOW + timedelta(hours=30))["docs"], "needs you: its checks have no result after a day")
+
+    def test_a_swift_change_also_waits_for_its_scan(self):
+        for file in ({"filename": "exporter/Sources/a.swift"}, {"filename": "docs/a.swift", "previous_filename": "exporter/a.swift"}):
+            with self.subTest(file=file):
+                self.setUp()
+                self.publish()
+                self.github.files = [file]
+                self.github.check()
+                self.assertEqual(self.tick()["docs"], "waits for its checks")
+                scan = {"name": gate.SWIFT_SCAN, "status": "in_progress", "conclusion": None}
+                self.github.checks.append(scan)
+                self.assertEqual(self.tick()["docs"], "waits for its checks")
+                scan.update(status="completed", conclusion="skipped")
+                self.assertEqual(self.tick()["docs"], "waits for its checks")
+                scan.update(conclusion="failure")
+                self.assertEqual(self.tick()["docs"], "needs you: a check failed")
+                scan.update(conclusion="success")
+                self.assertEqual(self.tick()["docs"], "ready to review")
+
+    def test_a_file_with_a_similar_name_waits_for_no_scan(self):
+        self.publish()
+        self.github.files = [{"filename": "scripts/tests/sarif-check.sh.md"}, {"filename": "docs/exporter/a.md"}]
+        self.github.check()
+        self.assertEqual(self.tick()["docs"], "ready to review")
+
+    def test_the_gate_knows_what_the_swift_scan_scans(self):
+        workflow = (ROOT / ".github/workflows/swift-scan.yml").read_text()
+        block = re.search(r"^  pull_request:\n((?:    .*\n)+)", workflow, re.M)[1]
+        self.assertEqual(sorted(re.findall(r'^      - "(.+)"$', block, re.M)), sorted(gate.SCANNED))
+        self.assertIn("    name: %s\n" % gate.SWIFT_SCAN, workflow)
 
     def test_a_failed_check_calls_the_maintainer_once_and_stays_a_draft(self):
         pull = self.publish()
