@@ -35,6 +35,14 @@ forbid_in_all() {
     esac
   done <<<"$matching"
 }
+# code_line <-F|-E> <pattern> <file>: the number of the first line that matches and is not a comment.
+code_line() { grep -n "$1" -- "$2" "$3" 2>/dev/null | grep -v '^[0-9]*:[[:space:]]*#' | head -n 1 | cut -d: -f1; }
+# before <file> <fixed-string> <extended-regex> <why>: the string must be there, above every line that matches.
+before() {
+  local first later
+  first="$(code_line -F "$2" "$1")" later="$(code_line -E "$3" "$1")"
+  [[ -n "$first" && -n "$later" && "$first" -lt "$later" ]] || bad "$1: '$2' must come before '$3' ($4)"
+}
 # ini <file> <section> <key>: the value of key in [section], comments ignored.
 ini() {
   awk -v sec="[$2]" -v key="$3" '
@@ -80,7 +88,9 @@ expect_ini $G metrics enabled false "Grafana's /metrics (exact version, activity
 csp="$(ini $G security content_security_policy_template)"
 [[ "$csp" == *"frame-ancestors 'none'"* ]] || bad "$G: CSP must forbid framing (clickjacking)"
 [[ "$csp" != *"grafana.com"* && "$csp" != *"img-src *"* ]] || bad "$G: CSP must not allow third-party hosts or images from anywhere (exfiltration)"
-[[ "$(ini $G security data_source_proxy_whitelist)" == "127.0.0.1:"* ]] || bad "$G: data_source_proxy_whitelist must pin VictoriaMetrics (SSRF)"
+expect_ini $G security data_source_proxy_whitelist 127.0.0.1:0 "Grafana's raw proxy lets every local account write metrics with VictoriaMetrics' password"
+require scripts/doctor.sh '/api/datasources/uid/barograph-vm/resources/api/v1/import/prometheus")" == 403 ]]' "doctor no longer checks that Grafana's resources route refuses a write path"
+require scripts/doctor.sh '/api/datasources/proxy/uid/barograph-vm/api/v1/query?query=1")" == 403 ]]' "doctor no longer checks that Grafana's raw proxy is closed"
 
 DS=config/grafana/provisioning/datasources/victoriametrics.yaml
 require $DS "basicAuth: true" "Grafana cannot reach VictoriaMetrics once it requires a password"
@@ -146,7 +156,7 @@ require scripts/doctor.sh 'max(timestamp(barograph_exporter_running_as_root) and
 
 R=scripts/install-root-exporter.sh
 require $R 'validate_settings' "unvalidated values written into a root plist (XML injection)"
-require $R 'unset BAROGRAPH_VAR' "root takes paths from the sudo environment"
+require $R 'unset "${!BAROGRAPH_@}" CLAUDE_CONFIG_DIR' "root takes settings from the sudo environment"
 require $R 'secret_file_ok "$VM_PASSWORD_FILE"' "root copies whatever the password path points to"
 require $R 'root_owned_chain "$ROOT_EXPORTER_BIN"' "root runs a binary in a folder another account controls"
 require $R '-perm -g+w -o -perm -o+w' "root runs code from a checkout other accounts can write"
@@ -161,7 +171,16 @@ require $U 'sudo -u "$SUDO_USER" rm -rf' "under sudo, --purge deletes a user-cho
 require $C '"$real" == "$home"/?*' "--purge can delete the home folder itself (BAROGRAPH_VAR=~/)"
 require $C '[[ -f "$real/$BAROGRAPH_MARKER"' "--purge can delete a folder barograph did not create (BAROGRAPH_LOGS=~/Library/Logs)"
 require $C 'path_setting_ok "$value"' "paths.env can set any value"
-require $U 'unset BAROGRAPH_VAR BAROGRAPH_LOGS' "as root, --purge deletes paths from the environment"
+require $U 'unset "${!BAROGRAPH_@}" CLAUDE_CONFIG_DIR' "as root, --purge deletes paths from the environment"
+require $U 'why="$(folders_safe_up_to "$script_dir" "")" ||' "sudo uninstall.sh runs code from a folder another account can change"
+require $U 'writable="$(unsafe "$script_dir")"' "sudo uninstall.sh runs scripts another account can write"
+# Both sudo scripts stop before they read or run another file of the checkout.
+for f in "$R" "$U"; do
+  for stop in 'fail "$why: another account could change the scripts root runs.' '[[ -z "$writable" ]] || fail "$writable'; do
+    before "$f" "$stop" '(^|[[:space:];&|(])(source|\.)[[:space:]]+["$/]|"\$script_dir/' "root runs code that another account can change"
+  done
+done
+require $U 'source "$script_dir/common.sh"' "sudo uninstall.sh checks one path and runs another"
 require $U 'if $purge && $root_only; then' "--root-only --purge exits 0 and silently keeps the recorded data"
 
 for f in scripts/*.sh scripts/barograph; do
@@ -210,8 +229,11 @@ require $R 'rm -f "$ROOT_EXPORTER_BIN" "$ROOT_VM_PASSWORD_FILE" "$ROOT_EXPORTER_
 require $R 'chmod -N "$(dirname "$ROOT_EXPORTER_BIN")" "$ROOT_DATA_DIR"' "new root files inherit an ACL from their folder"
 require $R '[[ -z "$others_acl" ]] || die' "an ACL on the LaunchDaemons folder reaches the plist root writes"
 require scripts/install-hooks.sh 'git rev-parse --path-format=absolute --git-common-dir' "installed from a worktree, the hook disappears with it for every checkout"
-acl_fn() { awk '/^acl_writers\(\)/,/^}/' "$1"; }
-[[ -n "$(acl_fn $C)" && "$(acl_fn $C)" == "$(acl_fn $R)" ]] || bad "$R: its copy of acl_writers differs from common.sh's"
+shell_fn() { awk -v name="$1()" 'index($0, name) == 1, /^}/' "$2"; }   # <function> <file>
+[[ -n "$(shell_fn acl_writers $C)" && "$(shell_fn acl_writers $C)" == "$(shell_fn acl_writers $R)" ]] || bad "$R: its copy of acl_writers differs from common.sh's"
+for f in acl_writers others_cannot_write folders_safe_up_to unsafe; do
+  [[ -n "$(shell_fn $f $R)" && "$(shell_fn $f $R)" == "$(shell_fn $f $U)" ]] || bad "$U: its copy of $f differs from $R's"
+done
 
 # --- Secrets never on a command line (ps shows argv to every account) --------
 for f in scripts/*.sh scripts/barograph; do
@@ -255,7 +277,8 @@ require $OPT 'out.update(("env." + k, plain(env[k])) for k in ENV if k in env)' 
 # Linking the skills: only links, only barograph's own, never over something of yours.
 SK=scripts/skills.sh
 require $SK 'if [[ -L "$link" || -e "$link" ]]; then' "linking a skill can replace one of yours"
-require $SK 'if [[ -L "$link" && "$(readlink "$link")" == "$source_dir" ]]; then rm -f -- "$link"; fi' "removing the skill links can delete a skill of yours"
+require $SK 'ours() { [[ -L "$1" ]] && { [[ "$(readlink "$1")" == "$2" ]] || [[ "$1" -ef "$2" ]]; }; }' "a skill of yours counts as barograph's"
+require $SK 'if ours "$link" "$source_dir"; then rm -f -- "$link"; fi' "removing the skill links can delete a skill of yours"
 require $SK '[[ $EUID -ne 0 ]] || die' "skills.sh as root writes through links in your home folder"
 forbid $SK 'rm -[a-zA-Z]*r|ln -[a-zA-Z]*f' "skills.sh must only create and remove its own links"
 # barograph claude tune apply, revert and pin: the only part of tune that writes. It

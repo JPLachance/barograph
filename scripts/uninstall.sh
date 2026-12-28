@@ -29,15 +29,61 @@ if $purge && $root_only; then
   exit 2
 fi
 
+# The checks of install-root-exporter.sh, copied: they run before root reads another file of
+# the checkout. security-invariants.sh compares the copies.
+fail() { printf '\033[1;31merror:\033[0m %s\n' "$*" >&2; exit 1; }
+acl_writers() {   # [ok-user]
+  awk -v ok="${1:-}" '
+    NR == 1 || !/ allow / { next }
+    { who = $2; if (who == "user:root" || (ok != "" && who == "user:" ok)) next
+      rights = $0; sub(/.* allow /, "", rights); gsub(/[[:space:]]/, "", rights)
+      n = split(rights, r, ",")
+      for (i = 1; i <= n; i++)
+        if (r[i] ~ /^(write|append|delete|add_file|add_subdirectory|delete_child|writeattr|writeextattr|writesecurity|chown)$/) { print; next } }'
+}
+others_cannot_write() {   # <path>: owned by you or root, and writable by no one else (mode bits or ACL)
+  local owner perm acl
+  read -r owner perm < <(stat -f '%u %Lp' "$1") || { echo "cannot check $1"; return 1; }
+  [[ "$owner" == "$SUDO_UID" || "$owner" == 0 ]] || { echo "$1 belongs to another account (uid $owner)"; return 1; }
+  (( (8#$perm & 8#022) == 0 )) || { echo "$1 is writable by group or others ($perm)"; return 1; }
+  # shellcheck disable=SC2012  # only ls -e shows ACLs (/bin/ls: GNU ls has no -e); acl_writers skips the line with the name
+  acl="$(/bin/ls -lde -- "$1" 2>/dev/null | acl_writers "$SUDO_USER" | head -n 1)"
+  [[ -z "$acl" ]] || { echo "$1 has an ACL that lets another account change it (${acl# })"; return 1; }
+}
+folders_safe_up_to() {   # <dir> <top>
+  local p="$1" why
+  while [[ "$p" != "$2" ]]; do
+    why="$(others_cannot_write "$p")" || { echo "$why"; return 1; }
+    [[ "$p" != / ]] || { [[ -z "$2" ]] && return 0; echo "$1 is not inside $2"; return 1; }
+    p="$(dirname "$p")"
+  done
+}
+unsafe() {
+  local hit f
+  hit="$(find "$@" \( -perm -g+w -o -perm -o+w -o \( ! -user "$SUDO_UID" ! -user 0 \) \) -print -quit 2>/dev/null)" || hit="$1"
+  [[ -z "$hit" ]] || { echo "$hit"; return; }
+  while IFS= read -r -d '' f; do   # find -perm does not see ACLs
+    # shellcheck disable=SC2012  # only ls -e shows ACLs (/bin/ls: GNU ls has no -e); acl_writers skips the line with the name
+    [[ -z "$(/bin/ls -lde -- "$f" 2>/dev/null | acl_writers "$SUDO_USER")" ]] || { echo "$f (by an ACL)"; return; }
+  done < <(find "$@" -print0 2>/dev/null)
+}
+
+script_dir="$(dirname "$0")"
 if [[ $EUID -eq 0 ]]; then
-  [[ -n "${SUDO_USER:-}" ]] || { echo "Run via sudo from your normal account." >&2; exit 1; }
+  [[ -n "${SUDO_USER:-}" && "${SUDO_UID:-}" =~ ^[0-9]+$ ]] || { echo "Run via sudo from your normal account." >&2; exit 1; }
   HOME="$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')"
   [[ "$HOME" == /* && -d "$HOME" ]] || { echo "Cannot find the home folder of $SUDO_USER." >&2; exit 1; }
-  # As root, never take paths to delete from the environment.
-  unset BAROGRAPH_VAR BAROGRAPH_LOGS
+  # As root, never take paths to delete, or any other setting, from the environment.
+  unset "${!BAROGRAPH_@}" CLAUDE_CONFIG_DIR
+  # Refuse a checkout that another account could have changed: root would run its code.
+  script_dir="$(cd -P "$script_dir" && pwd -P)" || fail "cannot find the scripts folder"
+  why="$(folders_safe_up_to "$script_dir" "")" ||
+    fail "$why: another account could change the scripts root runs. Fix it (chmod go-w), then run this again."
+  writable="$(unsafe "$script_dir")"
+  [[ -z "$writable" ]] || fail "$writable is writable by (or belongs to) another account; fix permissions (chmod go-w), then run this again."
 fi
 # shellcheck source=common.sh
-source "$(dirname "$0")/common.sh"
+source "$script_dir/common.sh"
 
 remove_root_exporter() {
   if [[ -f "$ROOT_EXPORTER_PLIST" ]]; then

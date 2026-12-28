@@ -292,6 +292,29 @@ if [[ "$(uname -s)" == Darwin ]]; then (
   exit 0
 ) || failures=$((failures + 1))
 
+# The scripts that run with sudo refuse a checkout that another account can change (macOS's
+# stat and ACLs), and take no setting from the environment.
+for s in install-root-exporter uninstall; do (
+  # shellcheck disable=SC2034  # read by the functions under test
+  SUDO_UID="$(id -u)" SUDO_USER="$(id -un)"
+  line="$(grep -E '^ *unset ' "$scripts/$s.sh")"
+  BAROGRAPH_CLAUDE_DIR=/evil BAROGRAPH_NEW=/evil CLAUDE_CONFIG_DIR=/evil
+  eval "$line"
+  [[ -z "${BAROGRAPH_CLAUDE_DIR:-}${BAROGRAPH_NEW:-}${CLAUDE_CONFIG_DIR:-}" ]] || { echo "  ✘ $s.sh keeps a setting from sudo's environment"; exit 1; }
+  [[ "$(uname -s)" == Darwin ]] || exit 0
+  for f in acl_writers others_cannot_write folders_safe_up_to unsafe; do
+    eval "$(awk -v name="$f()" 'index($0, name) == 1, /^}/' "$scripts/$s.sh")"
+  done
+  d="$tmp/checkout-$s"; mkdir -p "$d/scripts"; : > "$d/scripts/common.sh"; chmod 755 "$d" "$d/scripts"; chmod 644 "$d/scripts/common.sh"
+  safe() { folders_safe_up_to "$d/scripts" "$tmp" >/dev/null && [[ -z "$(unsafe "$d/scripts")" ]]; }
+  safe || { echo "  ✘ $s.sh refuses a private checkout"; exit 1; }
+  chmod g+w "$d/scripts/common.sh"; ! safe || { echo "  ✘ $s.sh accepts a script its group can write"; exit 1; }
+  chmod 644 "$d/scripts/common.sh"; chmod o+w "$d"; ! safe || { echo "  ✘ $s.sh accepts a checkout everybody can write"; exit 1; }
+  chmod 755 "$d"; /bin/chmod +a "group:everyone allow write" "$d/scripts/common.sh"
+  ! safe || { echo "  ✘ $s.sh accepts a script that an ACL opens"; exit 1; }
+  exit 0
+) || failures=$((failures + 1)); done
+
 # Requests to this Mac's services never go through a proxy from the environment:
 # it would receive the VictoriaMetrics password.
 (
