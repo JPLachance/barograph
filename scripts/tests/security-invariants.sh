@@ -491,11 +491,11 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=329560f03818bc267b3fda5ad79041c68bfb37ca2956cf09d618f0dbda2a2b30
+WF_SHA=5c4433ff68787cd9d9e81ff605f097fe6411e71641840b69a1f163ddd182a69b
 [[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
-allowed_actions='actions/(checkout|attest-build-provenance|attest-sbom)|anchore/sbom-action|github/codeql-action/upload-sarif|ossf/scorecard-action|step-security/harden-runner|trufflesecurity/trufflehog|zizmorcore/zizmor-action'
+allowed_actions='actions/(checkout|attest-build-provenance|attest-sbom)|anchore/sbom-action|github/codeql-action/(init|analyze|upload-sarif)|ossf/scorecard-action|step-security/harden-runner|trufflesecurity/trufflehog|zizmorcore/zizmor-action'
 for wf in .github/workflows/*; do
   [[ -f "$wf" && "$wf" == *.yml ]] || { bad "$wf: only .yml files are checked here"; continue; }
   [[ "$(grep -cE '^on:$' "$wf")" == 1 ]] || bad "$wf: write 'on:' alone on its line, so that each trigger can be checked"
@@ -536,6 +536,12 @@ for wf in .github/workflows/*.yml; do
 done
 require .github/workflows/ci.yml '--volume "$PWD:/src:ro"' "Semgrep's container can change the source"
 require .github/workflows/ci.yml 'semgrep/semgrep@sha256:' "a moved tag brings another program into CI"
+SW=.github/workflows/swift-scan.yml
+require $SW 'run: scripts/tests/sarif-check.sh "$RESULTS/swift.sarif"' "a weakness in the Swift code leaves the check green"
+require $SW 'upload: never' "the scan of a pull request writes GitHub's security results"
+require $SW 'upload-database: false' "the scan sends its copy of the code to GitHub"
+require $SW 'queries: security-extended' "the Swift scan looks for fewer weaknesses"
+require scripts/tests/sarif-check.sh '[[ -z "$findings" ]] || {' "a weakness in the Swift code leaves the check green"
 # The factory's gate holds a key, so nothing from outside starts it, and the job with the key can write nothing else.
 FW=.github/workflows/factory.yml
 [[ "$(awk '/^on:$/ {on = 1; next} on && /^[^ #]/ {exit} on && /^  [^ #]/ {print $1}' $FW | tr '\n' ' ')" == "schedule: workflow_dispatch: " ]] ||

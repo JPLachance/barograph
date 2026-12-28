@@ -305,5 +305,27 @@ if [[ "$(uname -s)" == Darwin ]]; then (
   exit 0
 ) || failures=$((failures + 1))
 
+# The Swift scan's only judge: a finding is red, and so is a scan that saw nothing.
+(
+  f="$tmp/scan.sarif"
+  scan() {   # <rules> <files> <results>
+    printf '{"runs": [{"tool": {"driver": {}, "extensions": [{"rules": [%s]}]}, "artifacts": [%s], "results": [%s]}]}' "$@" > "$f"
+    "$scripts/tests/sarif-check.sh" "$f"
+  }
+  found='{"ruleId": "swift/x", "message": {"text": "a\n::error::b"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": "a.swift"}, "region": {"startLine": 3}}}]}'
+  scan '{}' '{}' '' >/dev/null || { echo "  ✘ a clean scan is red"; exit 1; }
+  if out="$(scan '{}' '{}' "$found")"; then echo "  ✘ a finding is green"; exit 1; fi
+  [[ "$out" == '"swift/x in a.swift:3: a\n::error::b"' ]] || { echo "  ✘ a finding is not one quoted line: $out"; exit 1; }
+  if scan '{}' '{}' '{"ruleId": "swift/x", "message": {}}' >/dev/null; then echo "  ✘ a finding without a place is green"; exit 1; fi
+  if scan '' '{}' '' >/dev/null; then echo "  ✘ a scan without rules is green"; exit 1; fi
+  if scan '{}' '' '' >/dev/null; then echo "  ✘ a scan that read no code is green"; exit 1; fi
+  for text in '{"runs": []}' '{}' 'x' ''; do
+    printf '%s' "$text" > "$f"
+    if "$scripts/tests/sarif-check.sh" "$f" >/dev/null 2>&1; then echo "  ✘ green for: '$text'"; exit 1; fi
+  done
+  if "$scripts/tests/sarif-check.sh" "$tmp/missing" 2>/dev/null; then echo "  ✘ a missing result is green"; exit 1; fi
+  exit 0
+) || failures=$((failures + 1))
+
 if (( failures )); then echo "common.sh tests: $failures failure(s)"; exit 1; fi
 echo "common.sh tests: all passed"

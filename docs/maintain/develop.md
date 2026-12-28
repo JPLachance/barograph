@@ -91,7 +91,8 @@ So:
 | Security invariants, mutation test, script and Python tests | Every pull request |
 | Lint, dashboards, documentation, licenses | Every pull request |
 | Workflow security (zizmor), secrets (TruffleHog), code (Semgrep) | Every pull request |
-| CodeQL | Every pull request and each week, through GitHub's default setup. It is a setting on GitHub, not a workflow in this repository. |
+| CodeQL for Python and GitHub Actions | Every pull request and each week, through GitHub's default setup. It is a setting on GitHub, not a workflow in this repository. |
+| CodeQL for Swift, in [swift-scan.yml](../../.github/workflows/swift-scan.yml). A finding makes the check red. It is not in GitHub's Security tab. | Pull requests that change the Swift code, and each week |
 | Swift that does not need a Mac, and the dashboards' queries, on Linux | Every pull request |
 | Build, unit tests and end-to-end test on macOS | Pull requests that change what runs on a Mac |
 | OpenSSF Scorecard | Each week, and on `main` |

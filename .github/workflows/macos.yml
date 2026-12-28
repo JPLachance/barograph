@@ -1,7 +1,7 @@
 name: macOS
 
-# Builds and tests the exporter and runs the end-to-end security test. CodeQL
-# (Swift, Python, Actions) runs through GitHub's default code-scanning setup. macOS runners are slower and scarcer than Linux ones, so this runs
+# Builds and tests the exporter and runs the end-to-end security test. swift-scan.yml looks for
+# weaknesses in it. macOS runners are slower and scarcer than Linux ones, so this runs
 # only when a pull request or a push to main changes what it tests, or on demand.
 # scripts/tests/local-ci.sh runs the same checks on your Mac.
 on:
