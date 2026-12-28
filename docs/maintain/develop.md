@@ -122,7 +122,8 @@ Know these limits:
 - **`release.yml` and `factory.yml` do not use it.** It is a third party's program that runs as root and
   gets the job's token. Those jobs hold a key, or can change the repository. The gate of the factory uses
   only `actions/checkout` and our own code.
-- **On macOS, its program is not open source.** On Linux, it is.
+- **Its program for macOS is not open source.** The one for Linux is, except during a trial of StepSecurity's
+  paid plan. That one also records the method and the address of HTTPS requests.
 - **It is free only for public repositories** on GitHub's own runners.
 
 `security-invariants.sh` fails if a job does not start with it, or if `release.yml` or `factory.yml` does.
