@@ -28,6 +28,14 @@ change is listed under **Changed**.
 - The health report left out the hours in which nothing at all was recorded, so a Mac that
   slept for a full night could show no gap. It now lists each gap with its start and end.
 
+### Security
+
+- Another account on your Mac could write fake metrics through Grafana, without a login.
+  Grafana's raw data source proxy is now closed. Run `barograph install` after you update;
+  `barograph doctor` checks it.
+- `sudo scripts/uninstall.sh` now refuses a copy of barograph that another account can
+  change, as `install-root-exporter.sh` does.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

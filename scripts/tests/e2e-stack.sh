@@ -95,9 +95,32 @@ fi
 echo "telegraf: no deprecation warnings"
 
 # Grafana must reach VictoriaMetrics through its provisioned, authenticated data source.
-q="$(curl -fs "$BAROGRAPH_URL/api/datasources/proxy/uid/barograph-vm/api/v1/query?query=count(barograph_exporter_info)")"
-[[ "$q" == *'"status":"success"'* ]] || { echo "Grafana cannot query VictoriaMetrics: $q"; exit 1; }
+# As a dashboard does. Grafana answers before it has loaded its data source plugin, so try again.
+q=""
+for _ in $(seq 1 60); do
+  q="$(curl -s "$BAROGRAPH_URL/api/ds/query" -H 'Content-Type: application/json' -d '{"from":"now-5m","to":"now","queries":[
+        {"refId":"A","datasource":{"uid":"barograph-vm","type":"prometheus"},"expr":"count(barograph_exporter_info)","instant":true}]}' || true)"
+  [[ "$q" == *'"values":[['* ]] && break
+  sleep 1
+done
+[[ "$q" == *'"values":[['* ]] || { echo "Grafana cannot query VictoriaMetrics: $q"; exit 1; }
+labels="$(curl -s "$BAROGRAPH_URL/api/datasources/uid/barograph-vm/resources/api/v1/labels")"
+[[ "$labels" == *'"status":"success"'* ]] || { echo "Grafana's Explore cannot list labels: $labels"; exit 1; }
 echo "grafana: data source authenticates"
+
+# Without a login, Grafana must not pass a write on with its password. A GET with a body is
+# what its own checks let through.
+for method in GET POST PUT; do
+  for path in api/v1/import/prometheus write; do
+    curl -s -o /dev/null -X "$method" --data-binary 'barograph_e2e_forged value=1' "$BAROGRAPH_URL/api/datasources/proxy/uid/barograph-vm/$path"
+    curl -s -o /dev/null -X "$method" --data-binary 'barograph_e2e_forged 1' "$BAROGRAPH_URL/api/datasources/proxy/uid/barograph-vm/$path"
+    curl -s -o /dev/null -X "$method" --data-binary 'barograph_e2e_forged 1' "$BAROGRAPH_URL/api/datasources/uid/barograph-vm/resources/$path"
+  done
+done
+sleep 3   # longer than VictoriaMetrics takes to show a new sample
+forged="$(vm_curl -fs -g "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/series?match[]={__name__=~\"barograph_e2e_forged.*\"}")"
+[[ "$forged" == *'"data":[]'* ]] || { echo "an anonymous visitor wrote metrics through Grafana: $forged"; exit 1; }
+echo "grafana: anonymous visitors cannot write metrics"
 
 # Grafana's /metrics: grafana-idle.sh reads it with its password; nobody reads it without.
 BAROGRAPH_VAR="$BAROGRAPH_VAR" BAROGRAPH_GRAFANA_PORT="$BAROGRAPH_GRAFANA_PORT" BAROGRAPH_GRAFANA_IDLE_MINUTES=30 \

@@ -75,6 +75,9 @@ else
         -d '{"name":"barograph-doctor","type":"prometheus","url":"http://127.0.0.1:1","access":"proxy"}' \
         "$BAROGRAPH_URL/api/datasources")" =~ ^40[134]$ ]] &&
     pass "anonymous visitors cannot add data sources" || fail "anonymous visitors can add data sources"
+  [[ "$(code "$BAROGRAPH_URL/api/datasources/proxy/uid/barograph-vm/api/v1/query?query=1")" == 403 ]] &&
+    pass "the raw data source proxy is closed" ||
+    fail "the raw data source proxy is open: any local account can write fake metrics through Grafana; run: barograph install"
   headers="$(local_curl -s -o /dev/null -D - --max-time 5 "$BAROGRAPH_URL/")"
   grep -qi '^content-security-policy:' <<<"$headers" &&
     pass "sends a Content-Security-Policy" || fail "sends no Content-Security-Policy"
