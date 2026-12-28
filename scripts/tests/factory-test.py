@@ -48,6 +48,9 @@ class Workshop(unittest.TestCase):
         return subprocess.run(("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-C", str(self.work)) + arguments,
                               check=True, capture_output=True).stdout.decode().strip()
 
+    def bare_git(self, *arguments):
+        return subprocess.run(("git", "-C", str(self.bare)) + arguments, check=True, capture_output=True).stdout.decode().strip()
+
     def write(self, name, text):
         path = self.work / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,6 +70,16 @@ class Workshop(unittest.TestCase):
         self.save(message)
         self.git("bundle", "create", "-q", str(self.work / ".git/out"), "main..fix")
         return (self.work / ".git/out").read_bytes()
+
+    def advance(self, files):
+        """main gets another commit after the task started."""
+        old = self.main
+        self.git("checkout", "-q", "main")
+        for name, text in files.items():
+            self.write(name, text)
+        new = self.save("Later")
+        self.git("push", "-q", str(self.bare), "main")
+        return old, new
 
     def read(self, bundle):
         return proposal.Proposal(bundle, self.bare, self.main)
@@ -174,6 +187,48 @@ class Proposals(Workshop):
         self.assertNotEqual(first.id, self.read(self.propose({"docs/page.md": "one\n3\n"})).id)
 
 
+    def test_a_change_moves_to_the_newest_main(self):
+        bundle = self.propose()
+        old, new = self.advance({".github/workflows/ci.yml": "new\n", "README.md": "new\n"})
+        change = proposal.Proposal(bundle, self.bare, new)
+        before = change.id
+        self.assertEqual(change.base, old)
+        change.move_to(new)
+        self.assertEqual((change.base, change.id, [path for path, _, _ in change.files]), (new, before, ["docs/page.md"]))
+        self.assertEqual(self.bare_git("show", change.tree + ":.github/workflows/ci.yml"), "new")
+        self.assertEqual(self.bare_git("show", change.tree + ":docs/page.md"), "one\n2")
+
+    def test_two_changes_in_one_file_are_joined_and_a_conflict_is_refused(self):
+        self.write("docs/page.md", "".join("%d\n" % n for n in range(20)))
+        self.main = self.save("Longer")
+        self.git("push", "-q", str(self.bare), "main")
+        bundle = self.propose({"docs/page.md": "first\n" + "".join("%d\n" % n for n in range(1, 20))})
+        _, new = self.advance({"docs/page.md": "".join("%d\n" % n for n in range(19)) + "last\n"})
+        change = proposal.Proposal(bundle, self.bare, new)
+        change.move_to(new)
+        self.assertEqual(self.bare_git("show", change.tree + ":docs/page.md").split("\n")[::19], ["first", "last"])
+        self.assertEqual(change.files[0][2], self.bare_git("rev-parse", change.tree + ":docs/page.md"))
+        _, new = self.advance({"docs/page.md": "other\n" + "".join("%d\n" % n for n in range(1, 20))})
+        with self.assertRaises(proposal.Refused) as caught:
+            proposal.Proposal(bundle, self.bare, new).move_to(new)
+        self.assertEqual(str(caught.exception), "it conflicts with main")
+
+    def test_a_git_that_fails_is_not_a_conflict(self):
+        change = proposal.Proposal(self.propose(), self.bare, self.main)
+        with self.assertRaises(subprocess.CalledProcessError):   # exit code 1, like a conflict, but without a tree
+            change.move_to("0" * 40)
+        for failure in (subprocess.CalledProcessError(128, "git", b"tree"), subprocess.TimeoutExpired("git", 60)):
+            with unittest.mock.patch.object(proposal, "git", side_effect=failure), self.assertRaises(type(failure)):
+                change.move_to(self.main)
+
+    def test_a_change_that_main_already_has_is_refused(self):
+        bundle = self.propose()
+        _, new = self.advance({"docs/page.md": "one\n2\n"})
+        with self.assertRaises(proposal.Refused) as caught:
+            proposal.Proposal(bundle, self.bare, new).move_to(new)
+        self.assertEqual(str(caught.exception), "it changes nothing")
+
+
 class FakeGitHub:
     """Barograph's branches and pull requests, and the mailbox. It keeps what the gate asked for in `calls`."""
 
@@ -210,6 +265,7 @@ class FakeGitHub:
         if path == "git/trees":
             return {"sha": self.tree}
         if path == "git/commits":
+            self.parents = body["parents"]
             sha = hashlib.sha1(repr((len(self.commits), body)).encode()).hexdigest()
             self.commits[sha] = {"author": {"login": ROBOT}, "commit": {"message": body["message"], "verification": {"verified": self.signed}, "committer": {"date": "2027-01-05T11:00:00Z"}}}
             return {"sha": sha, "verification": {"verified": self.signed}}
@@ -298,6 +354,15 @@ class Factory(Workshop):
         self.assertIn("Improvement task: docs", pull["body"])
         self.assertEqual(self.tick()["docs"], "waits for its checks")
         self.assertEqual((len(self.github.pulls), self.github.wrote()), (1, []))
+
+    def test_the_robot_publishes_on_the_newest_main(self):
+        self.wait_for()
+        _, self.main = self.advance({".github/workflows/ci.yml": "new\n"})
+        self.git("checkout", "-q", "fix")
+        self.git("-c", "user.name=t", "merge", "-q", "--no-edit", "main")
+        self.github.tree = self.git("rev-parse", "HEAD^{tree}")
+        self.assertEqual(self.tick()["docs"], "published")
+        self.assertEqual(self.github.parents, [self.main])
 
     def test_green_calls_the_maintainer_once(self):
         pull = self.publish()
