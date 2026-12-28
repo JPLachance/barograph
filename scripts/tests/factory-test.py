@@ -431,6 +431,17 @@ class Factory(Workshop):
         self.assertEqual(self.github.wrote(), [])
         self.assertEqual(self.tick()["docs"], "needs you: GitHub gave it no Mac")
 
+    def test_a_run_starts_the_next_one_only_after_a_wait(self):
+        now, asked = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc), []
+        def github(method, path, body=None):
+            asked.append((method, path, body))
+            return {"workflow_runs": [{"created_at": "2026-12-29T11:%02d:00Z" % minute}]}
+        for minute, starts in ((29, True), (40, True), (41, False), (59, False)):
+            asked.clear()
+            with self.subTest(minute), contextlib.redirect_stdout(io.StringIO()):
+                gate.later(github, now)
+                self.assertEqual(asked[1:], [("POST", gate.HERE + "/actions/workflows/factory.yml/dispatches", {"ref": "main"})] * starts)
+
     def test_a_strangers_run_never_starts_again(self):
         self.github.add_pull("factory/docs-0123456789ab", "1", login="stranger", repository="stranger/barograph")
         self.github.add_pull("factory/bugs-0123456789ab", "1", repository="stranger/barograph")

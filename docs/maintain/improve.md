@@ -37,11 +37,13 @@ You can also run one by hand. In Claude Code, write: *Use the improve skill to d
 ## How a change becomes a pull request
 
 A task never opens a pull request. *The gate* does: a program without AI, in `scripts/factory/`. GitHub starts
-[factory.yml](../../.github/workflows/factory.yml) from `main`, after each merge and on a schedule. It works only while the
-repository variable `FACTORY` is `on`.
+[factory.yml](../../.github/workflows/factory.yml) from `main` after each merge, and each run starts the next one after 30
+minutes. It works only while the repository variable `FACTORY` is `on`.
 
-GitHub drops many scheduled runs, and stops a schedule after 60 days without activity in the repository. To start the gate
-now, open [Factory](https://github.com/JPLachance/barograph/actions/workflows/factory.yml) and press *Run workflow*.
+The environment `factory-later` makes a run wait. If a run stops the chain, a merge or the workflow's schedule starts it again.
+GitHub drops most scheduled runs, so that can take hours. After 60 days without activity in the repository, GitHub turns the
+workflow off. To start the gate now, open [Factory](https://github.com/JPLachance/barograph/actions/workflows/factory.yml)
+and press *Run workflow*.
 
 1. A task saves its change as a Git bundle, `improve/NAME.bundle`, in the private repository `barograph-upkeep`, the
    mailbox.
@@ -83,7 +85,8 @@ Do these steps in this order. The switch is last, because GitHub creates a missi
    its webhook. Install it only on this repository and on the mailbox.
 4. In [Environments](https://github.com/JPLachance/barograph/settings/environments), create `factory`. Under *Deployment
    branches and tags*, allow only the branch `main`.
-5. In that environment, add the App's private key as the secret `FACTORY_APP_KEY`. Then delete the file.
+   Create `factory-later` too, with the same limit and a *Wait timer* of 30 minutes. It holds no secret.
+5. In the environment `factory`, add the App's private key as the secret `FACTORY_APP_KEY`. Then delete the file.
 6. In [Variables](https://github.com/JPLachance/barograph/settings/variables/actions), add `FACTORY_APP_ID`, the App's client ID.
 7. Try the real robot, because the tests use a false GitHub. GitHub must refuse its merge, its push to `main`, its tag and its
    branch outside `factory/`. It must accept and sign the robot's commit, and send you its request for a review.

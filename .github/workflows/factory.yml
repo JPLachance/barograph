@@ -4,7 +4,8 @@ name: Factory
 # docs/maintain/improve.md explains it. It holds the robot's key, so it never runs a proposal's code, and
 # it runs only from main, and reads nothing about what started it. The variable FACTORY is its switch: any value but "on" stops it.
 on:
-  # GitHub drops many scheduled runs of a public repository, so ask often. A run that finds nothing new changes nothing.
+  # Each run starts the next one (the job "later"). GitHub drops most scheduled runs, so the schedule only starts a chain again
+  # that broke. A run that finds nothing new changes nothing.
   schedule:
     - cron: "3,13,23,33,43,53 * * * *"
   push:
@@ -13,11 +14,6 @@ on:
 
 permissions: {}
 
-# One gate at a time, and never stop one half-way.
-concurrency:
-  group: factory
-  cancel-in-progress: false
-
 jobs:
   # The right to start a job again could also approve a stranger's run. So this job has no key.
   restart:
@@ -25,6 +21,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && vars.FACTORY == 'on'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    concurrency:
+      group: factory-restart
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: read # which ones are the robot's?
@@ -38,11 +37,37 @@ jobs:
           WORKFLOW_TOKEN: ${{ github.token }}
         run: python3 -I scripts/factory/gate.py --restart
 
+  # The environment makes this job wait 30 minutes, without a machine. It needs no other job, so a gate that fails is tried again.
+  later:
+    name: Start the next run
+    if: github.ref == 'refs/heads/main' && vars.FACTORY == 'on'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: factory-later
+      cancel-in-progress: false
+    environment: factory-later
+    permissions:
+      contents: read
+      actions: write # start this workflow again. So this job has no key either.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start it
+        env:
+          WORKFLOW_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/factory/gate.py --later
+
   gate:
     name: Gate
     if: github.ref == 'refs/heads/main' && vars.FACTORY == 'on'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # One gate at a time, and never stop one half-way.
+    concurrency:
+      group: factory
+      cancel-in-progress: false
     # Only main can use this environment. Create it before the switch is on: GitHub creates a missing one
     # without that limit.
     environment: factory
