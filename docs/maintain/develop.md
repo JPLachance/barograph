@@ -95,7 +95,7 @@ So:
 | CodeQL for Python and GitHub Actions | Every pull request and each week, through GitHub's default setup. It is a setting on GitHub, not a workflow in this repository. |
 | CodeQL for Swift, in [swift-scan.yml](../../.github/workflows/swift-scan.yml). A finding makes the check red. It is not in GitHub's Security tab. | Pull requests that change the Swift code, and two times each week. It needs a Mac: CodeQL cannot read Swift on Linux. |
 | Swift that does not need a Mac, the dashboards' queries and the end-to-end test, on Linux | Every pull request |
-| Everything that needs a Mac, in [macos.yml](../../.github/workflows/macos.yml): the exporter, the menu bar view, and the scripts with macOS's own tools | Pull requests that change `exporter/`, `scripts/barograph` a shell script in `scripts/`, `common-test.sh` or `e2e-stack.sh`, and two times each week |
+| Everything that needs a Mac, in [macos.yml](../../.github/workflows/macos.yml): the exporter, the menu bar view, and the scripts with macOS's own tools | Pull requests that change `exporter/`, `scripts/barograph`, a shell script in `scripts/`, `common-test.sh` or `e2e-stack.sh`, and two times each week |
 | OpenSSF Scorecard | Each week, and on `main` |
 | Record of what each job contacts (Harden-Runner) | Every job, except the release and the factory |
 

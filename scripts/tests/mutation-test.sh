@@ -102,6 +102,11 @@ mutations=(
   "scripts/tests/linux-swift.sh|s/:\\/repo:ro/:\\/repo/"
   "scripts/tests/python-3.9.sh|s/--network none //"
   "scripts/tests/python-3.9.sh|s/:\\/repo:ro/:\\/repo/"
+  "scripts/tests/containers.sh|s/ --cap-drop ALL//"
+  "scripts/tests/containers.sh|s/telegraf@sha256:[0-9a-f]*/telegraf:latest/"
+  "scripts/tests/containers.sh|s/:ro\")/\")/"
+  "scripts/tests/containers.sh|s/^    telegraf)/&\\
+      options+=(--volume \"\$tmp:\$tmp\")/"
   "scripts/tests/bash-3.2.sh|s/bash@sha256:[0-9a-f]*/bash:3.2/"
   "scripts/tests/demo-stack.sh|/^umask 077/d"
   "scripts/tests/python-compat.sh|s/-test.py; do/-report-test.py; do/"

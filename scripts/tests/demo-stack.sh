@@ -40,16 +40,16 @@ mkdir -p "$BAROGRAPH_VAR"/{victoriametrics,grafana/plugins} "$BAROGRAPH_LOGS"
 ensure_secrets
 BAROGRAPH_VM_PASSWORD="$(<"$VM_PASSWORD_FILE")"
 
-# start <name> <in_container argument...>
+# start <service> <argument...>
 start() {
-  local name="barograph-demo-$1-$$"; shift
+  local service="$1" name="barograph-demo-$1-$$"; shift
   containers+=("$name")
-  (in_container --detach --name "$name" "$@") >/dev/null
+  (container "$service" --detach --name "$name" -- "$@") >/dev/null
 }
 vm_args
-start vm "$VM_IMAGE" "${VM_ARGS[@]}" -search.latencyOffset=0s
+start victoriametrics "${VM_ARGS[@]}" -search.latencyOffset=0s
 export BAROGRAPH_HOME="$repo" BAROGRAPH_VAR BAROGRAPH_URL BAROGRAPH_VM_PASSWORD
-start grafana "${GRAFANA_CONTAINER[@]}" server --config "$repo/config/grafana/grafana.ini" --homepath /usr/share/grafana
+start grafana server --config "$repo/config/grafana/grafana.ini" --homepath /usr/share/grafana
 unset BAROGRAPH_VM_PASSWORD
 
 vm="http://127.0.0.1:$BAROGRAPH_VM_PORT" ready=false

@@ -44,13 +44,10 @@ ensure_secrets
 # service <victoriametrics|grafana|telegraf> <argument...>: becomes it, so start it with &.
 service() {
   local name="$1"; shift
-  case "$name:$mac" in
-    victoriametrics:true) exec "$opt/victoriametrics/bin/victoria-metrics" "$@" ;;
-    victoriametrics:false) in_container --rm "$VM_IMAGE" "$@" ;;
-    grafana:true) exec "$opt/grafana/bin/grafana" "$@" ;;
-    grafana:false) in_container --rm "${GRAFANA_CONTAINER[@]}" "$@" ;;
-    telegraf:true) exec "$opt/telegraf/bin/telegraf" "$@" ;;
-    telegraf:false) in_container --rm --volume "$repo:$repo:ro" --entrypoint telegraf "$TELEGRAF_IMAGE" "$@" ;;
+  $mac || container "$name" --rm -- "$@"
+  case "$name" in
+    victoriametrics) exec "$opt/victoriametrics/bin/victoria-metrics" "$@" ;;
+    *) exec "$opt/$name/bin/$name" "$@" ;;
   esac
 }
 
