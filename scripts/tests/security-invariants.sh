@@ -35,6 +35,14 @@ forbid_in_all() {
     esac
   done <<<"$matching"
 }
+# code_line <-F|-E> <pattern> <file>: the number of the first line that matches and is not a comment.
+code_line() { grep -n "$1" -- "$2" "$3" 2>/dev/null | grep -v '^[0-9]*:[[:space:]]*#' | head -n 1 | cut -d: -f1; }
+# before <file> <fixed-string> <extended-regex> <why>: the string must be there, above every line that matches.
+before() {
+  local first later
+  first="$(code_line -F "$2" "$1")" later="$(code_line -E "$3" "$1")"
+  [[ -n "$first" && -n "$later" && "$first" -lt "$later" ]] || bad "$1: '$2' must come before '$3' ($4)"
+}
 # ini <file> <section> <key>: the value of key in [section], comments ignored.
 ini() {
   awk -v sec="[$2]" -v key="$3" '
@@ -166,8 +174,12 @@ require $C 'path_setting_ok "$value"' "paths.env can set any value"
 require $U 'unset "${!BAROGRAPH_@}" CLAUDE_CONFIG_DIR' "as root, --purge deletes paths from the environment"
 require $U 'why="$(folders_safe_up_to "$script_dir" "")" ||' "sudo uninstall.sh runs code from a folder another account can change"
 require $U 'writable="$(unsafe "$script_dir")"' "sudo uninstall.sh runs scripts another account can write"
-require $U '    fail "$why: another account could change the scripts root runs.' "sudo uninstall.sh goes on in a folder another account can change"
-require $U '[[ -z "$writable" ]] || fail "$writable' "sudo uninstall.sh goes on with scripts another account can write"
+# Both sudo scripts stop before they read or run another file of the checkout.
+for f in "$R" "$U"; do
+  for stop in 'fail "$why: another account could change the scripts root runs.' '[[ -z "$writable" ]] || fail "$writable'; do
+    before "$f" "$stop" '(^|[[:space:];&|(])(source|\.)[[:space:]]+["$/]|"\$script_dir/' "root runs code that another account can change"
+  done
+done
 require $U 'source "$script_dir/common.sh"' "sudo uninstall.sh checks one path and runs another"
 require $U 'if $purge && $root_only; then' "--root-only --purge exits 0 and silently keeps the recorded data"
 
