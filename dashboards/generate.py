@@ -41,9 +41,9 @@ class Layout:
         self.x = 0
         self.row_h = 0
 
-    def row(self, title, collapsed=False):
+    def row(self, title):
         self.newline()
-        self.add({"type": "row", "title": title, "collapsed": collapsed, "panels": []}, 24, 1)
+        self.add({"type": "row", "title": title, "collapsed": False, "panels": []}, 24, 1)
         self.newline()
 
 
@@ -90,8 +90,7 @@ def timeseries(title, tgts, unit="short", stack=False, desc="", fill=10, minv=No
     }
 
 
-def stat(title, expr, unit="short", desc="", thresholds=None, mappings=None, decimals=None,
-         color_mode="background", graph=True):
+def stat(title, expr, unit="short", desc="", thresholds=None, mappings=None, decimals=None, graph=True):
     defaults = {
         "unit": unit, "color": {"mode": "thresholds"},
         "thresholds": {"mode": "absolute", "steps": thresholds or [{"color": "green", "value": None}]},
@@ -104,7 +103,7 @@ def stat(title, expr, unit="short", desc="", thresholds=None, mappings=None, dec
         "targets": [target(expr)],
         "fieldConfig": {"defaults": defaults, "overrides": []},
         "options": {"reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
-                    "colorMode": color_mode, "graphMode": "area" if graph else "none",
+                    "colorMode": "background", "graphMode": "area" if graph else "none",
                     "textMode": "value", "justifyMode": "center"},
     }
 
@@ -142,10 +141,10 @@ def value_map(mapping):
                                           for i, (k, (t, c)) in enumerate(mapping.items())}}]
 
 
-def unit_override(name_regex, unit, axis="right"):
+def unit_override(name_regex, unit):
     return {"matcher": {"id": "byRegexp", "options": name_regex},
             "properties": [{"id": "unit", "value": unit},
-                           {"id": "custom.axisPlacement", "value": axis}]}
+                           {"id": "custom.axisPlacement", "value": "right"}]}
 
 
 def negative_y(name_regex):
@@ -322,7 +321,7 @@ def overview():
         legend_calcs=("last",)), 8, 7)
 
     # --- Wakeups & paging
-    L.row("Wakeups & paging", collapsed=False)
+    L.row("Wakeups & paging")
     L.add(timeseries("Top processes by wakeups", [target(
         'topk_avg(10, sum by (process) (barograph_process_wakeups_per_second))', "{{process}}")],
         "short", desc="Idle wakeups per second. High values drain battery even at low CPU."), 12, 8)
@@ -505,21 +504,21 @@ NO_PROCESSES = "No process metrics in this range (barograph's exporter records t
 APP_SERVERS = "ccd_.*|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 
 
-def called(by="tool", r=RANGE):
+def called(by):
     """Tools (or servers) Claude called: in the range, or earlier when their calls and
     results are still in the conversations the range's requests carried."""
-    return (f'((sum by ({by}) (increase({TOOL_USES}[{r}])) > 0)'
-            f' or (sum by ({by}) (increase({TOOL_PRICED}{{part=~"call|result"}}[{r}])) > 0))')
+    return (f'((sum by ({by}) (increase({TOOL_USES}[{RANGE}])) > 0)'
+            f' or (sum by ({by}) (increase({TOOL_PRICED}{{part=~"call|result"}}[{RANGE}])) > 0))')
 
 
-def never_called(r=RANGE):
+def never_called():
     """Priced tokens of what was sent and never called: tools' definitions and list
     entries (core tools aside), and the instructions of MCP servers none of whose
     tools was called."""
-    return (f'((sum(sum by (tool) (increase({TOOL_PRICED}{{part=~"definition|listing",tool!~"{CORE_TOOLS}|_server_instructions",server!~"{APP_SERVERS}"}}[{r}]))'
-            f' unless on (tool) {called("tool", r)}) or vector(0))'
-            f' + (sum(sum by (server) (increase({TOOL_PRICED}{{part="instructions",server!~"builtin|{APP_SERVERS}"}}[{r}]))'
-            f' unless on (server) {called("server", r)}) or vector(0)))')
+    return (f'((sum(sum by (tool) (increase({TOOL_PRICED}{{part=~"definition|listing",tool!~"{CORE_TOOLS}|_server_instructions",server!~"{APP_SERVERS}"}}[{RANGE}]))'
+            f' unless on (tool) {called("tool")}) or vector(0))'
+            f' + (sum(sum by (server) (increase({TOOL_PRICED}{{part="instructions",server!~"builtin|{APP_SERVERS}"}}[{RANGE}]))'
+            f' unless on (server) {called("server")}) or vector(0)))')
 CATEGORY_NAMES = {
     "system_prompt": "Claude Code's system prompt",
     "tool_definitions": "Built-in tool definitions",
@@ -569,12 +568,12 @@ def model_rate(r):
             f' / scalar(sum(increase({PRICED}[{r}])))))')
 
 
-def all_models_rate(r):
+def all_models_rate():
     """Dollars per priced token over every model: tool series carry no model, so the
     tool panels cover all models whatever the model selector says. A model with cost
     but no priced tokens in the range (its requests not seen) is left out."""
-    return (f'scalar(((sum(sum by (model) (increase({CLAUDE_COST}[{r}])) and on (model) (sum by (model) (increase({PRICED}[{r}])) > 0)))'
-            f' or vector(0)) + {unattributed_cost(r)}) / scalar(sum(increase({PRICED}[{r}])))')
+    return (f'scalar(((sum(sum by (model) (increase({CLAUDE_COST}[{RANGE}])) and on (model) (sum by (model) (increase({PRICED}[{RANGE}])) > 0)))'
+            f' or vector(0)) + {unattributed_cost(RANGE)}) / scalar(sum(increase({PRICED}[{RANGE}])))')
 
 
 def usd(sel="", by="", r=RANGE, metric=PRICED):
@@ -584,9 +583,9 @@ def usd(sel="", by="", r=RANGE, metric=PRICED):
     return f'sum by ({by}) ({grouped})' if by else f'sum({grouped})'
 
 
-def tool_usd(sel="", by="tool, server", r=RANGE):
+def tool_usd(sel="", by="tool, server"):
     """Dollars of a tool's share, at the range's average price over all models (tool series carry no model)."""
-    return f'sum by ({by}) (increase({TOOL_PRICED}{{{sel}}}[{r}])) * {all_models_rate(r)}'
+    return f'sum by ({by}) (increase({TOOL_PRICED}{{{sel}}}[{RANGE}])) * {all_models_rate()}'
 
 
 def names(mapping):
@@ -601,7 +600,7 @@ def fix(expr, fix_text, how):
 
 def fixes_table():
     """Each lever with the dollars it acts on in the selected range."""
-    unused = f'{never_called()} * {all_models_rate(RANGE)}'
+    unused = f'{never_called()} * {all_models_rate()}'
     rows = [
         (usd(f'category=~"{HISTORY}",size=~"100k_200k|over_200k"'),
          "Start fresh between tasks", "Re-reading conversations past 100k tokens. Run /clear when you switch tasks, /compact <focus> when one runs long."),

@@ -124,20 +124,19 @@ class Q:
             return rows[0][1] if rows else 0.0
         return {tuple(l.get(k, "") for k in by) if len(by) > 1 else l.get(by[0], ""): v for l, v in rows}
 
-    def quantile(self, metric, q, by=(), where=""):
-        sel = "%s_bucket{%s}" % (metric, where) if where else metric + "_bucket"
+    def quantile(self, metric, q, by=()):
         grp = ", ".join(tuple(by) + ("le",))
-        rows = self.vm.vector("histogram_quantile(%s, sum by (%s) (increase(%s[%s])))" % (q, grp, sel, self.W))
+        rows = self.vm.vector("histogram_quantile(%s, sum by (%s) (increase(%s_bucket[%s])))" % (q, grp, metric, self.W))
         if not by:
             return rows[0][1] if rows else None
         return {l.get(by[0], ""): v for l, v in rows}
 
 
-def token_split(q, by, where=""):
+def token_split(q, by):
     """{key: {type: tokens}} for one grouping label (or a tuple of labels)."""
     by = (by,) if isinstance(by, str) else tuple(by)
     out = {}
-    for k, v in q.inc(TOKENS, by + ("type",), where).items():
+    for k, v in q.inc(TOKENS, by + ("type",)).items():
         key = k[:-1] if len(by) > 1 else k[0]
         out.setdefault(key, {})[k[-1]] = v
     return out
@@ -339,7 +338,7 @@ def build(hours, top):
     # Names past barograph-usage's caps (2,000 series per metric, 200 new sessions a
     # day) are counted under "_other": the rankings above can't name them.
     rep["collector"]["samples_folded"] = int(q.inc(P + "series_folded_total"))
-    rep.update(context_makeup(q, spend, top))
+    rep.update(context_makeup(q, top))
     if failures:
         rep["incomplete"] = ("%d of the report's queries failed (%s): numbers can be missing or too low. "
                              "Run it again; if it keeps failing, run `barograph status`."
@@ -444,7 +443,7 @@ def model_rates(q, priced=None):
     return rate, overall, unmatched
 
 
-def context_makeup(q, spend, top):
+def context_makeup(q, top):
     """What requests carried and what each tool costs, in dollars of Claude Code's
     own estimate: priced tokens (uncached-input equivalents) times each model's
     dollars per priced token in the window."""

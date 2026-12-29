@@ -190,23 +190,21 @@ def settings_path(claude_dir):
     return os.path.join(claude_dir, "settings.json")
 
 
-def load_settings(claude_dir, must_exist=False):
+def load_settings(claude_dir):
     """settings.json as a dict ({} if missing), after the checks above."""
-    data = load_object(settings_path(claude_dir), must_exist)
+    data = load_object(settings_path(claude_dir))
     if not isinstance(data.get("env", {}), dict):
         raise Refused("the env entry of %s is not an object" % settings_path(claude_dir))
     return data
 
 
-def load_object(path, must_exist=False):
+def load_object(path):
     """A settings file as a dict ({} if missing): refused if it is a link, not a
     regular file, another account's, or not a JSON object. barograph claude tune
     apply loads every file it changes through this."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
-        if must_exist:
-            raise Refused("%s does not exist" % path)
         return {}
     if stat.S_ISLNK(st.st_mode):
         raise Refused("%s is a link (to a dotfiles folder?): barograph does not write through links" % path)
