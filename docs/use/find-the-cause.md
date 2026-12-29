@@ -23,9 +23,12 @@ Then go to your problem below.
 
 ## My Mac was hot, or the fans were loud
 
-1. Look at *Thermal state* in *System states*. *Fair*, *Serious* and *Critical* mean that macOS
+1. Look at *Fan speed*, under *GPU, power & thermals*. A line that goes up shows when the fans became
+   loud. A MacBook Air has no fan: use *Thermal state* in step 2.
+2. Look at *Thermal state* in *System states*. *Fair*, *Serious* and *Critical* mean that macOS
    saw too much heat.
-2. Compare *Top processes by CPU* and *GPU utilization* at that time. Heat comes from one of
+3. Go back some minutes. Fans speed up after the Mac gets hot, so the cause comes before the noise.
+4. Compare *Top processes by CPU* and *GPU utilization* at that time. Heat comes from one of
    them in most cases.
 
 ## The battery went down too fast

@@ -115,6 +115,7 @@ Status: **fixed** = changed in this review and guarded by tests;
 | E5 | `powermetrics` output with no separator grows memory as root | **fixed**: 16 MiB cap |
 | E6 | Third-party code in a root binary | **fixed**: no dependencies, enforced in CI |
 | E7 | Memory-safety bugs | Swift; the remaining `unsafe` calls are libproc and sysctl buffers sized from the API. **follow-up**: fuzz `MetricSink` and the powermetrics parser |
+| E8 | **The fans' controller (SMC) also takes commands that change the fans**: as root, a mistake or a later change could slow them and heat the Mac | **fixed**: barograph knows two commands, and both read; the one place that calls the driver refuses any other; invariants keep both, and a test checks what is sent |
 
 ### 5. Root installation (`sudo scripts/install-root-exporter.sh`)
 

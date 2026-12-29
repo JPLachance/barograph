@@ -81,6 +81,7 @@ if let path = options.pushPasswordFile {
 let processes = ProcessCollector()
 let system = SystemCollector()
 let iokit = IOKitCollector()
+let fans = FanCollector()
 var power: PowerMetricsCollector?
 if isRoot && options.powermetrics && !options.once {
     power = PowerMetricsCollector(intervalSeconds: options.interval)
@@ -93,6 +94,7 @@ func sample() -> MetricSink {
     processes.collect(into: &sink)
     system.collect(into: &sink)
     iokit.collect(into: &sink)
+    fans.collect(into: &sink)
     power?.collect(into: &sink)
     sink.add("exporter_running_as_root", isRoot ? 1 : 0)
     sink.add("exporter_info", 1, [("version", version)])

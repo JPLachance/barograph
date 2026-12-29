@@ -293,6 +293,9 @@ def overview():
 
     # --- GPU, power, thermals
     L.row("GPU, power & thermals")
+    L.add(timeseries("Fan speed", [target("barograph_fan_speed_rpm", "fan {{fan}}")], "rotrpm", decimals=0, legend_calcs=(),
+        desc="Fans speed up after the Mac gets hot: look for the cause in the minutes before. 0 is a fan that stopped.",
+        no_value="No fan in this Mac, or its speed cannot be read"), 24, 6)
     L.add(timeseries("GPU utilization", targets(
         ("barograph_gpu_device_utilization_percent", "device"),
         ("barograph_gpu_renderer_utilization_percent", "renderer"),

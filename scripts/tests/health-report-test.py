@@ -99,6 +99,62 @@ class OwnCost(unittest.TestCase):
         self.assertEqual(cost["memory_mb_avg_by_app"], [{"name": "grafana", "value": 100.0}])
 
 
+class FanVM:
+    """Answers with the highest sample of each step, and with the samples of one step, as VictoriaMetrics does."""
+
+    def __init__(self, *samples):
+        self.recorded = samples   # (time, speed)
+
+    def step(self, end, seconds):
+        return [(t, v) for t, v in self.recorded if end - seconds < t <= end]
+
+    def matrix(self, query, start, step):
+        seconds = int(step[:-1]) * 60
+        ends = range(int(start) // seconds * seconds, int(time.time()) + seconds, seconds)
+        return [{"metric": {}, "values": [[end, str(max(v for _, v in self.step(end, seconds)))]
+                                          for end in ends if self.step(end, seconds)]}]
+
+    def samples(self, selector, at):
+        return self.step(at, int(re.search(r"\[(\d+)m\]", selector).group(1)) * 60)
+
+
+class Fans(unittest.TestCase):
+    def thermal(self, **answers):
+        named = {"count": "max(max_over_time(barograph_fan_count[24h]))", "fastest": "max(max_over_time(barograph_fan_speed_rpm[24h]))"}
+        rows = {named[name]: value for name, value in answers.items()}
+        return report(24, {"count(barograph_exporter_info)": 1.0, **rows})["thermal"]
+
+    def test_the_fastest_speed_has_a_time(self):
+        at = 1_800_000_000
+        with mock.patch.object(hr, "first_time", return_value=at) as asked:
+            got = self.thermal(count=2.0, fastest=5200.0)
+        self.assertEqual(asked.call_args.args[1:], ("barograph_fan_speed_rpm", 5200.0, 24, "1m"))
+        self.assertEqual((got["fans"], got["fan_rpm_max"]), (2.0, 5200.0))
+        self.assertEqual(got["fan_fastest_at"], time.strftime("%a %d %H:%M", time.localtime(at)))
+
+    def first_time(self, *samples, value=5300.0, hours=168):
+        return hr.first_time(FanVM(*samples), "barograph_fan_speed_rpm", value, hours, "6m")
+
+    def test_the_time_is_the_start_of_the_loud_period(self):
+        loud = int(time.time()) - 50 * HOUR
+        self.assertEqual(self.first_time((loud - 60, 1500.0), *((loud + 10 * i, 5300.0) for i in range(360))), loud)
+
+    def test_a_short_peak_between_two_steps_is_found(self):
+        peak = (int(time.time()) - 120 * HOUR) // 360 * 360 + 90
+        later = peak + 96 * HOUR
+        self.assertEqual(self.first_time((peak, 5300.0), (peak + 60, 0.0), *((later + 10 * i, 4000.0) for i in range(360))), peak)
+
+    def test_a_peak_before_the_period_does_not_count(self):
+        start = int(time.time()) - 24 * HOUR
+        self.assertEqual(self.first_time((start - 20, 5300.0), (start + 20, 5300.0), hours=24), start + 20)
+        self.assertIsNone(self.first_time())
+
+    def test_no_fan_and_no_reading_are_not_the_same(self):
+        self.assertEqual(self.thermal(count=0.0)["fans"], 0.0)
+        self.assertNotIn("fan_rpm_max", self.thermal(count=0.0))
+        self.assertNotIn("fans", self.thermal())
+
+
 class SamplingInterval(unittest.TestCase):
     def coverage(self, times, busiest_hour, setting="99"):
         """`busiest_hour` is the most samples that a full clock hour has."""
