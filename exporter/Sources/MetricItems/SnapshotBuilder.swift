@@ -35,7 +35,7 @@ package struct SnapshotBuilder: Sendable {
             entry.show(reading)
             for range in WidgetRange.allCases where Date() < deadline {
                 entry.trends[range] = trend(item.metric, range, now)
-                entry.averages[range] = average(item.metric, range)
+                if Date() < deadline { entry.averages[range] = average(item.metric, range) }
             }
             return entry
         }

@@ -80,6 +80,15 @@ private let load = Item.custom(Metric(label: "Load", query: "system_load1 # mine
         #expect(two?.entries[0].trends[.day] == nil)
     }
 
+    @Test func aSlowTrendLeavesNoTimeForItsAverage() {
+        nonisolated(unsafe) var asked: [String] = []
+        let builder = SnapshotBuilder(reader: MetricReader { _ in .success([1]) }, lookback: 60, patience: 0.05,
+                                      query: { asked.append($0); return .success([self.series([(1, 6)])]) },
+                                      rangeQuery: { _, _, _, _ in Thread.sleep(forTimeInterval: 0.1); return .success([]) })
+        _ = builder.build([load], names: false, now: now)
+        #expect(asked.count == 1)   // only whether barograph records
+    }
+
     @Test func aSlowServerIsNotAskedWithoutEnd() {
         nonisolated(unsafe) var asked = 0
         _ = build([load, load, load], patience: 0.05) { _, _, _, _ in
@@ -105,7 +114,8 @@ private let load = Item.custom(Metric(label: "Load", query: "system_load1 # mine
     }
 
     @Test func aPlacedWidgetFindsItsItemAgain() {
-        #expect(WidgetSnapshot.names(["CPU", "Load", "Load", "Load (2)"]) == ["CPU", "Load", "Load (2)", "Load (2) (2)"])
+        #expect(WidgetSnapshot.names(["CPU", "Load", "Load", "Load (2)"]) == ["CPU", "Load", "Load (3)", "Load (2)"])
+        #expect(WidgetSnapshot.names(["Load (2)", "Load", "Load"]) == ["Load (2)", "Load", "Load (3)"])   // in any order
         #expect(WidgetSnapshot.names(["Load", "CPU"]) == ["Load", "CPU"])
         let mine = Item.custom(Metric(label: "Top CPU", query: "system_load5", unit: .number))
         #expect(build([load, mine], names: true)?.entries.map(\.name) == ["Load", "Top CPU", "Top CPU (2)", "Top memory", "Top energy"])

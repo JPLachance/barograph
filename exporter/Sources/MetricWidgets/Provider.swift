@@ -36,8 +36,12 @@ struct Moment: TimelineEntry {
         guard let snapshot else { return [Moment(date: now, content: .waiting, range: range, look: look)] }
         let entry = snapshot.entries.first { $0.name == name }
         let content: Content = entry.map(Content.entry) ?? name.map(Content.gone) ?? .unset
-        let fresh = Moment(date: now, written: snapshot.written, trended: snapshot.trended, content: content, range: range, look: look)
-        let stale = Moment(date: max(now, snapshot.written + staleAfter), written: snapshot.written, trended: snapshot.trended, content: content,
+        // The rows of a top list are read with the trends, not with the values.
+        let isList = entry?.rows != nil
+        let read = isList ? snapshot.trended : snapshot.written
+        let old = read + staleAfter + (isList ? WidgetSchedule.interval : 0)
+        let fresh = Moment(date: now, written: read, trended: snapshot.trended, content: content, range: range, look: look)
+        let stale = Moment(date: max(now, old), written: read, trended: snapshot.trended, content: content,
                            range: range, look: look, isStale: true)
         return stale.date > now ? [fresh, stale] : [stale]
     }

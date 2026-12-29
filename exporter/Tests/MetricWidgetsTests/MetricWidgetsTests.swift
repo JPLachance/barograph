@@ -34,6 +34,13 @@ private func entry(_ name: String, rows: [WidgetRange: [WidgetSnapshot.Row]]? = 
         #expect(Moment.timeline(nil, name: nil, range: .day, look: .chart, now: now).map(\.content) == [.waiting])
     }
 
+    @Test func aTopListIsAsOldAsItsRowsNotAsTheValues() {
+        let lists = WidgetSnapshot(written: now, entries: [entry("CPU"), entry("Top CPU", rows: [.day: []])]).with([.value(5)], at: now + 900)
+        func moments(_ name: String) -> [Moment] { Moment.timeline(lists, name: name, range: .day, look: .chart, now: now + 900) }
+        #expect(moments("CPU").map(\.isStale) == [false, true])
+        #expect(moments("Top CPU").map(\.isStale) == [true] && moments("Top CPU")[0].written == now)
+    }
+
     @Test func aChartEndsWhenItsTrendWasRead() {
         let live = snapshot.with([.value(5)], at: now + 200)
         let moment = Moment.timeline(live, name: "CPU", range: .day, look: .chart, now: now + 200)[0]

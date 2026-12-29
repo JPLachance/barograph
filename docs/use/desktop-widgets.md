@@ -54,7 +54,7 @@ widget says how old its value is.
 
 | You see | Meaning |
 |---|---|
-| *Updated 10:42 AM* | When barograph read the value |
+| *Updated 10:42 AM* | When barograph read the value, or the list of apps |
 | A gap in the line | barograph recorded nothing then, for example because your Mac slept |
 | `–` and *No recent data* | The metric has no value from the last minute |
 | Pale, with *Old data* | No new data for 5 minutes. The menu bar view or the database does not run, or macOS delays the widgets. |

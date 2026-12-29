@@ -124,26 +124,28 @@ done
 [[ "$seen" == *cpu_usage_active* ]] || { tail -20 "$tmp/telegraf.log"; echo "Telegraf data never arrived"; exit 1; }
 echo "telegraf: authenticated write works"
 
-# The desktop widgets' queries: the app's own code, on this VictoriaMetrics, with two hours of
-# history that ends a minute ago. 40 % available is a memory pressure of 60 %.
-python3 -I -c 'import time
+if $mac; then   # Linux has no exporter and no widgets
+  # The desktop widgets' queries: the app's own code, on this VictoriaMetrics, with two hours of
+  # history that ends a minute ago. 40 % available is a memory pressure of 60 %.
+  python3 -I -c 'import time
 now = int(time.time())
 for t in range(now - 7200, now - 60, 10): print("barograph_memory_available_percent 40 %d" % (t * 1000))' |
-  vm_curl -fs --data-binary @- "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus"
-history=""
-for _ in $(seq 1 30); do
-  history="$(vm_curl -fs "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/query" --data-urlencode 'query=count_over_time(barograph_memory_available_percent[2h]) > 600' || true)"
-  [[ "$history" == *'"value"'* ]] && break
-  sleep 1
-done
-[[ "$history" == *'"value"'* ]] || { echo "the made-up history does not show: $history"; exit 1; }
-plugin_args=() plugins="$(dirname "$(xcrun -f swiftc)")/../lib/swift/host/plugins/testing"
-[[ -d "$plugins" ]] && plugin_args=(-Xswiftc -plugin-path -Xswiftc "$plugins")   # as in local-ci.sh
-(cd "$repo/exporter" && BAROGRAPH_TEST_VM_PORT="$BAROGRAPH_VM_PORT" BAROGRAPH_TEST_VM_PASSWORD_FILE="$VM_PASSWORD_FILE" \
-  swift test --filter LiveQueries ${plugin_args[@]+"${plugin_args[@]}"}) >"$tmp/widgets.log" 2>&1 || true
-grep -q 'everyQueryIsValid() passed' "$tmp/widgets.log" || { tail -40 "$tmp/widgets.log"; echo "the desktop widgets' queries fail"; exit 1; }
-echo "desktop widgets: every query is valid"
-"$repo/scripts/tests/widget-app-test.sh"
+    vm_curl -fs --data-binary @- "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/import/prometheus"
+  history=""
+  for _ in $(seq 1 30); do
+    history="$(vm_curl -fs "http://127.0.0.1:$BAROGRAPH_VM_PORT/api/v1/query" --data-urlencode 'query=count_over_time(barograph_memory_available_percent[2h]) > 600' || true)"
+    [[ "$history" == *'"value"'* ]] && break
+    sleep 1
+  done
+  [[ "$history" == *'"value"'* ]] || { echo "the made-up history does not show: $history"; exit 1; }
+  plugin_args=() plugins="$(dirname "$(xcrun -f swiftc)")/../lib/swift/host/plugins/testing"
+  [[ -d "$plugins" ]] && plugin_args=(-Xswiftc -plugin-path -Xswiftc "$plugins")   # as in local-ci.sh
+  (cd "$repo/exporter" && BAROGRAPH_TEST_VM_PORT="$BAROGRAPH_VM_PORT" BAROGRAPH_TEST_VM_PASSWORD_FILE="$VM_PASSWORD_FILE" \
+    swift test --filter LiveQueries ${plugin_args[@]+"${plugin_args[@]}"}) >"$tmp/widgets.log" 2>&1 || true
+  grep -q 'everyQueryIsValid() passed' "$tmp/widgets.log" || { tail -40 "$tmp/widgets.log"; echo "the desktop widgets' queries fail"; exit 1; }
+  echo "desktop widgets: every query is valid"
+  "$repo/scripts/tests/widget-app-test.sh"
+fi
 
 # A Homebrew upgrade can deprecate an option we use; Telegraf later refuses to start
 # on removed options, so fail here while it is still only a warning.

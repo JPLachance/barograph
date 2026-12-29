@@ -27,6 +27,7 @@ ok "the widgets get the sandbox and one folder, nothing else" test "$granted" = 
 ok "the widgets know where the snapshot is" test "$(plutil -extract BarographSnapshot raw "$appex/Contents/Info.plist")" = "$var/widgets/snapshot.json"
 ok "only you can open the snapshot's folder" test "$(stat -f %Lp "$var/widgets")" = 700
 ok "the intent's description is in the bundle" test -s "$appex/Contents/Resources/Metadata.appintents/extract.actionsdata"
+# shellcheck disable=SC2016   # sh expands it
 ok "macOS starts the widgets at the entry point of an extension" sh -c 'nm -u "$1" | grep -q _NSExtensionMain' - "$appex/Contents/MacOS/barograph-widget"
 
 # What you pick in "Edit Widget" must reach the widget: macOS drops it without an error if the

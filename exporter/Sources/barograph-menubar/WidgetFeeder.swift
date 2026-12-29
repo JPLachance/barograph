@@ -15,6 +15,8 @@ final class WidgetFeeder {
     private var busy = false
     /// The last trends read, and the items that they are of.
     private var history: (items: [Item], snapshot: WidgetSnapshot)?
+    /// The last readings of the menu bar.
+    private var latest: (items: [Item], readings: [Reading], at: Date)?
     /// What the widgets show now.
     private var published: WidgetSnapshot?
 
@@ -27,6 +29,7 @@ final class WidgetFeeder {
     /// Called with each reading that the menu bar shows, so never while the display sleeps.
     /// The widgets get the same values, not a second reading that could differ.
     func show(_ items: [Item], _ readings: [Reading]) {
+        latest = (items, readings, Date())
         if !busy, schedule.isDue(items, now: Date()) {
             busy = true
             Task {
@@ -34,10 +37,9 @@ final class WidgetFeeder {
                 await readHistory(items)
             }
         }
-        // Without any value, the last snapshot is worth more, and it shows its age.
-        guard let history, history.items == items, readings.contains(where: { if case .value = $0 { return true } else { return false } })
-        else { return }
-        Task { await publish(history.snapshot.with(readings, at: Date())) }
+        // Without any value, the snapshot before is worth more, and it shows its age.
+        guard readings.contains(where: { if case .value = $0 { return true } else { return false } }) else { return }
+        Task { await publish() }
     }
 
     private func readHistory(_ items: [Item]) async {
@@ -49,10 +51,14 @@ final class WidgetFeeder {
         }
         history = (items, snapshot)
         schedule.wrote(items, now: Date())
-        await publish(snapshot)
+        await publish()
     }
 
-    private func publish(_ snapshot: WidgetSnapshot) async {
+    /// The last trends with the last readings, if they are of the same list: it can change while
+    /// the trends are read.
+    private func publish() async {
+        guard let history, let latest, history.items == latest.items else { return }
+        let snapshot = history.snapshot.with(latest.readings, at: latest.at)
         guard snapshot.isNews(after: published) else { return }
         published = snapshot
         let path = path

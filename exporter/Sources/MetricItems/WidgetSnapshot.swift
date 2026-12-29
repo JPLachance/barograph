@@ -113,10 +113,11 @@ package struct WidgetSnapshot: Codable, Equatable, Sendable {
     /// A name of its own for each label. It survives a change of order, of query or of unit;
     /// only a second item with the same label gets a number.
     package static func names(_ labels: [String]) -> [String] {
-        var used: Set<String> = []
+        var used: Set<String> = [], given = Set(labels)   // a number never takes the label of another item
         return labels.map { label in
             var name = label, number = 2
-            while !used.insert(name).inserted { (name, number) = ("\(label) (\(number))", number + 1) }
+            guard !used.insert(label).inserted else { return label }
+            repeat { (name, number) = ("\(label) (\(number))", number + 1) } while !given.insert(name).inserted
             return name
         }
     }
