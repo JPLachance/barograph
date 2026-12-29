@@ -14,6 +14,9 @@ change is listed under **Changed**.
   built-in or any PromQL query of your own, in the menu bar. Its menu adds each one's
   24-hour average and opens the dashboards. See [the guide](docs/use/menu-bar.md).
 
+- Fan speed: barograph records the speed of each fan, without root. *macOS Overview* has a chart, and
+  the health report says when the fans were the fastest. It never changes their speed.
+
 ### Changed
 
 - New documentation. The README is shorter, and `docs/` has a guide for each task,

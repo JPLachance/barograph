@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import BarographCore
+@testable import Fans
 @testable import barograph_exporter
 
 /// exec() keeps a process's PID and start time; its metrics must follow the
@@ -98,5 +99,22 @@ import Testing
         #expect(!PowerMetricsCollector.samplers.contains("ane_power"))
         #endif
         #expect(PowerMetricsCollector.samplers.contains("thermal"))
+    }
+}
+
+@Suite struct FanMetrics {
+    @Test func aFanThatCannotBeReadHasNoSpeed() {
+        var sink = MetricSink(timestampMs: 1)
+        FanCollector.report([Fan(index: 0, rpm: 0, min: 1350, max: 5777), Fan(index: 1)], into: &sink)
+        #expect(sink.lines == ["barograph_fan_count 2 1", "barograph_fan_speed_rpm{fan=\"0\"} 0 1",
+                               "barograph_fan_min_rpm{fan=\"0\"} 1350 1", "barograph_fan_max_rpm{fan=\"0\"} 5777 1"])
+    }
+
+    /// On the Mac that runs the tests. A virtual Mac has no controller to ask: then there is no answer.
+    @Test func thisMacGivesTheSameFansTwice() {
+        let collector = FanCollector()
+        let first = collector.read()
+        #expect(collector.read()?.count == first?.count)
+        for fan in first ?? [] { #expect(fan.rpm != nil, "fan \(fan.index) has no speed") }
     }
 }

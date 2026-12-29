@@ -96,6 +96,12 @@ def sample(hour):
     yield "barograph_swap_total_bytes", 3 * GB
     yield "barograph_thermal_state", 1 if export > 0.9 else 0
 
+    yield "barograph_fan_count", 1
+    late = bump(hour, 3.2, 4.4)      # the fan follows the heat, some minutes later
+    yield 'barograph_fan_speed_rpm{fan="0"}', 1350 + 3900 * late
+    yield 'barograph_fan_min_rpm{fan="0"}', 1350
+    yield 'barograph_fan_max_rpm{fan="0"}', 5800
+
     gpu = 9 * noise(0.4) + 70 * export * noise(0.05)
     yield 'barograph_gpu_device_utilization_percent{gpu="0"}', min(100, gpu)
     watts = 7 * noise(0.1) + total_cpu * 0.045 + gpu * 0.1

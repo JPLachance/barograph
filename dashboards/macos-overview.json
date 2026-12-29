@@ -2268,6 +2268,73 @@
     },
     {
       "type": "timeseries",
+      "title": "Fan speed",
+      "description": "Fans speed up after the Mac gets hot: look for the cause in the minutes before. 0 is a fan that stopped.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "barograph-vm"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "barograph-vm"
+          },
+          "refId": "A",
+          "expr": "barograph_fan_speed_rpm",
+          "legendFormat": "fan {{fan}}",
+          "range": true,
+          "instant": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "rotrpm",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "gradientMode": "opacity",
+            "showPoints": "never",
+            "spanNulls": 30000,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 0,
+          "noValue": "No fan in this Mac, or its speed cannot be read"
+        },
+        "overrides": []
+      },
+      "options": {
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [],
+          "sortBy": null,
+          "sortDesc": true
+        }
+      },
+      "id": 31,
+      "gridPos": {
+        "x": 0,
+        "y": 68,
+        "w": 24,
+        "h": 6
+      }
+    },
+    {
+      "type": "timeseries",
       "title": "GPU utilization",
       "description": "",
       "datasource": {
@@ -2349,10 +2416,10 @@
           "sortDesc": true
         }
       },
-      "id": 31,
+      "id": 32,
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 74,
         "w": 8,
         "h": 8
       }
@@ -2461,10 +2528,10 @@
           "sortDesc": true
         }
       },
-      "id": 32,
+      "id": 33,
       "gridPos": {
         "x": 8,
-        "y": 68,
+        "y": 74,
         "w": 8,
         "h": 8
       }
@@ -2529,10 +2596,10 @@
           "sortDesc": true
         }
       },
-      "id": 33,
+      "id": 34,
       "gridPos": {
         "x": 16,
-        "y": 68,
+        "y": 74,
         "w": 8,
         "h": 8
       }
@@ -2608,10 +2675,10 @@
           "sortDesc": true
         }
       },
-      "id": 34,
+      "id": 35,
       "gridPos": {
         "x": 0,
-        "y": 76,
+        "y": 82,
         "w": 8,
         "h": 7
       }
@@ -2677,10 +2744,10 @@
           "sortDesc": true
         }
       },
-      "id": 35,
+      "id": 36,
       "gridPos": {
         "x": 8,
-        "y": 76,
+        "y": 82,
         "w": 8,
         "h": 7
       }
@@ -2756,10 +2823,10 @@
           "sortDesc": true
         }
       },
-      "id": 36,
+      "id": 37,
       "gridPos": {
         "x": 16,
-        "y": 76,
+        "y": 82,
         "w": 8,
         "h": 7
       }
@@ -2769,10 +2836,10 @@
       "title": "Wakeups & paging",
       "collapsed": false,
       "panels": [],
-      "id": 37,
+      "id": 38,
       "gridPos": {
         "x": 0,
-        "y": 83,
+        "y": 89,
         "w": 24,
         "h": 1
       }
@@ -2837,10 +2904,10 @@
           "sortDesc": true
         }
       },
-      "id": 38,
+      "id": 39,
       "gridPos": {
         "x": 0,
-        "y": 84,
+        "y": 90,
         "w": 12,
         "h": 8
       }
@@ -2905,10 +2972,10 @@
           "sortDesc": true
         }
       },
-      "id": 39,
+      "id": 40,
       "gridPos": {
         "x": 12,
-        "y": 84,
+        "y": 90,
         "w": 12,
         "h": 8
       }
@@ -2918,10 +2985,10 @@
       "title": "Top processes over the selected range",
       "collapsed": false,
       "panels": [],
-      "id": 40,
+      "id": 41,
       "gridPos": {
         "x": 0,
-        "y": 92,
+        "y": 98,
         "w": 24,
         "h": 1
       }
@@ -3137,10 +3204,10 @@
           "show": false
         }
       },
-      "id": 41,
+      "id": 42,
       "gridPos": {
         "x": 0,
-        "y": 93,
+        "y": 99,
         "w": 24,
         "h": 14
       }

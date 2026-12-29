@@ -385,6 +385,15 @@ require exporter/Sources/barograph-exporter/ProcessCollector.swift 'admission.ad
 require exporter/Sources/barograph-exporter/KeyAdmission.swift '} else if tokens >= 1 {' "new process names are admitted without a rate limit"
 require exporter/Sources/barograph-exporter/PowerMetricsCollector.swift 'buffer.count > 16 << 20' "unbounded memory as root"
 
+# The fans' controller also takes commands that change it. barograph knows two, and both read.
+FC=exporter/Sources/barograph-exporter/FanCollector.swift
+require exporter/Sources/Fans/Fans.swift 'package enum Command: UInt8 { case value = 5, info = 9 }' "barograph can change the fans, as root"
+require $FC 'SMC.Command(rawValue: question[SMC.At.command]) != nil else { return nil }' "barograph can change the fans, as root"
+for f in exporter/Sources/*/*.swift; do
+  [[ "$f" == "$FC" ]] || forbid "$f" 'IOConnectCall|IOServiceOpen' "a driver is called without the check that it only reads"
+done
+[[ "$(grep -o 'IOConnectCall' "$FC" | wc -l)" -eq 1 ]] || bad "$FC: more than one call to the driver, so one can skip the check that it only reads"
+
 # --- Menu bar view (barograph-menubar) ----------------------------------------------
 # The menu bar view: a client of this Mac's VictoriaMetrics that can only query.
 MB=exporter/Sources/barograph-menubar MI=exporter/Sources/MetricItems

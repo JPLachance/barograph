@@ -91,6 +91,10 @@ Your Mac gives only the values that its hardware has.
 | `barograph_battery_cycle_count` | Charge cycles |
 | `barograph_battery_temperature_celsius` | Battery temperature |
 | `barograph_thermal_state` | 0 nominal, 1 fair, 2 serious, 3 critical |
+| `barograph_fan_count` | Fans in the Mac. 0 if it has none. Nothing if barograph cannot read them. |
+| `barograph_fan_speed_rpm` | Speed of a fan, in turns per minute. 0 if it stopped. Label: `fan`, a number. |
+| `barograph_fan_min_rpm` | Slowest speed that the Mac gives for this fan. Label: `fan`. |
+| `barograph_fan_max_rpm` | Fastest speed that the Mac gives for this fan. Label: `fan`. |
 
 ## With the root exporter only
 
