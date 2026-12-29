@@ -55,6 +55,8 @@ after a process stops; this way, two processes with the same number do not becom
   measurements. Their use still counts in the totals.
 - **`powermetrics`**, Apple's power tool, gives different values on each chip and macOS version.
   barograph records what your Mac gives. An Intel Mac has no Neural Engine values.
+- **Fan speed** comes from a part of macOS that Apple does not document. An update can stop it: then
+  barograph records no speed.
 - **Names can differ** a little with and without the root exporter, because macOS sometimes
   shortens them.
 - **Tested on macOS 27 with Apple Silicon.** It is made for macOS 13 and later, but older

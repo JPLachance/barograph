@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds and tests the Swift code that does not need macOS (BarographCore, MetricItems
-# and barograph-usage) in Swift's official Linux container. CI runs it, and it needs no
+# Builds and tests the Swift code that does not need macOS (BarographCore, MetricItems,
+# Fans and barograph-usage) in Swift's official Linux container. CI runs it, and it needs no
 # Mac. The exporter and the menu bar view are still built and tested on macOS only.
 # Needs Docker. Your files are read-only to it, and the tests get no network.
 #

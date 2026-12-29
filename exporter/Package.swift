@@ -14,6 +14,9 @@ var targets: [Target] = [
     ),
     // Which metrics to show and what they read, without any interface.
     .target(name: "MetricItems", dependencies: ["BarographCore"], path: "Sources/MetricItems"),
+    // What to ask the controller of the fans, and what its answers mean, without the connection to it.
+    .target(name: "Fans", path: "Sources/Fans"),
+    .testTarget(name: "FansTests", dependencies: ["Fans"], path: "Tests/FansTests"),
     .testTarget(
         name: "barograph-usageTests",
         dependencies: ["barograph-usage", "BarographCore"],
@@ -31,7 +34,7 @@ var targets: [Target] = [
 targets += [
     .executableTarget(
         name: "barograph-exporter",
-        dependencies: ["BarographCore"],
+        dependencies: ["BarographCore", "Fans"],
         path: "Sources/barograph-exporter",
         linkerSettings: [.linkedFramework("IOKit")]
     ),
@@ -57,7 +60,7 @@ targets += [
     ),
     .testTarget(
         name: "barograph-exporterTests",
-        dependencies: ["barograph-exporter", "BarographCore"],
+        dependencies: ["barograph-exporter", "BarographCore", "Fans"],
         path: "Tests/barograph-exporterTests"
     ),
 ]

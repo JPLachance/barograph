@@ -7,7 +7,7 @@ goes, and who can see it.
 
 - The **name** of each process, its app and its account, with its use of CPU, memory, disk and
   energy.
-- The state of the Mac: memory, disks, network traffic in total, battery and heat.
+- The state of the Mac: memory, disks, network traffic in total, battery, heat and fans.
 - If you turn it on, [Claude Code usage](../use/claude-code.md#what-is-recorded): numbers and
   names only.
 

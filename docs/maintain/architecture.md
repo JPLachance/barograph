@@ -8,6 +8,7 @@ works](../explain/how-it-works.md) first: it shows the parts and how data moves 
 | To change… | Look in |
 |---|---|
 | What barograph measures | `exporter/Sources/barograph-exporter/` |
+| What the fans' controller is asked | `exporter/Sources/Fans/`, which is tested without a Mac |
 | Claude Code usage | `exporter/Sources/barograph-usage/` |
 | The menu bar view | `exporter/Sources/barograph-menubar/`, which only draws |
 | What the menu bar can show, and how it reads | `exporter/Sources/MetricItems/`, which is tested without a screen |
@@ -34,6 +35,7 @@ works](../explain/how-it-works.md) first: it shows the parts and how data moves 
 | `KeyAdmission.swift` | Nothing. It limits how many new process names become series. |
 | `SystemCollector.swift` | Memory, swap, memory pressure, thermal state |
 | `IOKitCollector.swift` | Disk, GPU, battery, power |
+| `FanCollector.swift` | Fan speed, from the SMC. It only reads. |
 | `PowerMetricsCollector.swift` | Apple's `powermetrics`, as root only |
 
 ### barograph-usage

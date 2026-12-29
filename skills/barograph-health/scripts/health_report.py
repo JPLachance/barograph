@@ -112,10 +112,18 @@ class VM:
         except Exception:
             return []
 
-    def matrix(self, q, start, step):
+    def samples(self, selector, at):
+        """(time, value) of each raw sample of all its series, in a range that ends at `at`."""
+        try:
+            return [(float(t), float(v)) for s in self._get("/api/v1/query", {"query": selector, "time": at})
+                    for t, v in s["values"]]
+        except Exception:
+            return []
+
+    def matrix(self, q, start, step, end=None):
         try:
             return self._get("/api/v1/query_range",
-                             {"query": q, "start": start, "end": time.time(), "step": step})
+                             {"query": q, "start": start, "end": end or time.time(), "step": step})
         except Exception:
             return []
 
@@ -206,6 +214,22 @@ def sampling_interval(vm, hours, setting):
     return min(found) if found else float(setting or 10)
 
 
+def first_time(vm, metric, value, hours, step):
+    """When `metric` first had `value`, its highest one. tmax_over_time gives the last time, which can be an
+    hour later, and a subquery does not see what occurs between two steps."""
+    now = time.time()
+    start = now - hours * 3600
+    # VictoriaMetrics rounds the period, and can leave out its last two steps: without them, a peak of now is lost.
+    end = now + 2 * 60 * int(step[:-1])
+    for series in vm.matrix("max(max_over_time(%s[%s]))" % (metric, step), start, step, end):
+        for at, highest in series["values"]:
+            if float(highest) >= value:   # it is in this step: read the step's own samples
+                found = [t for t, v in vm.samples("%s[%s]" % (metric, step), at) if v == value and t >= start]
+                if found:
+                    return min(found)
+    return None
+
+
 def unrecorded(vm, first, interval):
     """The clock hours since the first sample with less than half of their samples,
     neighbours joined: the Mac slept or was off, or barograph was stopped."""
@@ -292,6 +316,22 @@ def build(hours):
         "powermetrics_levels_seen": sorted({r[0].get("level") for r in vm.vector(
             "count by (level) (count_over_time(barograph_thermal_pressure[%s]))" % W)} - {None}),
     }
+    # Without a count, the fans could not be read, or an older barograph recorded: say nothing.
+    fans = vm.scalar("max(max_over_time(barograph_fan_count[%s]))" % W)
+    if fans is not None:
+        rep["thermal"]["fans"] = fans
+    fastest = vm.scalar("max(max_over_time(barograph_fan_speed_rpm[%s]))" % W) if fans else None
+    if fastest is not None:
+        at = first_time(vm, "barograph_fan_speed_rpm", fastest, hours, sub)
+        rep["thermal"].update({
+            "fan_rpm_avg": vm.scalar("max(avg_over_time(barograph_fan_speed_rpm[%s]))" % W),
+            "fan_rpm_max": fastest,
+            "fan_fastest_at": time.strftime("%a %d %H:%M", time.localtime(at)) if at else None,
+            # Halfway between the slowest and the fastest speed of the fan.
+            "fan_above_half_time_pct": vm.scalar(
+                "avg_over_time((max((barograph_fan_speed_rpm - barograph_fan_min_rpm) / "
+                "(barograph_fan_max_rpm - barograph_fan_min_rpm)) > bool 0.5)[%s:%s])*100" % (W, sub)),
+        })
     rep["disk"] = {
         "data_volume_used_pct": vm.scalar('max(disk_used_percent{path=~"/System/Volumes/Data|/"})'),
         "data_volume_free_gb": vm.scalar('min(disk_free{path=~"/System/Volumes/Data|/"})/1e9'),

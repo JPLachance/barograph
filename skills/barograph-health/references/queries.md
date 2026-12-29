@@ -28,7 +28,7 @@ copy the netrc file.
   `_count`. Processes beyond the exporter's cap are folded into `app="_other"`.
   Machine metrics include `barograph_memory_pressure` (0 normal, 1 warn,
   2 critical), `barograph_memory_bytes{kind}`, `barograph_swap_used_bytes`,
-  `barograph_thermal_state` (0–3, always present), `barograph_thermal_pressure{level}`
+  `barograph_thermal_state` (0–3, always present), `barograph_fan_speed_rpm{fan}`, `barograph_thermal_pressure{level}`
   (root exporter only), `barograph_battery_*`, `barograph_system_power_watts`,
   `barograph_powermetrics_*` (root exporter only), and `barograph_exporter_collect_seconds`.
 - Telegraf metrics are `<measurement>_<field>`, tagged `db="telegraf"`:

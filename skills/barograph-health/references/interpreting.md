@@ -31,6 +31,10 @@ real files show only in `sudo fs_usage -w -f diskio`; suggest the person run it,
 don't guess. Steady background writes alone aren't a health problem. Apple
 doesn't publish SSD endurance ratings, so don't quote one.
 
+**Fast fans.** Fans follow heat, so look for the cause in the minutes before `fan_fastest_at`. If CPU, GPU
+and power were normal then, say that barograph cannot tell: a warm room, charging or blocked vents
+can do it. `fans` = 0 is a Mac without a fan. No `fans` line means that they could not be read.
+
 **`caffeinate` keeping the Mac awake.** Check its parent (`ps -o ppid= -p <pid>`).
 AI agents often run `caffeinate -i -t 300` during a session, so it may be you.
 

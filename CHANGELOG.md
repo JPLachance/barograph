@@ -18,6 +18,9 @@ change is listed under **Changed**.
   [the guide](docs/use/desktop-widgets.md).
 - `barograph open` can open one dashboard at a range: `barograph open processes 6h`.
 
+- Fan speed: barograph records the speed of each fan, without root. *macOS Overview* has a chart, and
+  the health report says when the fans were the fastest. It never changes their speed.
+
 ### Changed
 
 - New documentation. The README is shorter, and `docs/` has a guide for each task,
