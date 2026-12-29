@@ -10,6 +10,7 @@ finished by the next one. Its log is public: it names a task and one of our own 
 Standard library, Git and OpenSSL only.
 Usage: python3 -I scripts/factory/gate.py             (needs FACTORY_APP_ID, FACTORY_APP_KEY and WORKFLOW_TOKEN)
        python3 -I scripts/factory/gate.py --restart   (needs WORKFLOW_TOKEN: starts the jobs again that never got a Mac)
+       python3 -I scripts/factory/gate.py --later     (needs WORKFLOW_TOKEN: starts the next run)
 """
 import base64
 import importlib.util
@@ -40,6 +41,7 @@ TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn")
 MAX_OPEN = 4
 MAX_ATTEMPTS = 6    # of a job that never got a Mac
 MAX_HOURS = 24      # without a result, a person looks
+MIN_MINUTES = 20    # between two runs, when a run starts the next one
 PAGE = 100
 GOOD = ("success", "neutral", "skipped")
 MARK = re.compile(r"^Factory-Change: ([0-9a-f]{64})$", re.M)
@@ -155,6 +157,18 @@ def restart(workflow):
                     print("%s: failed: %s" % (name, failure))
                     well = False
     return well
+
+
+def later(workflow, now=None):
+    """Starts the next run, unless the newest one is young: that one starts the next, or nothing made this job wait. GitHub makes
+    a missing environment without a wait, and each run would start another at once."""
+    newest = workflow("GET", HERE + "/actions/workflows/factory.yml/runs?branch=main&per_page=1")["workflow_runs"][0]
+    age = (now or datetime.now(timezone.utc)) - datetime.fromisoformat(newest["created_at"].replace("Z", "+00:00"))
+    if age.total_seconds() < MIN_MINUTES * 60:
+        print("the newest run is too young: this one starts nothing")
+        return
+    workflow("POST", HERE + "/actions/workflows/factory.yml/dispatches", {"ref": "main"})
+    print("the next run starts")
 
 
 class Gate:
@@ -338,11 +352,14 @@ class Gate:
 
 
 def main():
-    if sys.argv[1:] not in ([], ["--restart"]):
+    if sys.argv[1:] not in ([], ["--restart"], ["--later"]):
         sys.exit(__doc__[__doc__.index("Usage"):].strip())
     if sys.argv[1:]:
         try:
-            sys.exit(0 if restart(GitHub(os.environ["WORKFLOW_TOKEN"])) else 1)
+            workflow = GitHub(os.environ["WORKFLOW_TOKEN"])
+            if sys.argv[1:] == ["--later"]:
+                sys.exit(later(workflow))
+            sys.exit(0 if restart(workflow) else 1)
         except Failure as failure:
             sys.exit(str(failure))
     needed = {name: os.environ.pop(name, "") for name in ("FACTORY_APP_ID", "FACTORY_APP_KEY", "WORKFLOW_TOKEN")}

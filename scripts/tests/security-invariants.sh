@@ -514,7 +514,7 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=74fbee72628269916cc9d442cc4c1c92495edf8b5adf5889047f5f16c4c629fe
+WF_SHA=504295a7f119d0b7c7c7b15188edee9201c3648da683f41abcb9255e3e778703
 [[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
@@ -574,14 +574,16 @@ FW=.github/workflows/factory.yml
 forbid $FW 'github\.event|github *\[|toJSON|GITHUB_EVENT' "text of others, such as a commit message, reaches the job with the robot's key"
 [[ "$(grep -iE 'secrets' $FW)" == '          FACTORY_APP_KEY: ${{ secrets.FACTORY_APP_KEY }}' ]] || bad "$FW: a secret is used in another way"
 gate_job="$(sed -n '/^  gate:$/,$p' $FW)"
-[[ "$(grep -c 'environment:' $FW)" == 1 && "$gate_job" == *$'\n    environment: factory\n'* && "$gate_job" == *'secrets.FACTORY_APP_KEY'* ]] ||
+[[ "$(grep 'environment:' $FW)" == $'    environment: factory-later\n    environment: factory' && "$gate_job" == *$'\n    environment: factory\n'* && "$gate_job" == *'secrets.FACTORY_APP_KEY'* ]] ||
   bad "$FW: only the gate job, in the environment that only main can use, may hold the robot's key"
 [[ "$(grep -c '^  [a-z][a-z-]*:$' <<<"$gate_job")" == 1 ]] || bad "$FW: the gate job must be the last one, so that it can be checked"
 ! grep -E ':[[:space:]]*["'"'"']?write' <<<"$gate_job" >/dev/null || bad "$FW: the job with the robot's key can also start a stranger's run"
-[[ "$(grep -c "^    if: github.ref == 'refs/heads/main' && vars.FACTORY == 'on'$" $FW)" == 2 ]] || bad "$FW: a job runs from a branch, or cannot be switched off"
+[[ "$(grep -c "^    if: github.ref == 'refs/heads/main' && vars.FACTORY == 'on'$" $FW)" == "$(grep -c '^    runs-on:' $FW)" ]] || bad "$FW: a job runs from a branch, or cannot be switched off"
 FG=scripts/factory/gate.py FP=scripts/factory/proposal.py
 require $FG 'TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn")' "the factory publishes a weakness before its fix"
 require $FG '{"contents": "write", "pull_requests": "write"}' "the robot's token can do more than propose"
+require $FG 'if age.total_seconds() < MIN_MINUTES * 60:' "without its wait, the factory starts itself again and again"
+require $FG 'dispatches", {"ref": "main"})' "the factory starts itself from another branch"
 require $FG 'with HTTPS_ONLY.open(request, timeout=30)' "a redirect carries the token of the factory's robot elsewhere"
 forbid $FG 'urlopen|build_opener|HTTPRedirectHandler' "a redirect carries the token of the factory's robot elsewhere"
 require $FG 'narrow_token(app, MAILBOX, {"contents": "read"})' "the gate can write in the private repository"
