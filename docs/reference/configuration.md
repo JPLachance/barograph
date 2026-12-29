@@ -30,6 +30,12 @@ This restarts barograph and keeps your data. barograph remembers your settings, 
 |---|---|---|
 | `BAROGRAPH_MENUBAR` | `off` | `on` shows [metrics in the menu bar](../use/menu-bar.md) |
 
+## Desktop widgets
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `BAROGRAPH_WIDGETS` | `off` | `on` offers [desktop widgets](../use/desktop-widgets.md). `names` also offers lists of the apps that use the most. Both need `BAROGRAPH_MENUBAR=on` and macOS 14. |
+
 ## Ports
 
 Each port must be from 1025 to 65535, and each one must be different.

@@ -7,6 +7,8 @@ struct Options {
     var itemsFile = ""
     var command = ""
     var interval: Double = 10
+    var widgetsFolder: String?
+    var widgetNames = false
 
     static let usage = """
     barograph-menubar: chosen metrics in the menu bar
@@ -16,6 +18,8 @@ struct Options {
       --port <port>             VictoriaMetrics' port on 127.0.0.1 (default 18428)
       --interval <seconds>      time between two readings (default 10)
       --barograph <path>        the barograph command, to open the dashboards
+      --widgets-folder <path>   keep the desktop widgets' data in this folder
+      --widget-names <yes|no>   offer lists with the names of apps too (default no)
     """
 
     /// The options, or nil when an argument is unknown, invalid or missing.
@@ -27,6 +31,10 @@ struct Options {
             case "--items-file": itemsFile = value
             case "--password-file": passwordFile = value
             case "--barograph": command = value
+            case "--widgets-folder": widgetsFolder = value
+            case "--widget-names":
+                guard ["yes", "no"].contains(value) else { return nil }
+                widgetNames = value == "yes"
             case "--port":
                 guard let port = UInt16(value) else { return nil }
                 self.port = port

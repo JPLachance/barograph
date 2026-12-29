@@ -31,11 +31,16 @@ BAROGRAPH_MARKER=".barograph-folder"
 if [[ -f "$BAROGRAPH_VAR/install.env" ]]; then
   while IFS='=' read -r key value; do
     case "$key" in
-      BAROGRAPH_HOST|BAROGRAPH_VM_PORT|BAROGRAPH_GRAFANA_PORT|BAROGRAPH_RETENTION|BAROGRAPH_INTERVAL|BAROGRAPH_GRAFANA_MODE|BAROGRAPH_GRAFANA_IDLE_MINUTES|BAROGRAPH_MENUBAR|BAROGRAPH_OTLP_PORT|BAROGRAPH_CLAUDE_DIR)
-        [[ -z "${!key:-}" ]] && printf -v "$key" '%s' "$value" ;;
+      BAROGRAPH_HOST|BAROGRAPH_VM_PORT|BAROGRAPH_GRAFANA_PORT|BAROGRAPH_RETENTION|BAROGRAPH_INTERVAL|BAROGRAPH_GRAFANA_MODE|BAROGRAPH_GRAFANA_IDLE_MINUTES|BAROGRAPH_MENUBAR|BAROGRAPH_WIDGETS|BAROGRAPH_OTLP_PORT|BAROGRAPH_CLAUDE_DIR)
+        [[ -z "${!key:-}" ]] || continue
+        printf -v "$key" '%s' "$value"
+        [[ "$key" != BAROGRAPH_WIDGETS ]] || widgets_saved=1 ;;
     esac
   done < "$BAROGRAPH_VAR/install.env"
 fi
+# Turning off the menu bar view also turns off the widgets that an earlier install saved.
+if [[ -n "${widgets_saved:-}" && "${BAROGRAPH_MENUBAR:-off}" == off ]]; then BAROGRAPH_WIDGETS=off; fi
+unset widgets_saved
 
 # Unprivileged ports above 10000, bound to 127.0.0.1 only.
 BAROGRAPH_GRAFANA_PORT="${BAROGRAPH_GRAFANA_PORT:-13000}"
@@ -45,6 +50,7 @@ BAROGRAPH_INTERVAL="${BAROGRAPH_INTERVAL:-10}"
 BAROGRAPH_GRAFANA_MODE="${BAROGRAPH_GRAFANA_MODE:-always}"        # always | on-demand
 BAROGRAPH_GRAFANA_IDLE_MINUTES="${BAROGRAPH_GRAFANA_IDLE_MINUTES:-30}"
 BAROGRAPH_MENUBAR="${BAROGRAPH_MENUBAR:-off}"                       # on | off
+BAROGRAPH_WIDGETS="${BAROGRAPH_WIDGETS:-off}"                       # on | off | names
 # Claude Code usage (barograph claude enable): the port Claude Code sends its
 # OpenTelemetry export to, never an OpenTelemetry collector's own (4317, 4318,
 # 9464), and Claude Code's folder (CLAUDE_CONFIG_DIR moves it).
@@ -75,6 +81,46 @@ command_link() {
     for prefix in /opt/homebrew /usr/local ""; do [[ -n "$prefix" && -L "$prefix/bin/barograph" ]] && break; done
   [[ -n "$prefix" ]] || return 1
   echo "$prefix/bin/barograph"
+}
+
+# The app bundle of the menu bar view, and the desktop widgets inside it.
+MENUBAR_APP="$BAROGRAPH_VAR/bin/barograph.app"
+WIDGET_ID="$LABEL_PREFIX.menubar.widget"
+WIDGETS_DIR="$BAROGRAPH_VAR/widgets"
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+# Deletes the widgets' copy of the history, and a half-written one that a crash left. Only
+# our files: BAROGRAPH_VAR can be a folder that already had a "widgets" of its own.
+remove_snapshot() {
+  rm -f -- "$WIDGETS_DIR"/snapshot.json "$WIDGETS_DIR"/.dat.nosync*
+  rmdir "$WIDGETS_DIR" 2>/dev/null || true
+}
+
+# Makes macOS forget the widgets, then deletes what they leave: the snapshot, and the
+# folder that macOS made for their sandbox. Run it as the user, before deleting the app.
+# Tells macOS about the widgets: it looks for new ones only in the Applications folders.
+# Call it after the app started. macOS ignores the settings of the widgets, and shows
+# none of them, for a build that never announced itself. Once accepted, a build stays so.
+register_widgets() {
+  local _ started=""
+  for _ in $(seq 1 40); do
+    started="$(lsappinfo find "bundleID=${WIDGET_ID%.widget}" 2>/dev/null || true)"
+    [[ -z "$started" ]] || break
+    sleep 0.5
+  done
+  [[ -n "$started" ]] || return 1
+  # Twice: macOS reads the settings when it registers the app, and must know the widgets by then.
+  "$LSREGISTER" -f "$MENUBAR_APP" && pluginkit -a "$MENUBAR_APP/Contents/PlugIns/barograph-widget.appex" &&
+    "$LSREGISTER" -f "$MENUBAR_APP"
+}
+remove_widgets() {
+  local appex="$MENUBAR_APP/Contents/PlugIns/barograph-widget.appex"
+  local container="$HOME/Library/Containers/$WIDGET_ID"
+  if [[ -d "$appex" ]]; then pluginkit -r "$appex" 2>/dev/null || true; fi
+  remove_snapshot
+  if [[ -d "$container" ]]; then
+    rm -rf -- "$container" 2>/dev/null || warn "macOS kept the widgets' empty folder; delete it in Finder: $container"
+  fi
 }
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -134,6 +180,11 @@ validate_settings() {
   case "$BAROGRAPH_MENUBAR" in
     on|off) ;;
     *) die "BAROGRAPH_MENUBAR must be 'on' or 'off' (got '$BAROGRAPH_MENUBAR')" ;;
+  esac
+  case "$BAROGRAPH_WIDGETS" in
+    off) ;;
+    on|names) [[ "$BAROGRAPH_MENUBAR" == on ]] || die "the desktop widgets get their data from the menu bar view: add BAROGRAPH_MENUBAR=on, or set BAROGRAPH_WIDGETS=off" ;;
+    *) die "BAROGRAPH_WIDGETS must be 'on', 'names' or 'off' (got '$BAROGRAPH_WIDGETS')" ;;
   esac
   # One or more labels before .localhost (earlier versions accepted any *.localhost,
   # such as dev.mac.localhost or my_mac.localhost).

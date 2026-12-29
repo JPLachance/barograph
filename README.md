@@ -62,6 +62,7 @@ each time you log in.
 | Know why my Mac was slow, hot or low on battery | [Find the cause](docs/use/find-the-cause.md) |
 | Understand the charts | [Read the dashboards](docs/use/read-dashboards.md) |
 | See live values in the menu bar | [Show metrics in the menu bar](docs/use/menu-bar.md) |
+| See the last hours or days on the desktop | [Show desktop widgets](docs/use/desktop-widgets.md) |
 | See system processes, and CPU and GPU power | [Record every process](docs/use/root-exporter.md) |
 | Know where my Claude Code tokens go | [Record Claude Code usage](docs/use/claude-code.md) |
 | Keep more history, or change another setting | [Configuration](docs/reference/configuration.md) |

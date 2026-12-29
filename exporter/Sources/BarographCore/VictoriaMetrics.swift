@@ -62,6 +62,48 @@ package final class VictoriaMetrics: Sendable {
         }
     }
 
+    /// One series of an answer: the value of each label, and its samples in order of time.
+    package struct Series: Sendable {
+        package let labels: [String: String]
+        package let samples: [(time: Double, value: Double)]
+    }
+
+    /// The finite values of an instant query, with their labels.
+    package func series(_ promql: String) -> Result<[Series], PushError> {
+        ask("/api/v1/query", ["query": promql])
+    }
+
+    /// The finite values of a query at each `step` seconds from `start` to `end`, both
+    /// included. `nocache` keeps VictoriaMetrics from moving these times.
+    package func series(_ promql: String, from start: Int, to end: Int, step: Int) -> Result<[Series], PushError> {
+        ask("/api/v1/query_range", ["query": promql, "start": "\(start)", "end": "\(end)", "step": "\(step)s", "nocache": "1"])
+    }
+
+    private func ask(_ path: String, _ query: [String: String]) -> Result<[Series], PushError> {
+        var parameters = query
+        if let timeout { parameters["timeout"] = "\(timeout)s" }
+        guard let target = endpoint(path, parameters) else { return .failure(PushError("bad URL")) }
+        return exchange(nil, to: target).flatMap { data in
+            guard let series = Self.series(in: data) else { return .failure(PushError("unexpected answer")) }
+            return .success(series)
+        }
+    }
+
+    /// The series in the answer to an instant or a range query, or nil when it is not one.
+    static func series(in answer: Data) -> [Series]? {
+        guard let obj = try? JSONSerialization.jsonObject(with: answer) as? [String: Any],
+              obj["status"] as? String == "success",
+              let result = (obj["data"] as? [String: Any])?["result"] as? [[String: Any]] else { return nil }
+        return result.map { one in
+            let raw = one["values"] as? [[Any]] ?? (one["value"] as? [Any]).map { [$0] } ?? []
+            return Series(labels: one["metric"] as? [String: String] ?? [:], samples: raw.compactMap { sample in
+                guard sample.count == 2, let time = (sample[0] as? NSNumber)?.doubleValue,
+                      let text = sample[1] as? String, let value = Double(text), value.isFinite else { return nil }
+                return (time, value)
+            })
+        }
+    }
+
     /// Another path of the same server.
     func endpoint(_ path: String, _ parameters: [String: String]) -> URL? {
         guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }

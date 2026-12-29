@@ -5,10 +5,11 @@ import MetricItems
 /// The status item and its menu. It holds no settings of its own: the items file is
 /// read again at every refresh, whoever changed it.
 @MainActor
-final class MenuBar: NSObject, NSMenuDelegate {
+final class MenuBar: NSObject, NSMenuDelegate, NSApplicationDelegate {
     private let file: ItemsFile
     private let reader: MetricReader
     private let command: String
+    private let widgets: WidgetFeeder?
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let readingsQueue = DispatchQueue(label: "dev.barograph.menubar.readings")
     private let averagesQueue = DispatchQueue(label: "dev.barograph.menubar.averages")
@@ -24,10 +25,11 @@ final class MenuBar: NSObject, NSMenuDelegate {
     private var averages: [String: Reading] = [:]
     private var averaging = false
 
-    init(file: ItemsFile, reader: MetricReader, command: String) {
+    init(file: ItemsFile, reader: MetricReader, command: String, widgets: WidgetFeeder?) {
         self.file = file
         self.reader = reader
         self.command = command
+        self.widgets = widgets
     }
 
     func start(every interval: TimeInterval) {
@@ -54,7 +56,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
 
     private func refresh() {
         loadItems()
-        let metrics = items.map(\.metric), reader = reader
+        let items = items, metrics = items.map(\.metric), reader = reader
         refreshing += 1
         Task {
             let readings = await onQueue(readingsQueue) { reader.current(metrics) }
@@ -62,6 +64,7 @@ final class MenuBar: NSObject, NSMenuDelegate {
             shown = zip(metrics, readings).map { ($0, $1) }
             drawTitle()
             drawLines()   // the menu may be open
+            widgets?.show(items, readings)
         }
     }
 
@@ -184,6 +187,13 @@ final class MenuBar: NSObject, NSMenuDelegate {
 
     @objc private func openDashboards() {
         attempt { try run(command, "open") }
+    }
+
+    /// A click on a desktop widget. Any program can send a link: only a dashboard and a
+    /// range of ours get through (WidgetLink).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let link = urls.lazy.compactMap(WidgetLink.init).first else { return }
+        attempt { try run(command, "open", link.dashboard.rawValue, link.range.rawValue) }
     }
 
     /// A clean exit: launchd starts the menu bar again at the next login, not now.

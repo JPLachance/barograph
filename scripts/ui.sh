@@ -3,6 +3,7 @@
 # (needed in on-demand mode; harmless in always mode).
 #
 #   scripts/ui.sh           start Grafana if needed and open it in the browser
+#   scripts/ui.sh open <overview|processes|claude> [6h|24h|7d|30d]   open one dashboard
 #   scripts/ui.sh start     start Grafana if needed, don't open the browser
 #   scripts/ui.sh stop      stop Grafana now (recording continues)
 #   scripts/ui.sh status    say whether Grafana is running
@@ -30,6 +31,16 @@ start() {
 
 case "${1:-open}" in
   open)
+    if [[ $# -gt 1 ]]; then
+      case "$2" in
+        overview|processes|claude) ;;
+        *) die "unknown dashboard '$2' (overview, processes or claude)" ;;
+      esac
+      case "${3:-24h}" in
+        6h|24h|7d|30d) url="$url/d/barograph-$2?from=now-${3:-24h}&to=now" ;;
+        *) die "unknown range '$3' (6h, 24h, 7d or 30d)" ;;
+      esac
+    fi
     start
     open "$url"
     ;;

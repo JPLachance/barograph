@@ -12,6 +12,7 @@ home folder.
 |---|---|
 | Swift | `cd exporter && swift build -c release -Xswiftc -warnings-as-errors && swift test` |
 | A shell script | `scripts/tests/common-test.sh`, and `shellcheck -x` on the file |
+| The desktop widgets | The Swift tests, then `scripts/tests/widget-app-test.sh`. To see each widget as a picture, set `BAROGRAPH_RENDER_DIR` to a folder for `swift test --filter Pictures`. |
 | Python | The test with the same name in `scripts/tests/`, and `scripts/tests/python-compat.sh /usr/bin/python3` |
 | Swift, without a Mac | `scripts/tests/linux-swift.sh`. It leaves out the exporter and the menu bar view. |
 | A dashboard | `python3 dashboards/generate.py`, then commit the JSON too |
@@ -27,7 +28,7 @@ Before you push, run everything:
 scripts/tests/local-ci.sh
 ```
 
-It takes about 10 minutes. With `--quick`, it skips the end-to-end test. On Linux with Docker, it runs
+It takes about 35 minutes, most of it for the mutation test. With `--quick`, it skips the end-to-end test. On Linux with Docker, it runs
 all that does not need a Mac.
 
 To see what the exporter measures, without a database:

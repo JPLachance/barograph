@@ -138,6 +138,15 @@ ${as_user[@]+"${as_user[@]}"} env BAROGRAPH_CLAUDE_DIR="$BAROGRAPH_CLAUDE_DIR" "
 # disable` does.
 ${as_user[@]+"${as_user[@]}"} rm -f -- "$USAGE_SOURCE_FILE" "$USAGE_DIR/reader-state.json"
 
+# The widgets' snapshot is a copy of the history: it goes, also when the data stays.
+if [[ $EUID -eq 0 ]]; then
+  sudo -u "$SUDO_USER" env HOME="$HOME" BAROGRAPH_VAR="$BAROGRAPH_VAR" /bin/bash -c 'source "$1"; remove_widgets; rm -rf -- "$MENUBAR_APP"' - "$BAROGRAPH_HOME/scripts/common.sh" ||
+    warn "could not remove the desktop widgets"
+else
+  remove_widgets
+  rm -rf -- "$MENUBAR_APP"
+fi
+
 if link="$(command_link)" && [[ -L "$link" && "$(readlink "$link")" == */scripts/barograph ]]; then
   rm -f "$link"
 fi

@@ -41,6 +41,20 @@ targets += [
         dependencies: ["BarographCore", "MetricItems"],
         path: "Sources/barograph-menubar"
     ),
+    // The desktop widgets (WidgetKit): what they show, then the extension, which macOS
+    // starts in a sandbox. Xcode gives an extension the same entry point.
+    .target(name: "MetricWidgets", dependencies: ["MetricItems"], path: "Sources/MetricWidgets"),
+    .executableTarget(
+        name: "barograph-widget",
+        dependencies: ["MetricWidgets"],
+        path: "Sources/barograph-widget",
+        linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]
+    ),
+    .testTarget(
+        name: "MetricWidgetsTests",
+        dependencies: ["MetricItems", "MetricWidgets"],
+        path: "Tests/MetricWidgetsTests"
+    ),
     .testTarget(
         name: "barograph-exporterTests",
         dependencies: ["barograph-exporter", "BarographCore"],

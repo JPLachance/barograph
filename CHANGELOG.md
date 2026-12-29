@@ -13,6 +13,10 @@ change is listed under **Changed**.
 - A menu bar view: `BAROGRAPH_MENUBAR=on barograph install` shows the metrics you pick,
   built-in or any PromQL query of your own, in the menu bar. Its menu adds each one's
   24-hour average and opens the dashboards. See [the guide](docs/use/menu-bar.md).
+- Desktop widgets, on macOS 14 and later: `BAROGRAPH_MENUBAR=on BAROGRAPH_WIDGETS=on barograph
+  install` lets you put the last hours or days of any metric in your menu bar on the desktop. See
+  [the guide](docs/use/desktop-widgets.md).
+- `barograph open` can open one dashboard at a range: `barograph open processes 6h`.
 
 ### Changed
 

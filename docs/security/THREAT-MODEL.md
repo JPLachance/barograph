@@ -208,6 +208,17 @@ barograph's own code (dependency-free Swift), so Telegraf keeps no listener (T3)
 | B3 | A query from the items file (`menubar.json`) overloads VictoriaMetrics | **limited**: at most 20 items, 2 series an answer, 3 seconds of work for each query, and no new query after 3 seconds of a slow refresh. Whoever can change that file already runs as you |
 | B4 | Someone looking at your screen reads your process or project names | **fixed**: the built-in metrics show numbers only; an item of your own shows the label you give it |
 
+### 10. Desktop widgets (`barograph-widget`, opt-in)
+
+| # | Threat | Now |
+|---|---|---|
+| W1 | The widget leaks the history or the password | **fixed**: macOS runs it in the App Sandbox, with one exception: it may read `widgets/` in the data folder. It cannot open the password's file, write there or connect to anything. `widget-app-test.sh` compares its entitlements with exactly these two |
+| W2 | The snapshot is a copy of part of the history outside VictoriaMetrics | **limited**: one file (folder `0700`, file `0600`), replaced and never appended to, with your menu bar's items only. It exists while the widgets are on, also when none is placed. Turning them off deletes it, and so does an uninstall, also one that keeps the data |
+| W3 | Someone looking at your screen reads the names of your apps | **fixed**: they are in the snapshot only with `BAROGRAPH_WIDGETS=names`, and marked private for a locked screen |
+| W4 | Another program sends the menu bar app a link, as a click on a widget does | **fixed**: a link can only name one of three dashboards and one of four ranges. The app registers no link type, so a web page cannot open one |
+| W5 | The queries for the widgets overload VictoriaMetrics | **limited**: the values are those that the menu bar read. The trends are read every 5 minutes while the widgets are on, or when you change the list, and after a failure 15 seconds later, then less and less often; 60 points a range, 5 rows a list, lists over 24 hours at most, 3 seconds of work a query, and no new query after 60 seconds |
+| W6 | A program running as you replaces the snapshot | **accepted**: it can read and write the history itself. The widget reads at most 1 MiB and shows it as text |
+
 ## Security regression tests
 
 | Layer | What it proves | Where it runs |
@@ -219,6 +230,7 @@ barograph's own code (dependency-free Swift), so Telegraf keeps no listener (T3)
 | `scripts/tests/common-test.sh` | Validation, secrets, `install.env`, `paths.env`, the purge guard, XML escaping, ACL parsing and proxy bypass, with hostile input | CI, `local-ci.sh` |
 | `scripts/tests/claude-tune-test.py`, `claude-tune-apply-test.py` | tune reads without writing, bounded and private; apply writes only its three files, refuses links, running sessions, files git would commit and a changed file, survives a crash at each write, and revert keeps what others changed | CI, `local-ci.sh` |
 | `scripts/tests/claude-settings-test.py` | `barograph claude` never takes the export from another setup (managed settings, MDM, shell, launchd, foreign keys), changes only its six keys, refuses links and broken files | CI, `local-ci.sh` |
+| `scripts/tests/widget-app-test.sh` | The desktop widgets are signed with the sandbox and one readable folder, and nothing else, also with a hostile folder name | CI (macOS), `local-ci.sh` |
 | `scripts/tests/sbom-audit-test.py` | The license gate classifies SPDX expressions (AND/OR/WITH, parentheses, malformed input) conservatively | CI |
 | `exporter/Tests` | Label escaping, push-target and secret-file rules; the OTLP receiver's request checks, decoder (random and mutated input), label allow-list and caps; the session-file reader | CI (Linux: all but the exporter's own tests; macOS: all, on pull requests that change the exporter), `local-ci.sh` |
 | `scripts/tests/e2e-stack.sh` | A real VictoriaMetrics and Grafana, started with the shipped config, resist the attacks (`barograph doctor`); Telegraf writes with its password and logs no deprecation warning; barograph-usage records Claude Code's export with the token and refuses it without | CI (Linux, on every pull request; macOS, with the exporter too, on pull requests that change the exporter, a shell script in `scripts/` or this test), `local-ci.sh` |

@@ -13,6 +13,7 @@ flowchart LR
   usage --> vm
   vm --> grafana["Grafana<br>dashboards"]
   vm --> menubar["barograph-menubar<br>menu bar (optional)"]
+  menubar --> widget["barograph-widget<br>desktop widgets (optional)"]
   vm --> skills["Skills<br>for AI agents"]
 ```
 
@@ -21,6 +22,7 @@ flowchart LR
 | `barograph-exporter` | Measures each process, and the values that only macOS knows | barograph |
 | `barograph-usage` | Records [Claude Code usage](../use/claude-code.md), if you turn it on | barograph |
 | `barograph-menubar` | Shows [metrics in the menu bar](../use/menu-bar.md), if you turn it on | barograph |
+| `barograph-widget` | Shows trends in [desktop widgets](../use/desktop-widgets.md), if you turn them on | barograph |
 | [Telegraf](https://www.influxdata.com/time-series-platform/telegraf/) | Measures CPU, load, network and disk space | InfluxData |
 | [VictoriaMetrics](https://victoriametrics.com) | Stores the values | VictoriaMetrics |
 | [Grafana](https://grafana.com/oss/grafana/) | Draws the dashboards | Grafana Labs |

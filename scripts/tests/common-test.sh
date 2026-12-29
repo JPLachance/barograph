@@ -75,7 +75,48 @@ refuse "BAROGRAPH_VAR with a newline is refused"    settings $'BAROGRAPH_VAR=/tm
 refuse "BAROGRAPH_GRAFANA_MODE=sometimes is refused" settings BAROGRAPH_GRAFANA_MODE=sometimes
 check  "BAROGRAPH_MENUBAR=on is valid"               settings BAROGRAPH_MENUBAR=on
 refuse "BAROGRAPH_MENUBAR=yes is refused"            settings BAROGRAPH_MENUBAR=yes
+check  "BAROGRAPH_WIDGETS=names is valid with the menu bar" settings BAROGRAPH_MENUBAR=on BAROGRAPH_WIDGETS=names
+refuse "BAROGRAPH_WIDGETS=on without the menu bar is refused" settings BAROGRAPH_WIDGETS=on
+refuse "BAROGRAPH_WIDGETS=yes is refused"            settings BAROGRAPH_MENUBAR=on BAROGRAPH_WIDGETS=yes
 refuse "BAROGRAPH_GRAFANA_IDLE_MINUTES=0 is refused" settings BAROGRAPH_GRAFANA_IDLE_MINUTES=0
+
+# remove_widgets deletes the copy of the history and macOS's folder for the widgets, nothing else.
+wv="$tmp/widgets-home/Library/Application Support/barograph" wc="$tmp/widgets-home/Library/Containers"
+mkdir -p "$wv/widgets" "$wv/victoriametrics" "$wc/dev.barograph.menubar.widget/Data" "$wc/com.example.other"
+: > "$wv/widgets/snapshot.json"
+env -i HOME="$tmp/widgets-home" PATH="$PATH" bash -c "set -euo pipefail; source '$scripts/common.sh'; remove_widgets; remove_widgets"
+[[ $? == 0 && ! -e "$wv/widgets" && ! -e "$wc/dev.barograph.menubar.widget" && -d "$wv/victoriametrics" && -d "$wc/com.example.other" ]] ||
+  { echo "  ✘ remove_widgets leaves something of the widgets, or deletes something else"; failures=$((failures + 1)); }
+
+mkdir -p "$wv/widgets"; : > "$wv/widgets/mine.txt"; : > "$wv/widgets/snapshot.json"
+env -i HOME="$tmp/widgets-home" PATH="$PATH" bash -c "source '$scripts/common.sh'; remove_widgets"
+[[ -e "$wv/widgets/mine.txt" && ! -e "$wv/widgets/snapshot.json" ]] ||
+  { echo "  ✘ remove_widgets deletes files that are not barograph's"; failures=$((failures + 1)); }
+# macOS drops the settings of the widgets when it hears of a build before that build started.
+cat > "$tmp/register.sh" <<'EOF'
+source "$1/common.sh"
+polls="$2"; : > "$polls"
+sleep() { :; }
+after="$3"
+lsappinfo() { echo x >> "$polls"; [[ "$(wc -l < "$polls")" -lt "$after" ]] || echo ASN; }
+register() { echo "register after $(wc -l < "$polls" | tr -d ' ')"; }
+pluginkit() { echo widgets; }
+LSREGISTER=register
+register_widgets
+EOF
+register() { env -i HOME="$tmp/widgets-home" PATH="$PATH" bash "$tmp/register.sh" "$scripts" "$tmp/polls" "$1" | tr '\n' ' '; }
+[[ "$(register 3)" == "register after 3 widgets register after 3 " ]] ||
+  { echo "  ✘ register_widgets does not wait until the app started"; failures=$((failures + 1)); }
+[[ -z "$(register 1000)" ]] ||
+  { echo "  ✘ register_widgets registers an app that never started"; failures=$((failures + 1)); }
+awk '/launchctl bootstrap/ {started = 1} /register_widgets/ {found = 1; if (!started) exit 1} /lsregister|pluginkit -a/ {exit 1} END {if (!found) exit 1}' "$scripts/install.sh" ||
+  { echo "  ✘ install.sh registers the widgets before it starts the app"; failures=$((failures + 1)); }
+# Turning off the menu bar view works while an earlier install saved the widgets as on.
+printf 'BAROGRAPH_MENUBAR=on\nBAROGRAPH_WIDGETS=names\n' > "$wv/install.env"
+saved() { env -i HOME="$tmp/widgets-home" PATH="$PATH" "$@" bash -c "source '$scripts/common.sh'; validate_settings; echo \$BAROGRAPH_WIDGETS"; }
+[[ "$(saved)" == names && "$(saved BAROGRAPH_MENUBAR=off)" == off ]] ||
+  { echo "  ✘ BAROGRAPH_MENUBAR=off does not turn off the saved widgets"; failures=$((failures + 1)); }
+refuse "widgets asked for without the menu bar are refused" saved BAROGRAPH_MENUBAR=off BAROGRAPH_WIDGETS=on
 
 # install.env is read with an allow-list, never executed.
 mkdir -p "$tmp/home/Library/Application Support/barograph"

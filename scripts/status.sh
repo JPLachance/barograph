@@ -46,6 +46,16 @@ if [[ "$BAROGRAPH_MENUBAR" == on ]]; then
   else bad "menu bar" "${state:-not loaded}; see $BAROGRAPH_LOGS/menubar.log"; fi
 fi
 
+if [[ "$BAROGRAPH_WIDGETS" != off ]]; then
+  if ! grep -qF "$WIDGET_ID" <<<"$(pluginkit -m -p com.apple.widgetkit-extension 2>/dev/null)"; then
+    bad "widgets" "macOS does not know them; run: barograph install"
+  elif [[ -f "$WIDGETS_DIR/snapshot.json" ]]; then
+    age=$(( ($(date +%s) - $(stat -f %m "$WIDGETS_DIR/snapshot.json")) / 60 ))
+    if (( age < 5 )); then ok "widgets" "last data $age min ago"
+    else bad "widgets" "old data ($age min); is the menu bar view running? See $BAROGRAPH_LOGS/menubar.log"; fi
+  else ok "widgets" "no data yet; the menu bar view writes it when it starts"; fi
+fi
+
 built="$BAROGRAPH_HOME/exporter/.build/release/barograph-exporter"
 if [[ -f "$ROOT_EXPORTER_PLIST" && -f "$built" ]] && ! cmp -s "$built" "$ROOT_EXPORTER_BIN"; then
   bad "exporter" "root daemon runs an older build; update it: sudo $BAROGRAPH_HOME/scripts/install-root-exporter.sh"

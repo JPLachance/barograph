@@ -67,4 +67,5 @@ numbers. An item of your own also shows its label.
 BAROGRAPH_MENUBAR=off barograph install
 ```
 
-Your `menubar.json` stays, for the next time.
+This also turns off the [desktop widgets](desktop-widgets.md). Your `menubar.json` stays, for the next
+time.

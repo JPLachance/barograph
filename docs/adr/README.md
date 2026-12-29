@@ -15,6 +15,7 @@ options, the choice and what follows from it. Read one before you change what it
 | 8 | [Show what each Claude request carries](0008-show-what-each-claude-request-carries.md) | Accepted | 2026-12-20 |
 | 9 | [Import past sessions once](0009-import-past-sessions-once.md) | Accepted | 2026-12-20 |
 | 10 | [Calculate advice with programs](0010-calculate-advice-with-programs.md) | Accepted | 2026-12-22 |
+| 11 | [Build the widgets on the user's Mac](0011-build-the-widgets-on-the-users-mac.md) | Accepted | 2026-12-28 |
 
 - **Accepted:** we follow it.
 - **Proposed:** we have not decided.
