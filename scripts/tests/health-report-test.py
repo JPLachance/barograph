@@ -108,9 +108,11 @@ class FanVM:
     def step(self, end, seconds):
         return [(t, v) for t, v in self.recorded if end - seconds < t <= end]
 
-    def matrix(self, query, start, step):
+    def matrix(self, query, start, step, end=None):
+        """Rounds the start down to a step, and keeps the number of steps: the last ones can be missing."""
         seconds = int(step[:-1]) * 60
-        ends = range(int(start) // seconds * seconds, int(time.time()) + seconds, seconds)
+        first, steps = int(start) // seconds * seconds, int(((end or time.time()) - start) // seconds)
+        ends = range(first, first + steps * seconds + 1, seconds)
         return [{"metric": {}, "values": [[end, str(max(v for _, v in self.step(end, seconds)))]
                                           for end in ends if self.step(end, seconds)]}]
 
@@ -143,6 +145,12 @@ class Fans(unittest.TestCase):
         peak = (int(time.time()) - 120 * HOUR) // 360 * 360 + 90
         later = peak + 96 * HOUR
         self.assertEqual(self.first_time((peak, 5300.0), (peak + 60, 0.0), *((later + 10 * i, 4000.0) for i in range(360))), peak)
+
+    def test_a_peak_of_now_is_found(self):
+        now = int(time.time())
+        for hours, step in ((24, "1m"), (168, "6m"), (720, "28m")):
+            with self.subTest(hours=hours):
+                self.assertEqual(hr.first_time(FanVM((now - 600, 1500.0), (now, 5300.0)), "barograph_fan_speed_rpm", 5300.0, hours, step), now)
 
     def test_a_peak_before_the_period_does_not_count(self):
         start = int(time.time()) - 24 * HOUR

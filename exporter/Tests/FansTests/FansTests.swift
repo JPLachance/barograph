@@ -53,7 +53,7 @@ private func flt(_ v: Float) -> (String, [UInt8]) {
         refused.refuses = true
         #expect(readFans(refused.ask) == nil)
         #expect(readFans(FakeSMC([:]).ask) == nil)                             // it knows no key at all
-        #expect(readFans(FakeSMC(["FNum": ("ui8 ", [200])]).ask) == nil)       // not a number of fans
+        for wrong in [("ui8 ", [200]), flt(-1), flt(.nan)] { #expect(readFans(FakeSMC(["FNum": wrong]).ask) == nil) }
         #expect(readFans(FakeSMC(["FNum": ("what", [2])]).ask) == nil)
         #expect(readFans({ _ in [1, 2, 3] }) == nil)
     }

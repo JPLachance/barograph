@@ -120,10 +120,10 @@ class VM:
         except Exception:
             return []
 
-    def matrix(self, q, start, step):
+    def matrix(self, q, start, step, end=None):
         try:
             return self._get("/api/v1/query_range",
-                             {"query": q, "start": start, "end": time.time(), "step": step})
+                             {"query": q, "start": start, "end": end or time.time(), "step": step})
         except Exception:
             return []
 
@@ -217,11 +217,14 @@ def sampling_interval(vm, hours, setting):
 def first_time(vm, metric, value, hours, step):
     """When `metric` first had `value`, its highest one. tmax_over_time gives the last time, which can be an
     hour later, and a subquery does not see what occurs between two steps."""
-    start = time.time() - hours * 3600
-    for series in vm.matrix("max(max_over_time(%s[%s]))" % (metric, step), start, step):
-        for end, highest in series["values"]:
+    now = time.time()
+    start = now - hours * 3600
+    # VictoriaMetrics rounds the period, and can leave out its last two steps: without them, a peak of now is lost.
+    end = now + 2 * 60 * int(step[:-1])
+    for series in vm.matrix("max(max_over_time(%s[%s]))" % (metric, step), start, step, end):
+        for at, highest in series["values"]:
             if float(highest) >= value:   # it is in this step: read the step's own samples
-                found = [t for t, v in vm.samples("%s[%s]" % (metric, step), end) if v == value and t >= start]
+                found = [t for t, v in vm.samples("%s[%s]" % (metric, step), at) if v == value and t >= start]
                 if found:
                     return min(found)
     return None

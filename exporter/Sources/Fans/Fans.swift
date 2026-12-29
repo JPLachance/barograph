@@ -79,7 +79,7 @@ package func readFans(_ ask: ([UInt8]) -> [UInt8]?) -> [Fan]? {
         count = 0
     case .failed: return nil
     }
-    guard count <= maxFans else { return nil }
+    guard (0...maxFans).contains(count) else { return nil }
 
     func speed(_ key: String) -> Double? {
         guard case .number(let rpm) = SMC.read(key, ask), (0...maxRPM).contains(rpm) else { return nil }
