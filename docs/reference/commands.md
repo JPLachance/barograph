@@ -4,7 +4,7 @@
 
 | Command | What it does |
 |---|---|
-| `barograph` | Opens the dashboards. Starts Grafana first if it is stopped. `barograph open` does the same. |
+| `barograph` | Opens the dashboards. Starts Grafana first if it is stopped. `barograph open` does the same. To open one dashboard, add `overview`, `processes` or `claude`, then a range if you want: `6h`, `24h` (the default), `7d` or `30d`. |
 | `barograph start` | Starts Grafana but does not open the browser |
 | `barograph stop` | Stops Grafana. Works only in [on-demand mode](../use/small-mac.md). Recording continues. |
 | `barograph status` | Shows if each service runs and when data last arrived |

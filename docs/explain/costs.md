@@ -24,6 +24,14 @@ holds up to one month more than the 30 days that you keep. Plan for 2 to 4 GB.
 **On a MacBook Air**, expect barograph to use 1 to 3% of the battery in light use. This is an
 estimate.
 
+**[Desktop widgets](../use/desktop-widgets.md)** are off by default. They change with the menu bar, so macOS
+draws them again up to once every 10 seconds while the display is on. On one Mac with six widget settings, three
+of them on the desktop, the widgets used 1.2% of one core. macOS's own `chronod` and `NotificationCenter` used 1.9%
+together, which includes all other widgets. While the display is off, nothing is drawn.
+
+The trends are read every 5 minutes. With 30 days of made-up data, all built-in metrics and three top lists,
+this took 0.15 seconds, and about half a second of the database's CPU time.
+
 **The [menu bar view](../use/menu-bar.md)** is off by default. With two metrics, it adds about 0.3%
 of one core, 14 MB of memory and less than one wakeup per second.
 

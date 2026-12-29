@@ -12,6 +12,8 @@ works](../explain/how-it-works.md) first: it shows the parts and how data moves 
 | Claude Code usage | `exporter/Sources/barograph-usage/` |
 | The menu bar view | `exporter/Sources/barograph-menubar/`, which only draws |
 | What the menu bar can show, and how it reads | `exporter/Sources/MetricItems/`, which is tested without a screen |
+| The desktop widgets | `exporter/Sources/MetricWidgets/`. If you change `Intent.swift`, also change `config/widget/Metadata.appintents`. |
+| The app bundle, and what the widgets' sandbox allows | `scripts/build-app.sh` |
 | The connection to the database | `exporter/Sources/BarographCore/`, which all our programs use |
 | What Telegraf measures | `config/telegraf.conf` |
 | Grafana's settings | `config/grafana/` |

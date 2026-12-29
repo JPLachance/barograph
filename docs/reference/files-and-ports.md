@@ -31,7 +31,9 @@ them run as you, except the root exporter.
 | … `/secrets` | The passwords that barograph created |
 | … `/usage` and `/tune` | The state of Claude Code usage and of its changes |
 | … `/menubar.json` | The metrics in your menu bar, after you change them |
+| … `/widgets/snapshot.json` | What your [desktop widgets](../use/desktop-widgets.md) show. It exists while they are turned on, also when none is on the desktop |
 | … `/bin` | The programs that barograph built |
+| `~/Library/Containers/dev.barograph.menubar.widget` | A folder that macOS makes for the desktop widgets |
 | `~/Library/Logs/barograph` | The logs |
 | `~/Library/LaunchAgents/dev.barograph.*.plist` | The services |
 | `~/.config/barograph/paths.env` | Where the data and log folders are |

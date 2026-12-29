@@ -41,8 +41,8 @@ pull request.
 
 ## 4. Use a Mac
 
-Linux cannot run `barograph-exporter`, the menu bar view or the installation, and its `stat`, `sed` and `ls` are not
-macOS's.
+Linux cannot run `barograph-exporter`, the menu bar view, the desktop widgets or the installation, and its `stat`, `sed`
+and `ls` are not macOS's.
 For these, run `scripts/tests/local-ci.sh` on a Mac, from a separate copy of the branch. It uses
 its own ports and a temporary home folder. Never run `barograph install` for a test: it restarts
 the user's barograph.

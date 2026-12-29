@@ -3,7 +3,8 @@
 #   VictoriaMetrics (storage), Telegraf (system metrics),
 #   barograph-exporter (macOS + per-process metrics), Grafana (UI), and
 #   barograph-usage (Claude Code usage, off until `barograph claude enable`), and
-#   barograph-menubar (metrics in the menu bar, off until BAROGRAPH_MENUBAR=on).
+#   barograph-menubar (metrics in the menu bar, off until BAROGRAPH_MENUBAR=on; it
+#   also feeds the desktop widgets, off until BAROGRAPH_WIDGETS=on).
 # Safe to re-run: it rebuilds, rewrites the agents and restarts them.
 set -euo pipefail
 # shellcheck source=common.sh
@@ -14,6 +15,10 @@ command -v brew >/dev/null || die "Homebrew is required: https://brew.sh"
 command -v swift >/dev/null || die "Swift is required: run 'xcode-select --install'."
 [[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
 validate_settings
+if [[ "$BAROGRAPH_WIDGETS" != off ]] && (( $(sw_vers -productVersion | cut -d. -f1) < 14 )); then
+  warn "the desktop widgets need macOS 14 or later; they are left out"
+  BAROGRAPH_WIDGETS=off
+fi
 
 BREW="$(brew --prefix)"
 
@@ -63,6 +68,7 @@ BAROGRAPH_INTERVAL=$BAROGRAPH_INTERVAL
 BAROGRAPH_GRAFANA_MODE=$BAROGRAPH_GRAFANA_MODE
 BAROGRAPH_GRAFANA_IDLE_MINUTES=$BAROGRAPH_GRAFANA_IDLE_MINUTES
 BAROGRAPH_MENUBAR=$BAROGRAPH_MENUBAR
+BAROGRAPH_WIDGETS=$BAROGRAPH_WIDGETS
 BAROGRAPH_OTLP_PORT=$BAROGRAPH_OTLP_PORT
 BAROGRAPH_CLAUDE_DIR=$BAROGRAPH_CLAUDE_DIR
 EOF
@@ -234,15 +240,23 @@ esac
 
 # The menu bar view: an app bundle, so that macOS can name it in System Settings >
 # Menu Bar. Built and signed on this Mac, like the other programs.
-menubar_app="$BAROGRAPH_VAR/bin/barograph.app"
+menubar_app="$MENUBAR_APP"
 launchctl bootout "gui/$(id -u)/$LABEL_PREFIX.menubar" 2>/dev/null || true
+# Always: the last snapshot can hold names of apps that you no longer want in it.
+if [[ "$BAROGRAPH_WIDGETS" == off ]]; then remove_widgets; else remove_snapshot; fi
+# A widget process of the version before would go on with its old code.
+pkill -x -U "$(id -u)" barograph-widget 2>/dev/null || true
 rm -rf "$menubar_app"
 if [[ "$BAROGRAPH_MENUBAR" == on ]]; then
-  mkdir -p "$menubar_app/Contents/MacOS"
-  install -m 0600 "$BAROGRAPH_HOME/config/menubar/Info.plist" "$menubar_app/Contents/Info.plist"
-  install -m 0700 "$BAROGRAPH_HOME/exporter/.build/release/barograph-menubar" "$menubar_app/Contents/MacOS/barograph-menubar"
-  problem="$(codesign --force --sign - "$menubar_app" 2>&1)" ||
-    { warn "the menu bar view is left out, it could not be signed: $problem"; rm -rf "$menubar_app"; }
+  problem="$(BAROGRAPH_WIDGETS="$BAROGRAPH_WIDGETS" "$BAROGRAPH_HOME/scripts/build-app.sh" "$menubar_app" 2>&1)" ||
+    { warn "the menu bar view is left out, it could not be built: $problem"; remove_widgets; rm -rf "$menubar_app"; }
+fi
+widgets_line="off  (turn them on: BAROGRAPH_MENUBAR=on BAROGRAPH_WIDGETS=on barograph install)"
+WIDGET_ARGS=()
+if [[ -d "$menubar_app/Contents/PlugIns" ]]; then
+  widgets_line="on  (right-click the desktop > Edit Widgets, then search for barograph)"
+  WIDGET_ARGS=(--widgets-folder "$WIDGETS_DIR")
+  [[ "$BAROGRAPH_WIDGETS" != names ]] || WIDGET_ARGS+=(--widget-names yes)
 fi
 menubar_line="off  (turn it on: BAROGRAPH_MENUBAR=on barograph install)"
 if [[ -d "$menubar_app" ]]; then
@@ -254,7 +268,7 @@ if [[ -d "$menubar_app" ]]; then
     --password-file "$VM_PASSWORD_FILE" \
     --port "$BAROGRAPH_VM_PORT" \
     --interval "$BAROGRAPH_INTERVAL" \
-    --barograph "$BAROGRAPH_HOME/scripts/barograph"
+    --barograph "$BAROGRAPH_HOME/scripts/barograph" ${WIDGET_ARGS[@]+"${WIDGET_ARGS[@]}"}
   SERVICES+=(menubar)
 else
   rm -f "$AGENTS_DIR/$LABEL_PREFIX.menubar.plist"
@@ -308,6 +322,10 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
+if [[ -d "$menubar_app/Contents/PlugIns" ]] && ! register_widgets; then
+  warn "macOS did not accept the desktop widgets: check that barograph is in the menu bar, then install again"
+fi
+
 if $claude_import; then
   say "Importing past Claude Code sessions (once)"
   "$BAROGRAPH_HOME/scripts/claude.sh" import || warn "past sessions were not imported; try again with: barograph claude import"
@@ -343,6 +361,7 @@ Data:             $BAROGRAPH_VAR  (retention $BAROGRAPH_RETENTION)
 Logs:             $BAROGRAPH_LOGS
 Claude Code:      $claude_line
 Menu bar:         $menubar_line
+Desktop widgets:  $widgets_line
 
 EOF
 if [[ ! -f "$ROOT_EXPORTER_PLIST" ]]; then

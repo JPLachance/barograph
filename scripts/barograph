@@ -4,6 +4,7 @@
 #
 #   barograph                 open the dashboards (starts Grafana if needed)
 #   barograph open|start|stop open / start / stop Grafana (see ui.sh)
+#   barograph open <overview|processes|claude> [6h|24h|7d|30d]   open one dashboard
 #   barograph status          services and data health
 #   barograph logs            open the log directory
 #   barograph install [...]   re-run the installer (e.g. after changing a setting)
@@ -42,6 +43,6 @@ case "$cmd" in
     open "$BAROGRAPH_LOGS" ;;
   install)         exec "$dir/install.sh" "$@" ;;
   uninstall)       exec "$dir/uninstall.sh" "$@" ;;
-  -h|--help|help)  sed -n '2,12s/^# \{0,1\}//p' "$self" ;;
+  -h|--help|help)  sed -n '2,13s/^# \{0,1\}//p' "$self" ;;
   *) echo "barograph: unknown command '$cmd' (try: barograph help)" >&2; exit 2 ;;
 esac

@@ -409,6 +409,31 @@ require $MI/MetricReader.swift 'query("limitk(2, (' "a query's answer can hold e
 require $MI/MetricReader.swift 'patience: TimeInterval = 3' "a slow VictoriaMetrics is asked without end"
 require $MB/main.swift 'timeout: 3)' "a slow VictoriaMetrics is asked without end"
 
+# --- Desktop widgets (barograph-widget) ---------------------------------------------
+# The sandbox is the measure: macOS enforces it, whatever the widget's code does.
+A=scripts/build-app.sh MW=exporter/Sources/MetricWidgets
+require $A '<key>com.apple.security.app-sandbox</key><true/>' "the widgets run without a sandbox"
+require $A '<array><string>$(xml_escape "$folder/")</string></array>' "the widgets can read more than their own folder"
+require $A 'files.absolute-path.read-only</key>' "the widgets can change files"
+forbid $A 'com\.apple\.security\.(network|get-task-allow|cs\.|files\.)|read-write' "the widgets can reach the network, or more files"
+require $A 'chmod 700 "$WIDGETS_DIR"' "other accounts can read the copy of the history"
+require $MB/main.swift 'umask(0o077)' "other accounts can read the copy of the history"
+for f in "$MW"/*.swift exporter/Sources/barograph-widget/*.swift; do
+  forbid "$f" 'import BarographCore|URLSession|NWConnection|readSecretFile|Process\(|FileHandle\(forWriting' "the widgets can do more than read the snapshot"
+done
+require $MW/Views.swift 'Text(row.name).lineLimit(1).privacySensitive()' "names of apps show on a locked screen"
+require $MB/Options.swift 'var widgetNames = false' "names of apps are copied out of the database without a yes"
+require $MI/SnapshotBuilder.swift 'let lists = names ? TopList.allCases : []' "names of apps are copied out of the database without a yes"
+require $MI/WidgetSnapshot.swift 'data.count <= maxBytes else' "a planted snapshot fills the widgets' memory"
+require $MI/SnapshotBuilder.swift 'patience: TimeInterval = 60' "a slow VictoriaMetrics is asked without end"
+require $MI/WidgetLink.swift 'let dashboard = Dashboard(rawValue: host)' "a link from another program passes any argument to barograph"
+require $MI/WidgetLink.swift 'let range = WidgetRange(rawValue: url.lastPathComponent)' "a link from another program passes any argument to barograph"
+forbid config/menubar/Info.plist 'CFBundleURLTypes' "a web page can send links to the menu bar app"
+require scripts/uninstall.sh '  remove_widgets' "the copy of the history stays after an uninstall"
+require scripts/common.sh 'rm -f -- "$WIDGETS_DIR"/snapshot.json' "the copy of the history stays after an uninstall"
+forbid scripts/common.sh 'rm -r[a-z]* .*WIDGETS_DIR' "a folder of yours is deleted, if BAROGRAPH_VAR points at one that you already had"
+require $I 'else remove_snapshot; fi' "names of apps stay on the disk after BAROGRAPH_WIDGETS=names is turned off"
+
 # --- Claude Code usage (barograph-usage, barograph claude) --------------------------
 # A listener that web pages, other programs and Claude Code's own settings can
 # reach: see THREAT-MODEL.md section 8.
