@@ -605,8 +605,8 @@ def recorded_file(c, claude_dir, home):
     return path
 
 
-def revert(claude_dir, var, which, yes, say=print, keep=None, home=None):
-    home = home or os.path.expanduser("~")
+def revert(claude_dir, var, which, yes, say=print, keep=None):
+    home = os.path.expanduser("~")
     refused = 0
     with Record(var, yes) as rec:
         changes = [c for c in rec.data["changes"] if c.get("reverted") is None and (which is None or c.get("id") == which)]

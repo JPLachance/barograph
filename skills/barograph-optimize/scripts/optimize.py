@@ -341,7 +341,7 @@ def to_markdown(r):
         out.append("Also in this session's environment, from your shell or this project: %s. Where they are set, they win over "
                    "the settings and commands below." % ", ".join("%s=%s" % kv for kv in r["session_env"].items()))
 
-    def section(title, rows, money=None):
+    def section(title, rows):
         if not rows:
             return
         out.extend(["", "## " + title])

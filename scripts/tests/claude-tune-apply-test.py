@@ -221,8 +221,8 @@ class Apply(unittest.TestCase):
     def test_a_failed_settings_write_takes_the_change_out_of_the_record(self):
         real = cs.load_object
 
-        def concurrent(path, must_exist=False):
-            data = real(path, must_exist)
+        def concurrent(path):
+            data = real(path)
             if path.endswith("settings.local.json"):
                 self.e.put(path, {"model": "theirs"})   # Claude Code writes while apply checks
             return data
