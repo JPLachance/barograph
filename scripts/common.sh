@@ -96,8 +96,6 @@ remove_snapshot() {
   rmdir "$WIDGETS_DIR" 2>/dev/null || true
 }
 
-# Makes macOS forget the widgets, then deletes what they leave: the snapshot, and the
-# folder that macOS made for their sandbox. Run it as the user, before deleting the app.
 # Tells macOS about the widgets: it looks for new ones only in the Applications folders.
 # Call it after the app started. macOS ignores the settings of the widgets, and shows
 # none of them, for a build that never announced itself. Once accepted, a build stays so.
@@ -113,6 +111,9 @@ register_widgets() {
   "$LSREGISTER" -f "$MENUBAR_APP" && pluginkit -a "$MENUBAR_APP/Contents/PlugIns/barograph-widget.appex" &&
     "$LSREGISTER" -f "$MENUBAR_APP"
 }
+
+# Makes macOS forget the widgets, then deletes what they leave: the snapshot, and the
+# folder that macOS made for their sandbox. Run it as the user, before deleting the app.
 remove_widgets() {
   local appex="$MENUBAR_APP/Contents/PlugIns/barograph-widget.appex"
   local container="$HOME/Library/Containers/$WIDGET_ID"

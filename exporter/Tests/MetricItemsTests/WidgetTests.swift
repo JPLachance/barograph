@@ -81,12 +81,14 @@ private let load = Item.custom(Metric(label: "Load", query: "system_load1 # mine
     }
 
     @Test func aSlowTrendLeavesNoTimeForItsAverage() {
-        nonisolated(unsafe) var asked: [String] = []
-        let builder = SnapshotBuilder(reader: MetricReader { _ in .success([1]) }, lookback: 60, patience: 0.05,
-                                      query: { asked.append($0); return .success([self.series([(1, 6)])]) },
-                                      rangeQuery: { _, _, _, _ in Thread.sleep(forTimeInterval: 0.1); return .success([]) })
+        nonisolated(unsafe) var asked = 0, trends = 0
+        // A second of patience: a busy computer must not use it up before the first trend.
+        let builder = SnapshotBuilder(reader: MetricReader { _ in .success([1]) }, lookback: 60, patience: 1,
+                                      query: { _ in asked += 1; return .success([self.series([(1, 6)])]) },
+                                      rangeQuery: { _, _, _, _ in trends += 1; Thread.sleep(forTimeInterval: 1.1); return .success([]) })
         _ = builder.build([load], names: false, now: now)
-        #expect(asked.count == 1)   // only whether barograph records
+        #expect(trends == 1)
+        #expect(asked == 1)   // only whether barograph records
     }
 
     @Test func aSlowServerIsNotAskedWithoutEnd() {
@@ -140,6 +142,20 @@ private let load = Item.custom(Metric(label: "Load", query: "system_load1 # mine
         #expect(first.with([.value(12.1)], at: now + 60).isNews(after: first))
         #expect(first.with([.value(12.1)], at: now - 5).isNews(after: first))   // the clock went back
         #expect(WidgetSnapshot(written: now + 5, entries: first.entries).isNews(after: first))   // new trends
+    }
+
+    @Test func trendsOfAListThatChangedMeanwhileAreNotShown() throws {
+        let old: [Item] = [.builtIn(.cpu), load], new: [Item] = [load]
+        var feed = WidgetFeed()
+        feed.read(old, [.value(12), .value(1)], at: now)
+        #expect(feed.next() == nil)   // no trends yet
+        feed.read(new, [.value(2)], at: now + 10)   // you remove CPU while its trends are read
+        feed.trended(old, try #require(build(old)))
+        #expect(feed.next() == nil)
+        feed.trended(new, try #require(build(new)))
+        let shown = feed.next()
+        #expect(shown?.entries.map(\.name) == ["Load"] && shown?.entries[0].value == 2 && shown?.written == now + 10)
+        #expect(feed.next() == nil)   // nothing new
     }
 
     @Test func whatIsWrittenIsReadBackAndNothingElseIs() throws {

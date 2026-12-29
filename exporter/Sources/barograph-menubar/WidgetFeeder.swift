@@ -12,13 +12,8 @@ final class WidgetFeeder {
     private let builder: SnapshotBuilder
     private let queue = DispatchQueue(label: "dev.barograph.menubar.widgets", qos: .utility)
     private var schedule = WidgetSchedule()
+    private var feed = WidgetFeed()
     private var busy = false
-    /// The last trends read, and the items that they are of.
-    private var history: (items: [Item], snapshot: WidgetSnapshot)?
-    /// The last readings of the menu bar.
-    private var latest: (items: [Item], readings: [Reading], at: Date)?
-    /// What the widgets show now.
-    private var published: WidgetSnapshot?
 
     init(folder: String, names: Bool, builder: SnapshotBuilder) {
         path = folder + "/snapshot.json"
@@ -29,7 +24,7 @@ final class WidgetFeeder {
     /// Called with each reading that the menu bar shows, so never while the display sleeps.
     /// The widgets get the same values, not a second reading that could differ.
     func show(_ items: [Item], _ readings: [Reading]) {
-        latest = (items, readings, Date())
+        feed.read(items, readings, at: Date())
         if !busy, schedule.isDue(items, now: Date()) {
             busy = true
             Task {
@@ -49,18 +44,13 @@ final class WidgetFeeder {
             schedule.failed(items, now: Date())
             return log("widgets not updated: barograph has no recent measurements")
         }
-        history = (items, snapshot)
+        feed.trended(items, snapshot)
         schedule.wrote(items, now: Date())
         await publish()
     }
 
-    /// The last trends with the last readings, if they are of the same list: it can change while
-    /// the trends are read.
     private func publish() async {
-        guard let history, let latest, history.items == latest.items else { return }
-        let snapshot = history.snapshot.with(latest.readings, at: latest.at)
-        guard snapshot.isNews(after: published) else { return }
-        published = snapshot
+        guard let snapshot = feed.next() else { return }
         let path = path
         let problem: String? = await withCheckedContinuation { answer in
             queue.async {
