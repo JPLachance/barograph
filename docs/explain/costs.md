@@ -10,8 +10,11 @@ dashboard open.
 | **Memory** | 490 MB on average, 600 MB at most | VictoriaMetrics 260 MB, Grafana 190 MB |
 | **Wakeups** | 270 per second | Grafana 180 per second |
 | **Power** | about 50 mW (estimate) | Grafana, about half |
-| **Disk writes** | 25 to 35 KB per second | VictoriaMetrics |
+| **Disk writes** | 55 to 80 KB per second | VictoriaMetrics |
 | **Disk space** | 1.5 to 3 GB for 30 days of data | VictoriaMetrics |
+
+**Disk writes are higher than our target of 36 KB per second.** Two seven-day measurements, one
+day apart in late December 2026, gave 78 and then 56 KB per second.
 
 While a dashboard is open, CPU use can reach 30% of one core for a moment at each refresh.
 
