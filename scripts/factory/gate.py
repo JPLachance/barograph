@@ -37,7 +37,7 @@ OWNER, PUBLIC, MAILBOX = "JPLachance", "barograph", "barograph-upkeep"
 API = "https://api.github.com"
 HERE = "/repos/%s/%s" % (OWNER, PUBLIC)
 # Not "security", whose fix would show the hole to everybody, and not "next", which changes nothing.
-TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn")
+TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn", "build")
 MAX_OPEN = 4
 MAX_ATTEMPTS = 6    # of a job that never got a Mac
 MAX_HOURS = 24      # without a result, a person looks

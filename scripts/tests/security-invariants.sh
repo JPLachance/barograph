@@ -614,7 +614,7 @@ gate_job="$(sed -n '/^  gate:$/,$p' $FW)"
 ! grep -E ':[[:space:]]*["'"'"']?write' <<<"$gate_job" >/dev/null || bad "$FW: the job with the robot's key can also start a stranger's run"
 [[ "$(grep -c "^    if: github.ref == 'refs/heads/main' && vars.FACTORY == 'on'$" $FW)" == "$(grep -c '^    runs-on:' $FW)" ]] || bad "$FW: a job runs from a branch, or cannot be switched off"
 FG=scripts/factory/gate.py FP=scripts/factory/proposal.py
-require $FG 'TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn")' "the factory publishes a weakness before its fix"
+require $FG 'TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn", "build")' "the factory publishes a weakness before its fix"
 require $FG '{"contents": "write", "pull_requests": "write"}' "the robot's token can do more than propose"
 require $FG 'if age.total_seconds() < MIN_MINUTES * 60:' "without its wait, the factory starts itself again and again"
 require $FG 'dispatches", {"ref": "main"})' "the factory starts itself from another branch"

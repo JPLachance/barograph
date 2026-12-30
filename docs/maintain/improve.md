@@ -16,6 +16,7 @@ run uses it.
 
 | Task | How often | What it does |
 |---|---|---|
+| [build](../../.claude/skills/improve/tasks/build.md) | When the maintainer labels an order | Builds what the order asks |
 | [targets](../../.claude/skills/improve/tasks/targets.md) | When the maintainer starts it | Keeps CI fast and barograph light |
 | [bugs](../../.claude/skills/improve/tasks/bugs.md) | Each week | Attacks one part with damaged input |
 | [docs](../../.claude/skills/improve/tasks/docs.md) | Each week | Finds sentences that are no longer true |
@@ -33,6 +34,17 @@ No scheduled task has access to this repository on GitHub: each clones it like a
 that access to read the checks and the reviews, so they have no schedule.
 
 You can also run one by hand. In Claude Code, write: *Use the improve skill to do the bugs task.*
+
+## Order a change
+
+An order is an issue in the private repository `barograph-upkeep`. Strangers cannot write there.
+
+1. Write the issue in three parts: *Result*, *Do not change* and *Proof*. [What each part contains](../../.claude/skills/improve/tasks/build.md).
+2. Add the label `build`. The *build* task starts, and takes one order at a time.
+3. Read its comment on the issue. If it asks a question, answer there, then add the label again.
+4. Review the pull request that the gate opens. After the merge, close the issue.
+
+A small order costs less and is easier to review. Split an order that needs more than 400 lines.
 
 ## How a change becomes a pull request
 

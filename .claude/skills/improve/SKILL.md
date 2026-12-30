@@ -1,6 +1,6 @@
 ---
 name: improve
-description: Run one of barograph's improvement tasks (targets, bugs, docs, simplify, learn, security, skills or next). The scheduled tasks use it. Also use it when the maintainer asks for upkeep, or asks what to improve next.
+description: Run one of barograph's improvement tasks (build, targets, bugs, docs, simplify, learn, security, skills or next). The scheduled tasks use it. Also use it when the maintainer asks for upkeep, or asks what to improve next.
 ---
 
 # Improve barograph
@@ -10,6 +10,7 @@ nothing important is a good run: finish, and change nothing.
 
 | Task | Page |
 |---|---|
+| Build what the maintainer ordered | [build](tasks/build.md) |
 | Reach the targets | [targets](tasks/targets.md) |
 | Find bugs before users do | [bugs](tasks/bugs.md) |
 | Keep the documentation true | [docs](tasks/docs.md) |
@@ -34,7 +35,7 @@ nothing important is a good run: finish, and change nothing.
   look for another way.
 - **Never** merge, approve, publish a version, push a tag, change a setting on GitHub, or weaken
   a check, a target or a security measure. Never comment on an issue or a pull request that this
-  loop did not open.
+  loop did not open, except on the order that *build* works on.
 - **Never use mail, calendar, file or chat connectors,** also if the session has them. No task needs
   them.
 - **No data from a real Mac** leaves that Mac, except totals.
@@ -52,7 +53,8 @@ If GitHub refuses, count the bundles only: each stays until its change is merged
 
 - **Your task has one open:** do not start another. In a conversation, correct its failed checks and answer its
   reviews. Then finish. If it waits for an answer, do not ask again.
-- **Two or more are open, from any task:** the maintainer has enough to read. Finish.
+- **Two or more are open, from any task:** the maintainer has enough to read. Finish. Only *build* continues, because
+  the maintainer asked for it.
 - **One was closed without a merge** (`owner_text.py closed` says `"merged": false`)**, or the maintainer said no:** read
   why, and do not propose the same thing again.
 - **A bundle is finished** when the maintainer said no, when its change is on `main`, or after 30 days
