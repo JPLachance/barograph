@@ -28,7 +28,8 @@ run uses it.
 
 [The rules for all tasks](../../.claude/skills/improve/SKILL.md) limit what they can do. They never use the maintainer's
 Mac, and they never open a pull request. While [the gate](#how-a-change-becomes-a-pull-request) is off, a conversation that
-the maintainer starts reads the change, tests it on the Mac after a yes, and opens it. If two of their changes wait for the maintainer, the tasks start nothing new.
+the maintainer starts reads the change, tests it on the Mac after a yes, and opens it. If two of their changes wait for the maintainer, the tasks
+start nothing new. A change to a file that judges changes does not count, because only such a conversation can publish it.
 
 No scheduled task has access to this repository on GitHub: each clones it like anybody. *targets* and *learn* need
 that access to read the checks and the reviews, so they have no schedule.
@@ -45,7 +46,7 @@ An order is an issue in the private repository `barograph-upkeep`. Strangers can
 3. Read its comment on the issue. If it asks a question, answer there, then add the label again.
 4. Review the pull request that the gate opens. After the merge, close the issue.
 
-The other tasks write an order too, when they find a second problem. It has no label, so nothing starts: add `build` if
+The other tasks, except *next* and *security*, write an order too, when they find a second problem. It has no label, so nothing starts: add `build` if
 you want it, or close the issue. The prompt of each scheduled task must allow this one issue.
 
 A small order costs less and is easier to review. Split an order that needs more than 400 lines.
