@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Proves that the tests of a change notice what it corrects: they must fail on the old code.
 
-It copies the repository, puts the old code back, keeps the new tests, and runs each Python test that the change
-touches. If all of them still pass, they prove nothing. For the factory's "bugs" task that is an error. For another
+In a copy of the repository, it runs each Python test that the change touches: first with the new code, where the test
+must pass, then with the old code. If no test fails there, they prove nothing. For the factory's "bugs" task that is an error. For another
 change it is only information: a cleanup must pass on both.
 
 Standard library and Git only.
@@ -27,8 +27,7 @@ def changed(root, base):
     return git(root, "diff", "--name-only", "--no-renames", "-z", base, "HEAD").decode().split("\0")[:-1]
 
 
-def old_code_with_new_tests(root, base, paths, folder):
-    git(folder, "clone", "-q", "--no-hardlinks", str(root), ".")
+def put_the_old_code_back(root, base, paths, folder):
     before = set(git(root, "ls-tree", "-r", "-z", "--name-only", base).decode().split("\0"))
     for path in paths:
         if path.startswith(TESTS):
@@ -56,8 +55,13 @@ def prove(root, base, branch):
         return ["proof: no Python code changed, so there is nothing to prove here"], True
     said, proven = [], False
     with tempfile.TemporaryDirectory() as folder:
-        old_code_with_new_tests(root, base, paths, folder)
+        git(folder, "clone", "-q", "--no-hardlinks", str(root), ".")
+        broken = [test for test in tests if fails(folder, test)]
+        put_the_old_code_back(root, base, paths, folder)
         for test in tests:
+            if test in broken:
+                said.append("proof: %s fails on the new code too, so it proves nothing" % test)
+                continue
             noticed = fails(folder, test)
             proven = proven or noticed
             said.append("proof: %s %s on the old code" % (test, "fails" if noticed else "passes"))

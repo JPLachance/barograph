@@ -49,6 +49,10 @@ class Prove(unittest.TestCase):
         self.commit({"scripts/add.py": "add = lambda a, b: a + b\n", "scripts/tests/add-test.py": "pass\n"})
         self.assertEqual((self.well(BUGS), self.well(OTHER), self.well("")), (False, True, True))
 
+    def test_a_test_that_fails_on_both_proves_nothing(self):
+        self.commit({"scripts/add.py": "add = lambda a, b: a + b\n", "scripts/tests/add-test.py": "open('not-in-git')\n"})
+        self.assertFalse(self.well(BUGS))
+
     def test_a_fix_without_a_test_is_stopped(self):
         self.commit({"scripts/add.py": "add = lambda a, b: a + b\n"})
         self.assertFalse(self.well(BUGS))
