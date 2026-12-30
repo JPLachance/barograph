@@ -56,6 +56,8 @@ If GitHub refuses, count the bundles only: each stays until its change is merged
   reviews. Then finish. If it waits for an answer, do not ask again.
 - **Two or more are open, from any task:** the maintainer has enough to read. Finish. Only *build* continues, because
   the maintainer asked for it.
+  Do not count a bundle that the gate refuses, because it would stop every task until the maintainer comes. It changes
+  a file in `JUDGES` (`scripts/factory/proposal.py`). See only the names of its files: `grep '^+++ ' improve/NAME.diff`.
 - **One was closed without a merge** (`owner_text.py closed` says `"merged": false`)**, or the maintainer said no:** read
   why, and do not propose the same thing again.
 - **A bundle is finished** when the maintainer said no, when its change is on `main`, or after 30 days
@@ -80,6 +82,8 @@ an issue there, and the tasks *next* and *security* write no orders.
 - Keep it small: one topic that a person can review in ten minutes. If it needs more, write the
   plan in your report, and stop.
 - Add a test that fails without the fix. Use the pages in `AGENTS.md` for your type of change.
+- Put that test in a file outside `JUDGES` if CI runs one that fits. If not, the gate refuses the change: say in the
+  first line of your report that only a conversation can publish it.
 - Prove it with the [verify](../verify/SKILL.md) skill, and measure again.
 - In a conversation, do the review in [Ship a change](../../../.agents/ship.md) once. A scheduled run skips it, to
   save tokens: CI checks the change after it, and the maintainer can ask CodeRabbit for a review.
