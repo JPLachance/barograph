@@ -3000,7 +3000,8 @@
         "type": "prometheus",
         "uid": "barograph-vm"
       },
-      "description": "Averages and peaks over the time range picked at the top right. Sorted by average CPU.",
+      "maxDataPoints": 5000,
+      "description": "Averages and peaks over the time range picked at the top right. Sorted by average CPU. Disk written is not exact if BAROGRAPH_INTERVAL changed in this range.",
       "targets": [
         {
           "datasource": {
@@ -3044,7 +3045,7 @@
             "uid": "barograph-vm"
           },
           "refId": "D",
-          "expr": "integrate(barograph_process_disk_write_bytes_per_second[$__range])",
+          "expr": "sum_over_time(barograph_process_disk_write_bytes_per_second[$__range]) * scalar(min(median_over_time(((tlast_over_time(barograph_memory_available_percent[5m]) - tfirst_over_time(barograph_memory_available_percent[5m])) / (count_over_time(barograph_memory_available_percent[5m]) - 1))[$__range:$__interval]) if (max_over_time(count_over_time(barograph_memory_available_percent[5m])[$__range:$__interval]) > 3), median_over_time(((tlast_over_time(barograph_memory_available_percent[2h]) - tfirst_over_time(barograph_memory_available_percent[2h])) / (count_over_time(barograph_memory_available_percent[2h]) - 1))[$__range:$__interval]), (tlast_over_time(barograph_memory_available_percent[$__range]) - tfirst_over_time(barograph_memory_available_percent[$__range])) / (count_over_time(barograph_memory_available_percent[$__range]) - 1)))",
           "legendFormat": "__auto",
           "range": false,
           "instant": true,
