@@ -40,7 +40,8 @@ You can also run one by hand. In Claude Code, write: *Use the improve skill to d
 An order is an issue in the private repository `barograph-upkeep`. Strangers cannot write there.
 
 1. Write the issue in three parts: *Result*, *Do not change* and *Proof*. [What each part contains](../../.claude/skills/improve/tasks/build.md).
-2. Add the label `build`. The *build* task starts, and takes one order at a time.
+2. Add the label `build`. The label starts the scheduled *build* task, which takes one order at a time. Without that
+   schedule, start the task by hand, as above.
 3. Read its comment on the issue. If it asks a question, answer there, then add the label again.
 4. Review the pull request that the gate opens. After the merge, close the issue.
 
