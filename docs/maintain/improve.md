@@ -46,7 +46,7 @@ An order is an issue in the private repository `barograph-upkeep`. Strangers can
 4. Review the pull request that the gate opens. After the merge, close the issue.
 
 The other tasks write an order too, when they find a second problem. It has no label, so nothing starts: add `build` if
-you want it, or close the issue.
+you want it, or close the issue. The prompt of each scheduled task must allow this one issue.
 
 A small order costs less and is easier to review. Split an order that needs more than 400 lines.
 

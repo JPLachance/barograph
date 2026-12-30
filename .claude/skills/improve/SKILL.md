@@ -68,7 +68,8 @@ problem first: without a number, a failed test or two texts that disagree, there
 Then select the one with the most value for users.
 
 If you proved a second problem, do not lose it, and do not fix it: write it as an order (see [build](tasks/build.md)) in
-one issue in `barograph-upkeep`, at most one for each run. Look for the same problem in the open issues first. Never add
+one issue in `barograph-upkeep`, at most one for each run. Look for the same problem in its open issues first: only the maintainer and
+our tasks can write there, so list them with GitHub's own tools, not with `owner_text.py`. Never add
 the label `build`: the maintainer decides what is built. If GitHub refuses, write it in your report. A security problem
 never becomes an issue there.
 
