@@ -548,7 +548,7 @@ done
 # only added files which a build, an editor or an AI agent runs by itself. Nobody has to merge them.
 # YAML has too many ways to write the same thing for a text search, so any change to a workflow, except a new
 # version of an action, fails here until someone has looked at it. The checks after it name what must stay out.
-WF_SHA=504295a7f119d0b7c7c7b15188edee9201c3648da683f41abcb9255e3e778703
+WF_SHA=9aefda8e72d407ee6b1d4c1044196d5dc8a9345f22b502984b82e335a0086782
 [[ "$(grep -H '' .github/workflows/*.yml | sed 's/@[0-9a-f]\{40\} # v[0-9.]*$/@/' | shasum -a 256)" == "$WF_SHA "* ]] ||
   bad ".github/workflows: changed (check triggers, permissions, runners and actions, then update WF_SHA here)"
 allowed_triggers=' push pull_request merge_group workflow_dispatch schedule branch_protection_rule '
@@ -626,6 +626,7 @@ require $FG 'if self.mark(there) != change.id:' "the gate publishes a branch tha
 forbid $FG '"force"|"PATCH"' "the gate replaces the work of a person on a branch"
 require $FG 'if made["sha"] != change.tree:' "the gate publishes something else than what it checked"
 require $FP 'self.files = self._files(tree)' "a change that was moved to the newest main is published without a check"
+require .github/workflows/ci.yml 'run: python3 -I scripts/tests/proof.py HEAD^1' "a bug fix of the factory needs no proof"
 require $FP 'if is_judge(path):' "a proposal changes what judges it"
 require $FP 'if not SAFE_PATH.fullmatch(path):' "a proposal adds a file that a tool or an AI obeys by itself"
 require $FP 'if not {old_mode, mode} <= set(MODES + (NONE,)):' "a proposal adds a link to another file"
