@@ -8,6 +8,11 @@ change is listed under **Changed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- When you ask what barograph itself costs, the `barograph-health` skill now gives the CPU of
+  each component, not only the total.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

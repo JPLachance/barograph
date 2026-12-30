@@ -60,6 +60,8 @@ Open with a one-sentence verdict and the honest scope, e.g. "recording started
    anything that needs `sudo`.
 3. **Looks alarming but isn't.** One line per misleading reading you ruled out.
 4. **barograph's own cost.** Only when asked, or when it exceeds the reference range.
+   Give the CPU of each component, as a percentage of one core, and not only the
+   total: it shows which part to make lighter.
 
 Round to meaningful precision. Don't paste the raw report.
 
