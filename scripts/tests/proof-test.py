@@ -4,6 +4,7 @@
 Usage: python3 -I scripts/tests/proof-test.py
 """
 import importlib.util
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -75,6 +76,12 @@ class Prove(unittest.TestCase):
         self.base = self.commit({"data": "x"})
         (self.root / "data").unlink()
         self.commit({"data/sub": "x", "scripts/add.py": "add = lambda a, b: a + b\n"})
+        self.assertTrue(self.well(OTHER))
+
+    def test_a_folder_of_the_tests_that_became_a_file_does_not_stop_a_change(self):
+        self.base = self.commit({"scripts/tests/data/row": "x", "scripts/tests/[a]": "x"})
+        shutil.rmtree(self.root / "scripts/tests/data")
+        self.commit({"scripts/tests/data": "x", "scripts/tests/[a]": "y", "scripts/add.py": "add = lambda a, b: a + b\n"})
         self.assertTrue(self.well(OTHER))
 
     def test_a_deleted_test_is_not_in_the_old_code_either(self):

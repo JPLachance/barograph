@@ -628,6 +628,7 @@ require $FG 'if made["sha"] != change.tree:' "the gate publishes something else 
 require $FP 'self.files = self._files(tree)' "a change that was moved to the newest main is published without a check"
 require .github/workflows/ci.yml 'run: python3 -I scripts/tests/proof.py HEAD^1' "a bug fix of the factory needs no proof"
 require $FP 'if is_judge(path):' "a proposal changes what judges it"
+require $FP '"scripts/tests/proof.py", "scripts/tests/proof-test.py"' "a proposal changes the proof that a bug fix needs"
 require $FP 'if not SAFE_PATH.fullmatch(path):' "a proposal adds a file that a tool or an AI obeys by itself"
 require $FP 'if not {old_mode, mode} <= set(MODES + (NONE,)):' "a proposal adds a link to another file"
 require $FP 'resource.setrlimit(resource.RLIMIT_AS, (GIT_MEMORY, GIT_MEMORY))' "a small bundle fills the memory, and stops the gate for every task"

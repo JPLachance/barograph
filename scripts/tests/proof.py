@@ -36,10 +36,10 @@ def put_the_new_tests_in(folder, new, paths):
     tests = [path for path in paths if path.startswith(TESTS)]
     after = set(git(folder, "ls-tree", "-r", "-z", "--name-only", new).decode().split("\0"))
     for path in tests:
-        git(folder, "rm", "-q", "--ignore-unmatch", "--", path)
+        git(folder, "--literal-pathspecs", "rm", "-rq", "--ignore-unmatch", "--", path)
     for path in tests:
         if path in after:
-            git(folder, "checkout", new, "--", path)
+            git(folder, "--literal-pathspecs", "checkout", new, "--", path)
 
 
 def fails(folder, test):
