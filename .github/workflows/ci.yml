@@ -50,12 +50,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2   # a pull request, and main before it
       - name: Shellcheck (preinstalled on the runner)
         run: shellcheck -x scripts/*.sh scripts/barograph scripts/tests/*.sh .githooks/pre-commit
       - name: Python tests, and dashboards are up to date
         run: scripts/tests/python-compat.sh python3
       - name: The same with Python 3.9, the version in macOS
         run: scripts/tests/python-3.9.sh
+      - name: The tests of a bug fix fail without the fix
+        if: github.event_name == 'pull_request'
+        run: python3 -I scripts/tests/proof.py HEAD^1
       - name: Documentation matches the code
         run: python3 -I scripts/tests/docs-check.py
       - name: License audit (committed SBOMs)

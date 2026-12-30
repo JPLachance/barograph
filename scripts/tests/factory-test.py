@@ -100,7 +100,7 @@ class Proposals(Workshop):
     def test_what_judges_a_change_is_refused(self):
         for name in ("AGENTS.md", "docs/Claude.md", "CONTRIBUTING.md", "docs/security/deep/x.md", "scripts/factory/gate.py", "scripts/tests/x.sh",
                      "scripts/tests/factory-test.py", "exporter/Package.swift", "exporter/Package@swift-6.swift", "sbom/reviewed.json", "skills/x/skill.md",
-                     "scripts/tests/claude-settings-test.py", "exporter/Tests/barograph-exporterTests/SecurityTests.swift"):
+                     "scripts/tests/claude-settings-test.py", "scripts/tests/proof.py", "exporter/Tests/barograph-exporterTests/SecurityTests.swift"):
             with self.subTest(name):
                 self.refused("judges" if "@" not in name else "unusual", self.propose({name: HOSTILE}))
 
