@@ -57,7 +57,7 @@ If GitHub refuses, count the bundles only: each stays until its change is merged
 - **Two or more are open, from any task:** the maintainer has enough to read. Finish. Only *build* continues, because
   the maintainer asked for it.
   Do not count a bundle that the gate refuses, because it would stop every task until the maintainer comes. It changes
-  a file in `JUDGES` (`scripts/factory/proposal.py`). See only the names of its files: `grep '^+++ ' improve/NAME.diff`.
+  a file in `JUDGES` (`scripts/factory/proposal.py`). See only the names of its files: `grep '^diff ' improve/NAME.diff`.
 - **One was closed without a merge** (`owner_text.py closed` says `"merged": false`)**, or the maintainer said no:** read
   why, and do not propose the same thing again.
 - **A bundle is finished** when the maintainer said no, when its change is on `main`, or after 30 days
