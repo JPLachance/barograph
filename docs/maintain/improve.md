@@ -66,7 +66,8 @@ and press *Run workflow*.
 5. CI tests the draft. For a fix of Python code from *bugs*, it also puts the old code back: the new test must then fail.
    If GitHub had no free Mac, the gate starts that job again, five times at most.
 6. When each check is green, also the Swift scan if the change needs it, the gate ends the draft and asks the maintainer
-   for a review. If a check fails, it says so on the pull request, and asks too.
+   for a review. If a check fails, it says so on the pull request, and asks too. If CodeRabbit did not review the
+   change, it says that too: green checks are not a review.
 
 The gate refuses a change that:
 

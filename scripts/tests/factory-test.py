@@ -372,6 +372,17 @@ class Factory(Workshop):
         self.tick()
         self.assertEqual(self.github.wrote(), [])
 
+    def test_green_without_an_independent_review_says_so_once(self):
+        for reviews, said in (([], 1), ([("coderabbitai[bot]", "old")], 1), ([("someone", None)], 1), ([("coderabbitai[bot]", None)], 0)):
+            with self.subTest(reviews):
+                self.setUp()
+                pull = self.publish()
+                self.github.reviews = [{"user": {"login": login}, "commit_id": commit or pull["head"]["sha"]} for login, commit in reviews]
+                self.github.check()
+                self.tick()
+                self.tick()
+                self.assertEqual([comment["body"].startswith("The checks are green, but") for comment in self.github.comments], [True] * said)
+
     def test_not_green_without_every_required_check(self):
         self.publish()
         self.github.check(names=["Lint", "Something else"])
