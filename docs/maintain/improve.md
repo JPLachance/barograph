@@ -45,6 +45,9 @@ An order is an issue in the private repository `barograph-upkeep`. Strangers can
 3. Read its comment on the issue. If it asks a question, answer there, then add the label again.
 4. Review the pull request that the gate opens. After the merge, close the issue.
 
+The other tasks write an order too, when they find a second problem. It has no label, so nothing starts: add `build` if
+you want it, or close the issue.
+
 A small order costs less and is easier to review. Split an order that needs more than 400 lines.
 
 ## How a change becomes a pull request

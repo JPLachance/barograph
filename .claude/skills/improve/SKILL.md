@@ -65,7 +65,12 @@ If GitHub refuses, count the bundles only: each stays until its change is merged
 
 Read [Product](../../../docs/maintain/product.md) and your task's page. Measure or reproduce the
 problem first: without a number, a failed test or two texts that disagree, there is no problem.
-Then select the one with the most value for users. Drop the others: a later run finds them again.
+Then select the one with the most value for users.
+
+If you proved a second problem, do not lose it, and do not fix it: write it as an order (see [build](tasks/build.md)) in
+one issue in `barograph-upkeep`, at most one for each run. Look for the same problem in the open issues first. Never add
+the label `build`: the maintainer decides what is built. If GitHub refuses, write it in your report. A security problem
+never becomes an issue there.
 
 ## 3. Fix it
 
@@ -73,7 +78,8 @@ Then select the one with the most value for users. Drop the others: a later run 
   plan in your report, and stop.
 - Add a test that fails without the fix. Use the pages in `AGENTS.md` for your type of change.
 - Prove it with the [verify](../verify/SKILL.md) skill, and measure again.
-- Do the review in [Ship a change](../../../.agents/ship.md) once.
+- In a conversation, do the review in [Ship a change](../../../.agents/ship.md) once. A scheduled run skips it, to
+  save tokens: CI checks the change after it, and the maintainer can ask CodeRabbit for a review.
 
 ## 4. Test it on a Mac, then open the pull request
 
