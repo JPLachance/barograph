@@ -26,7 +26,7 @@ open-source program office (OSPO) / legal team. If AGPL is not allowed, see
 - **SBOMs.** CycloneDX SBOMs generated with [syft](https://github.com/anchore/syft)
   from the installed binaries (Go build info embedded in every Go binary), with
   licenses looked up on the Go module proxy; plus an SBOM of Grafana's front-end
-  dependencies from the `yarn.lock` of the exact Grafana release (minified
+  dependencies from the `pnpm-lock.yaml` of the exact Grafana release (minified
   browser code cannot be scanned). Files: `*.cdx.json` in this folder.
 - **Audit.** `scripts/sbom_audit.py` classifies every package by the most
   restrictive license detected in it. Everything that is not plainly permissive
@@ -36,8 +36,8 @@ open-source program office (OSPO) / legal team. If AGPL is not allowed, see
   are installed and re-runs the audit. It exits non-zero if any package needs
   review and has no verdict.
 
-Versions audited: VictoriaMetrics 1.157.0, Telegraf 1.40.4, Grafana 13.3.2
-(+ Prometheus datasource plugin 13.3.2), barograph-exporter 0.1.0, on 2026-12-06.
+Versions audited: VictoriaMetrics 1.159.0, Telegraf 1.41.0, Grafana 13.4.0
+(+ Prometheus datasource plugin 13.3.2), barograph-exporter 0.4.0, on 2026-12-29.
 
 ## Components
 
@@ -54,28 +54,28 @@ Versions audited: VictoriaMetrics 1.157.0, Telegraf 1.40.4, Grafana 13.3.2
 
 ## Dependency findings
 
-3,500 packages across six SBOMs, each classified by the most restrictive
+4,050 packages across six SBOMs, each classified by the most restrictive
 license detected in it:
 
 | SBOM | packages | permissive | permissive + notice file | weak copyleft (MPL/EPL) | share-alike (docs) | no license detected | strong copyleft |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | VictoriaMetrics | 21 | 19 | 0 | 0 | 0 | 1 | 1 |
-| Telegraf | 537 | 470 | 40 | 24 | 1 | 1 | 1 |
-| Grafana (server) | 521 | 434 | 34 | 16 | 0 | 33 | 4 |
+| Telegraf | 537 | 469 | 41 | 24 | 1 | 1 | 1 |
+| Grafana (server) | 515 | 423 | 35 | 16 | 0 | 38 | 3 |
 | Grafana Prometheus plugin | 104 | 89 | 9 | 2 | 0 | 0 | 4 |
-| Grafana (browser front-end) | 2,317 | 2,278 | 0 | 1 | 0 | 37 | 1 |
+| Grafana (browser front-end) | 2,873 | 2,840 | 0 | 16 | 0 | 16 | 1 |
 | barograph-exporter | 0 | – | – | – | – | – | – |
-| **Total** | **3,500** | **3,290** | **83** | **43** | **1** | **72** | **11** |
+| **Total** | **4,050** | **3,840** | **85** | **58** | **1** | **56** | **10** |
 
 **Every package outside the two permissive columns has a recorded verdict:
-0 unresolved.** The 11 "strong copyleft" packages break down as Grafana's own
-AGPL code (8) plus three false alarms (`modernc.org/libc` in Grafana and in
-Telegraf, and `gozstd` in VictoriaMetrics), explained in the next table. The 72 with no
-license detected are Grafana's own in-repo packages, the projects' main
-modules, and 9 npm packages whose license I read directly from the published
-package archives (all MIT, Apache-2.0 or public domain).
+0 unresolved.** The 10 "strong copyleft" packages break down as Grafana's own
+AGPL code (7) plus three false alarms (`modernc.org/libc` in Grafana and in
+Telegraf, and `gozstd` in VictoriaMetrics), explained in the next table. The 56 with no
+recognised license are 38 of Grafana's own in-repo packages, the main modules of
+Telegraf and VictoriaMetrics, and 16 npm packages whose license I read in the published
+package archives or the npm registry (all MIT, ISC, Apache-2.0, PSF-2.0 or public domain).
 
-The front-end SBOM comes from Grafana's `yarn.lock`, which also lists build and
+The front-end SBOM comes from Grafana's `pnpm-lock.yaml`, which also lists build and
 test tools that are not shipped in the browser bundle. So it over-counts, which
 errs on the safe side.
 
@@ -87,8 +87,8 @@ errs on the safe side.
 | GPL-2.0 detected in `modernc.org/libc` | Grafana, Telegraf | The GPL file is in a `testdata/` folder; it is **not compiled** into the binary. The library itself is BSD-3-Clause. |
 | AGPL-3.0 in `grafana/*` modules | Grafana, plugin | Grafana's own code. Covered by the Grafana assessment. |
 | CC-BY-SA-4.0 in `opencontainers/go-digest` | Telegraf | Applies to the **documentation only**; the code is Apache-2.0. |
-| MPL-2.0 (HashiCorp libraries, MySQL driver, …) and EPL-2.0 (Eclipse Paho MQTT) | Telegraf, Grafana | **Weak, file-level copyleft.** Obligations apply only when distributing *modified* versions of those files. Not triggered. |
-| "Unrecognised" license text next to a permissive license | all | Spot-checked by downloading module sources: Apache `NOTICE` files, SQLite's public-domain dedication, and false matches on source files named `notice.go`. No extra license terms were found. |
+| MPL-2.0 (HashiCorp libraries, MySQL driver, Lightning CSS, …) and EPL-2.0 (Eclipse Paho MQTT, elkjs) | Telegraf, Grafana | **Weak, file-level copyleft.** Obligations apply only when distributing *modified* versions of those files. Not triggered. |
+| "Unrecognised" license text next to a permissive license | all | Spot-checked on 2026-12-06 by downloading module sources: Apache `NOTICE` files, SQLite's public-domain dedication, and false matches on source files named `notice.go`. No extra license terms were found. |
 | No license detected | Grafana / Telegraf / VictoriaMetrics main modules | Main modules of the projects themselves; their licenses are in the table above. |
 
 ## Why the AGPL is not a problem here

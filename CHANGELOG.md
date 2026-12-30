@@ -8,6 +8,8 @@ change is listed under **Changed**.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### Added
 
 - A menu bar view: `BAROGRAPH_MENUBAR=on barograph install` shows the metrics you pick,
@@ -17,7 +19,6 @@ change is listed under **Changed**.
   install` lets you put the last hours or days of any metric in your menu bar on the desktop. See
   [the guide](docs/use/desktop-widgets.md).
 - `barograph open` can open one dashboard at a range: `barograph open processes 6h`.
-
 - Fan speed: barograph records the speed of each fan, without root. *macOS Overview* has a chart, and
   the health report says when the fans were the fastest. It never changes their speed.
 
@@ -224,7 +225,8 @@ First public release.
   through DNS rebinding. In on-demand mode it stays on for the idle check, behind
   a password. `barograph doctor` checks it. Run `barograph install` to apply.
 
-[Unreleased]: https://github.com/JPLachance/barograph/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/JPLachance/barograph/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/JPLachance/barograph/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/JPLachance/barograph/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/JPLachance/barograph/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/JPLachance/barograph/releases/tag/v0.1.0

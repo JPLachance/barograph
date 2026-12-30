@@ -44,8 +44,8 @@ print(v.rsplit("_", 1)[0] if "_" in v else v)')"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || die "cannot tell which Grafana version is installed (got '$version')"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-say "SBOM: grafana-frontend (yarn.lock of Grafana v$version)"
-curl -fsSL -o "$tmp/yarn.lock" "https://raw.githubusercontent.com/grafana/grafana/v$version/yarn.lock"
+say "SBOM: grafana-frontend (pnpm-lock.yaml of Grafana v$version)"
+curl -fsSL -o "$tmp/pnpm-lock.yaml" "https://raw.githubusercontent.com/grafana/grafana/v$version/pnpm-lock.yaml"
 curl -fsSL -o "$tmp/package.json" "https://raw.githubusercontent.com/grafana/grafana/v$version/package.json"
 syft scan "dir:$tmp" --source-name grafana-frontend -q -o cyclonedx-json="$out/grafana-frontend.cdx.json"
 
