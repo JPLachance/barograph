@@ -67,12 +67,13 @@ Read [Product](../../../docs/maintain/product.md) and your task's page. Measure 
 problem first: without a number, a failed test or two texts that disagree, there is no problem.
 Then select the one with the most value for users.
 
-If you proved a second problem, do not lose it, and do not fix it: write it as an order (see [build](tasks/build.md)) in
-one issue in `barograph-upkeep`, at most one for each run. Look for the same problem in its issues first, also the closed ones, which the
-maintainer may have refused: only the maintainer and
-our tasks can write there, so list them with GitHub's own tools, not with `owner_text.py`. Never add
-the label `build`: the maintainer decides what is built. If GitHub refuses, write it in your report. A security problem
-never becomes an issue there, and the tasks *next* and *security* write no orders.
+If you proved a second problem, do not lose it, and do not fix it: write it as an order (see
+[build](tasks/build.md)) in one issue in `barograph-upkeep`, at most one for each run. Look for the
+same problem in its issues first, also the closed ones, which the maintainer may have refused. If it
+is there, write nothing. Only the maintainer and our tasks can write there, so list the issues with
+GitHub's own tools, not with `owner_text.py`. Never add the label `build`: the maintainer decides
+what is built. If GitHub refuses, write the problem in your report. A security problem never becomes
+an issue there, and the tasks *next* and *security* write no orders.
 
 ## 3. Fix it
 
