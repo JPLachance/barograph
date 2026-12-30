@@ -66,6 +66,23 @@ class Prove(unittest.TestCase):
         self.commit({"scripts/tests/add-test.py": "import os\nassert not os.path.exists('scripts/add.py')\n"})
         self.assertTrue(self.well(BUGS))
 
+    def test_what_a_run_on_the_new_code_leaves_does_not_reach_the_old_code(self):
+        test = "import os, sys\nif os.path.exists('left'):\n    sys.exit()\nopen('left', 'w').close()\n" + CHECK % 4
+        self.commit({"scripts/add.py": "add = lambda a, b: a + b\n", "scripts/tests/add-test.py": test})
+        self.assertTrue(self.well(BUGS))
+
+    def test_a_file_that_became_a_folder_does_not_stop_a_change(self):
+        self.base = self.commit({"data": "x"})
+        (self.root / "data").unlink()
+        self.commit({"data/sub": "x", "scripts/add.py": "add = lambda a, b: a + b\n"})
+        self.assertTrue(self.well(OTHER))
+
+    def test_a_deleted_test_is_not_in_the_old_code_either(self):
+        self.base = self.commit({"scripts/tests/old.py": "x = 1\n"})
+        (self.root / "scripts/tests/old.py").unlink()
+        self.commit({"scripts/add.py": "add = lambda a, b: a + b\n", "scripts/tests/add-test.py": "import os\nassert not os.path.exists('scripts/tests/old.py')\n"})
+        self.assertFalse(self.well(BUGS))
+
     def test_a_change_without_python_code_is_not_judged(self):
         self.commit({"docs/page.md": "text\n"})
         self.assertTrue(self.well(BUGS))

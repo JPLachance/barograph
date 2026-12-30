@@ -228,7 +228,7 @@ barograph's own code (dependency-free Swift), so Telegraf keeps no listener (T3)
 | `scripts/tests/mutation-test.sh` | Removing any one of the measures makes the invariants fail | CI |
 | `scripts/tests/owner-text-test.py` | Nothing that a stranger wrote on GitHub reaches a scheduled task, except its number | CI, `local-ci.sh` |
 | `scripts/tests/factory-test.py` | The factory's gate refuses hostile proposals, finishes a run that stopped half-way, and never touches a pull request of others | CI, `local-ci.sh` |
-| `scripts/tests/proof.py` | A bug fix of the factory has a test that fails without the fix | CI, on pull requests |
+| `scripts/tests/proof.py` | A Python change from the factory's *bugs* task has a test that fails without it. Swift and Bash are not covered | CI, on pull requests |
 | `scripts/tests/common-test.sh` | Validation, secrets, `install.env`, `paths.env`, the purge guard, XML escaping, ACL parsing and proxy bypass, with hostile input | CI, `local-ci.sh` |
 | `scripts/tests/claude-tune-test.py`, `claude-tune-apply-test.py` | tune reads without writing, bounded and private; apply writes only its three files, refuses links, running sessions, files git would commit and a changed file, survives a crash at each write, and revert keeps what others changed | CI, `local-ci.sh` |
 | `scripts/tests/claude-settings-test.py` | `barograph claude` never takes the export from another setup (managed settings, MDM, shell, launchd, foreign keys), changes only its six keys, refuses links and broken files | CI, `local-ci.sh` |
