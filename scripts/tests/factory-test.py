@@ -383,6 +383,12 @@ class Factory(Workshop):
                 self.tick()
                 self.assertEqual([comment["body"].startswith("When the checks became green") for comment in self.github.comments], [True] * said)
 
+    def test_a_missing_review_is_said_also_if_a_person_ended_the_draft(self):
+        self.publish()["draft"] = False
+        self.github.check()
+        self.tick()
+        self.assertEqual(len(self.github.comments), 1)
+
     def test_not_green_without_every_required_check(self):
         self.publish()
         self.github.check(names=["Lint", "Something else"])

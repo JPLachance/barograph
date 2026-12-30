@@ -318,12 +318,12 @@ class Gate:
                 return self.hand_over(pull, "its checks have no result after a day")
             return "waits for its checks"
         if pull["draft"]:
-            self.say_if_not_reviewed(pull)
             answer = self.robot("POST", "/graphql", {
                 "query": "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }",
                 "variables": {"id": pull["node_id"]}})
             if answer.get("errors"):
                 raise Failure("GitHub did not take it out of draft")
+        self.say_if_not_reviewed(pull)   # also if the maintainer ended the draft first
         self.ask_review(pull)
         return "ready to review"
 
