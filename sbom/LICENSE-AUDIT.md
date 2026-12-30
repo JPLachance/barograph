@@ -26,7 +26,7 @@ open-source program office (OSPO) / legal team. If AGPL is not allowed, see
 - **SBOMs.** CycloneDX SBOMs generated with [syft](https://github.com/anchore/syft)
   from the installed binaries (Go build info embedded in every Go binary), with
   licenses looked up on the Go module proxy; plus an SBOM of Grafana's front-end
-  dependencies from the `yarn.lock` of the exact Grafana release (minified
+  dependencies from the `pnpm-lock.yaml` of the exact Grafana release (minified
   browser code cannot be scanned). Files: `*.cdx.json` in this folder.
 - **Audit.** `scripts/sbom_audit.py` classifies every package by the most
   restrictive license detected in it. Everything that is not plainly permissive
@@ -75,7 +75,7 @@ license detected are Grafana's own in-repo packages, the projects' main
 modules, and 9 npm packages whose license I read directly from the published
 package archives (all MIT, Apache-2.0 or public domain).
 
-The front-end SBOM comes from Grafana's `yarn.lock`, which also lists build and
+The front-end SBOM comes from Grafana's `pnpm-lock.yaml`, which also lists build and
 test tools that are not shipped in the browser bundle. So it over-counts, which
 errs on the safe side.
 
