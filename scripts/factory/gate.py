@@ -284,11 +284,13 @@ class Gate:
             self.robot("POST", path, {"body": text})
 
     def say_if_not_reviewed(self, pull):
-        """Green checks look like a review. An AI wrote this change: say so if no other AI read this commit."""
+        """Green checks look like a review. An AI wrote this change: say so if no other AI read this commit.
+
+        GitHub also counts CodeRabbit's answer in a thread as a review. That only hides this comment."""
         number, sha = pull["number"], pull["head"]["sha"]
         reviews = self.robot.pages("%s/pulls/%d/reviews" % (HERE, number))
         if not any((review["user"] or {}).get("login") == REVIEWER and review["commit_id"] == sha for review in reviews):
-            self.say_once(pull, "The checks are green, but CodeRabbit did not review %s. To ask for its review, write a "
+            self.say_once(pull, "When the checks became green, CodeRabbit had not reviewed %s. To ask for its review, write a "
                                 "comment with only `@coderabbitai review`." % sha[:12])
 
     def hand_over(self, pull, reason):

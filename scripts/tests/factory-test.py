@@ -381,7 +381,7 @@ class Factory(Workshop):
                 self.github.check()
                 self.tick()
                 self.tick()
-                self.assertEqual([comment["body"].startswith("The checks are green, but") for comment in self.github.comments], [True] * said)
+                self.assertEqual([comment["body"].startswith("When the checks became green") for comment in self.github.comments], [True] * said)
 
     def test_not_green_without_every_required_check(self):
         self.publish()
