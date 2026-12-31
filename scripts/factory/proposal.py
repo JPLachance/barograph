@@ -26,15 +26,15 @@ SAFE_PATH = re.compile(r"[A-Za-z0-9_+-][A-Za-z0-9._+-]*(/[A-Za-z0-9_+-][A-Za-z0-
 
 NONE = "000000"
 
-# What judges a change or instructs an AI. Only a person proposes these. In lower case. It has at least the paths that
-# CodeRabbit may not approve: factory-test.py compares them.
+# What judges a change or instructs an AI. Only a person proposes these. In lower case. CodeRabbit may not
+# approve them either: factory-test.py compares this with its list, in both directions.
 JUDGES = ("agents.md", "agent.md", "claude.md", "gemini.md", "review.md", "*/agents.md", "*/agent.md", "*/claude.md",
           "*/gemini.md", "*/review.md", "skill.md", "*/skill.md", "contributing.md", "security.md", "docs/security/*", "scripts/factory/*",
           "scripts/install-hooks.sh", "scripts/sbom_audit.py", "sbom/reviewed.json", "*package.swift", "package.resolved",
           "*/package.resolved", "scripts/tests/*.sh", "scripts/tests/owner_text.py", "scripts/tests/owner-text-test.py",
           "scripts/tests/factory-test.py", "scripts/tests/docs-check.py", "scripts/tests/dashboard-check.py",
           "scripts/tests/scorecard.py", "scripts/tests/proof.py", "scripts/tests/proof-test.py", "scripts/tests/docs-check-test.py", "scripts/tests/scorecard-test.py",
-          "scripts/tests/sbom-audit-test.py", "scripts/tests/claude-settings-test.py", "*/securitytests.swift")
+          "scripts/tests/sbom-audit-test.py", "scripts/tests/claude-settings-test.py", "*securitytests.swift")
 
 
 class Refused(Exception):

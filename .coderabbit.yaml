@@ -1,8 +1,9 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 #
 # CodeRabbit reviews pull requests, and approves the clean ones. Its approval is
-# a signal, not a merge: the `main` ruleset also asks for a code owner's review
-# (.github/CODEOWNERS), which a bot can't give. Keep that rule on.
+# a signal, not a merge. The `main` ruleset also asks for a code owner's review
+# (.github/CODEOWNERS): keep that rule on. GitHub counts it as met on the owner's own
+# pull requests, so the paths under "overrides" hold there.
 # By default a branch of this repository is reviewed with its own copy of this file, so
 # this file alone can't limit what CodeRabbit approves: docs/security/CODERABBIT.md
 # has the settings that do.
@@ -28,8 +29,9 @@ reviews:
     overrides:
       # Reviewed but never approved by a bot: whatever judges a change or instructs
       # the reviewer. That is CI, the Git hook, this file and every other dotfile,
-      # the security checks and tests, the scanners' exclusions and the guidelines
-      # CodeRabbit reads. Other tests change with every feature, so they aren't here.
+      # the factory's gate, the security checks and tests, the scanners' exclusions and
+      # the guidelines CodeRabbit reads. Other tests change with every feature, so they
+      # aren't here. factory-test.py compares this list with the gate's own.
       - enabled: false
         paths:
           - "**/.*"
@@ -46,17 +48,26 @@ reviews:
           - CONTRIBUTING.md
           - SECURITY.md
           - docs/security/**
+          - "**/*Package.swift"
+          - "**/Package@*.swift"
+          - "**/Package.resolved"
+          - "**/*SecurityTests.swift"
+          - scripts/factory/**
           - scripts/install-hooks.sh
           - scripts/sbom_audit.py
-          - scripts/tests/common-test.sh
-          - scripts/tests/e2e-stack.sh
-          - scripts/tests/local-ci.sh
-          - scripts/tests/mutation-test.sh
+          - "scripts/tests/**/*.sh"
+          - scripts/tests/claude-settings-test.py
+          - scripts/tests/dashboard-check.py
+          - scripts/tests/docs-check.py
+          - scripts/tests/docs-check-test.py
+          - scripts/tests/factory-test.py
           - scripts/tests/owner-text-test.py
           - scripts/tests/owner_text.py
-          - scripts/tests/sarif-check.sh
-          - scripts/tests/security-invariants.sh
-          - scripts/tests/semgrep.sh
+          - scripts/tests/proof.py
+          - scripts/tests/proof-test.py
+          - scripts/tests/sbom-audit-test.py
+          - scripts/tests/scorecard.py
+          - scripts/tests/scorecard-test.py
           - sbom/reviewed.json
   merge_risk_instructions: >-
     High or above: a change that removes or weakens a check in
