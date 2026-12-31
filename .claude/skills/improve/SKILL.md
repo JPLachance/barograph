@@ -56,6 +56,8 @@ If GitHub refuses, count the bundles only: each stays until its change is merged
   reviews. Then finish. If it waits for an answer, do not ask again.
 - **Two or more are open, from any task:** the maintainer has enough to read. Finish. Only *build* continues, because
   the maintainer asked for it.
+  Do not count a bundle that the gate refuses, because it would stop every task until the maintainer comes. It changes
+  a file in `JUDGES` (`scripts/factory/proposal.py`). See only the names of its files: `grep '^diff ' improve/NAME.diff`.
 - **One was closed without a merge** (`owner_text.py closed` says `"merged": false`)**, or the maintainer said no:** read
   why, and do not propose the same thing again.
 - **A bundle is finished** when the maintainer said no, when its change is on `main`, or after 30 days
@@ -65,15 +67,26 @@ If GitHub refuses, count the bundles only: each stays until its change is merged
 
 Read [Product](../../../docs/maintain/product.md) and your task's page. Measure or reproduce the
 problem first: without a number, a failed test or two texts that disagree, there is no problem.
-Then select the one with the most value for users. Drop the others: a later run finds them again.
+Then select the one with the most value for users.
+
+If you proved a second problem, do not lose it, and do not fix it: write it as an order (see
+[build](tasks/build.md)) in one issue in `barograph-upkeep`, at most one for each run. Look for the
+same problem in its issues first, also the closed ones, which the maintainer may have refused. If it
+is there, write nothing. Only the maintainer and our tasks can write there, so list the issues with
+GitHub's own tools, not with `owner_text.py`. Never add the label `build`: the maintainer decides
+what is built. If GitHub refuses, write the problem in your report. A security problem never becomes
+an issue there, and the tasks *next* and *security* write no orders.
 
 ## 3. Fix it
 
 - Keep it small: one topic that a person can review in ten minutes. If it needs more, write the
   plan in your report, and stop.
 - Add a test that fails without the fix. Use the pages in `AGENTS.md` for your type of change.
+- Put that test in a file outside `JUDGES` if CI runs one that fits. If not, the gate refuses the change: say in the
+  first line of your report that only a conversation can publish it.
 - Prove it with the [verify](../verify/SKILL.md) skill, and measure again.
-- Do the review in [Ship a change](../../../.agents/ship.md) once.
+- In a conversation, do the review in [Ship a change](../../../.agents/ship.md) once. A scheduled run skips it, to
+  save tokens: CI checks the change after it, and the maintainer can ask CodeRabbit for a review.
 
 ## 4. Test it on a Mac, then open the pull request
 
