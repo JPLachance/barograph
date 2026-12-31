@@ -115,6 +115,15 @@ def sample(hour):
     yield "barograph_exporter_collect_seconds", 0.02 * noise(0.1)
     yield "barograph_exporter_running_as_root", 1
 
+    # Claude Code runs two times, with hours between: a total must not count the time between.
+    if 0.5 < hour < 0.8 or 4.5 < hour < 4.7:
+        labels = '{process="claude",app="claude",user="demo"}'
+        yield "barograph_process_cpu_percent" + labels, 40
+        yield "barograph_process_footprint_bytes" + labels, 0.4 * GB
+        yield "barograph_process_disk_write_bytes_per_second" + labels, 2 * MB
+        yield "barograph_process_energy_watts" + labels, 1.4
+        yield "barograph_process_count" + labels, 1
+
 
 def main():
     end = int(float(sys.argv[1]) if len(sys.argv) > 1 else time.time())

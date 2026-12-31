@@ -8,6 +8,12 @@ change is listed under **Changed**.
 
 ## [Unreleased]
 
+### Fixed
+
+- *Disk written* in the table of processes (*macOS Overview*), and *Energy used by Claude Code locally*,
+  no longer count the hours in which the Mac slept or the program did not run. A backup that wrote 420 GB in a
+  week of made-up data showed 26 TB.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

@@ -3772,7 +3772,7 @@
     {
       "type": "stat",
       "title": "Energy used by Claude Code locally",
-      "description": "The local share only: CPU work on this Mac. The model's own compute happens in the cloud and isn't counted.",
+      "description": "The local share only: CPU work on this Mac. The model's own compute happens in the cloud and isn't counted. Not exact if BAROGRAPH_INTERVAL changed in this range.",
       "datasource": {
         "type": "prometheus",
         "uid": "barograph-vm"
@@ -3784,7 +3784,7 @@
             "uid": "barograph-vm"
           },
           "refId": "A",
-          "expr": "sum(integrate(barograph_process_energy_watts{process=~\"claude|node\"}[$__range])) / 3600",
+          "expr": "sum(sum_over_time(barograph_process_energy_watts{process=~\"claude|node\"}[$__range]) * scalar(min(median_over_time(((tlast_over_time(barograph_memory_available_percent[5m]) - tfirst_over_time(barograph_memory_available_percent[5m])) / (count_over_time(barograph_memory_available_percent[5m]) - 1))[$__range:$__interval]) if (max_over_time(count_over_time(barograph_memory_available_percent[5m])[$__range:$__interval]) > 3), median_over_time(((tlast_over_time(barograph_memory_available_percent[2h]) - tfirst_over_time(barograph_memory_available_percent[2h])) / (count_over_time(barograph_memory_available_percent[2h]) - 1))[$__range:$__interval]), (tlast_over_time(barograph_memory_available_percent[$__range]) - tfirst_over_time(barograph_memory_available_percent[$__range])) / (count_over_time(barograph_memory_available_percent[$__range]) - 1)))) / 3600",
           "legendFormat": "__auto",
           "range": false,
           "instant": true
@@ -3829,7 +3829,8 @@
         "y": 108,
         "w": 8,
         "h": 7
-      }
+      },
+      "maxDataPoints": 5000
     }
   ]
 }
