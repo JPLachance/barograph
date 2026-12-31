@@ -15,6 +15,8 @@ change is listed under **Changed**.
   week of made-up data showed 26 TB.
 - When you ask what barograph itself costs, the `barograph-health` skill now gives the CPU of
   each component, not only the total.
+- The `barograph-health` skill no longer says that an app's memory grew because the app starts
+  many short-lived processes. It compares the app's total memory.
 
 ## [0.4.0] - 2026-12-29
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the skill's health report: the hours that it says were not recorded, and
-what it says that barograph itself costs, and the time between two samples.
+what it says that barograph itself costs, which apps' memory grew, and the time between two samples.
 
 Run: python3 -I scripts/tests/health-report-test.py
 """
@@ -97,6 +97,45 @@ class OwnCost(unittest.TestCase):
         cost = report(24, {"count(barograph_exporter_info)": 1.0,
                            "%s / %s" % (total, samples): [({"app": "grafana"}, 250 * 400e6 / 1000)]})["barograph_cost"]
         self.assertEqual(cost["memory_mb_avg_by_app"], [{"name": "grafana", "value": 100.0}])
+
+
+class MemoryVM:
+    """Evaluates the two forms of the growth query over the samples of each process, one per
+    minute: an average of each process that is then summed, or an average of the app's total."""
+
+    def __init__(self, processes):
+        self.processes = processes   # one {minute before now: bytes} for each process of the app
+
+    def vector(self, query):
+        now, then = (self.average(query, offset) for offset in (0, 22 * 60))
+        return [({"app": "app"}, now - then)] if now - then > 2e8 else []
+
+    def average(self, query, offset):
+        minutes = range(offset, offset + 120)   # the 2 hours that end `offset` minutes ago
+        if "sum by (app) (avg_over_time(" in query:
+            alive = [[p[m] for m in minutes if m in p] for p in self.processes]
+            return sum(sum(v) / len(v) for v in alive if v)
+        totals = [sum(p.get(m, 0) for p in self.processes) for m in minutes if any(m in p for p in self.processes)]
+        return sum(totals) / len(totals)
+
+
+class MemoryGrowth(unittest.TestCase):
+    def growth(self, *processes):
+        fp = "barograph_process_footprint_bytes"
+        asked = []
+        with mock.patch.object(hr, "top", side_effect=lambda vm, q, *a, **k: asked.append(q) or []):
+            report(24, {"count(barograph_exporter_info)": 1.0})
+        query, = [q for q in asked if fp in q and "offset" in q]
+        return MemoryVM(processes).vector(query)
+
+    def test_short_processes_with_a_flat_total_are_no_growth(self):
+        # 300 MB all day: one process at first, then a new one each minute in the last 2 hours.
+        first = {m: 300e6 for m in range(120, 24 * 60)}
+        self.assertEqual(self.growth(first, *({m: 300e6} for m in range(120))), [])
+
+    def test_an_app_that_grows_is_still_reported(self):
+        process = {m: 800e6 if m < 120 else 300e6 for m in range(24 * 60)}
+        self.assertEqual(self.growth(process), [({"app": "app"}, 500e6)])
 
 
 class FanVM:
