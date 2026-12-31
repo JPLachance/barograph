@@ -10,6 +10,9 @@ change is listed under **Changed**.
 
 ### Fixed
 
+- *Disk written* in the table of processes (*macOS Overview*), and *Energy used by Claude Code locally*,
+  no longer count the hours in which the Mac slept or the program did not run. A backup that wrote 420 GB in a
+  week of made-up data showed 26 TB.
 - When you ask what barograph itself costs, the `barograph-health` skill now gives the CPU of
   each component, not only the total.
 

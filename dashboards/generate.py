@@ -166,6 +166,32 @@ def dashboard(uid, title, layout, variables=None, desc="", time_from="now-6h", l
     }
 
 
+CLOCK = "barograph_memory_available_percent"   # one series, in each sample
+TOTAL_POINTS = 5000   # maxDataPoints of a panel with a total(): $__interval, the step of its subqueries, follows the range
+
+
+def step(window):
+    """Seconds between two samples inside the window. One sample has no answer. Not scrape_interval(): it
+    also counts the time since the sample before the window, which can be hours."""
+    samples = f"{CLOCK}[{window}]"
+    return f"(tlast_over_time({samples}) - tfirst_over_time({samples})) / (count_over_time({samples}) - 1)"
+
+
+# Seconds between two samples, from the data: the user can change BAROGRAPH_INTERVAL. Each answer is right or
+# too long, so the shortest counts. Short windows are right for a Mac that wakes for a minute. They count only if
+# one has more than 3 samples: with a long interval, only a restart puts two samples in one. Long windows are for
+# a long interval, and the average of the whole range is for the first minutes after the installation.
+SAMPLE_SECONDS = (f"scalar(min(median_over_time(({step('5m')})[$__range:$__interval])"
+                  f" if (max_over_time(count_over_time({CLOCK}[5m])[$__range:$__interval]) > 3),"
+                  f" median_over_time(({step('2h')})[$__range:$__interval]), {step('$__range')}))")
+
+
+def total(rate):
+    """What a rate per second adds up to in the selected range. Not integrate(): between two samples it
+    goes on with the last rate, also while the Mac sleeps or the program does not run."""
+    return f"sum_over_time({rate}[$__range]) * {SAMPLE_SECONDS}"
+
+
 # ---------------------------------------------------------------- overview
 
 PRESSURE = value_map({0: ("Normal", "green"), 1: ("Warning", "orange"), 2: ("Critical", "red")})
@@ -335,13 +361,14 @@ def overview():
     # --- Table
     L.row("Top processes over the selected range")
     tbl = {
-        "type": "table", "title": "Processes (selected range)", "datasource": DS,
-        "description": "Averages and peaks over the time range picked at the top right. Sorted by average CPU.",
+        "type": "table", "title": "Processes (selected range)", "datasource": DS, "maxDataPoints": TOTAL_POINTS,
+        "description": "Averages and peaks over the time range picked at the top right. Sorted by average CPU. "
+                       "Disk written is not exact if BAROGRAPH_INTERVAL changed in this range.",
         "targets": [
             target("sort_desc(avg_over_time(barograph_process_cpu_percent[$__range]))", "", "A", True, "table"),
             target("max_over_time(barograph_process_cpu_percent[$__range])", "", "B", True, "table"),
             target("max_over_time(barograph_process_footprint_bytes[$__range])", "", "C", True, "table"),
-            target("integrate(barograph_process_disk_write_bytes_per_second[$__range])", "", "D", True, "table"),
+            target(total("barograph_process_disk_write_bytes_per_second"), "", "D", True, "table"),
             target("avg_over_time(barograph_process_energy_watts[$__range])", "", "E", True, "table"),
             target("avg_over_time(barograph_process_wakeups_per_second[$__range])", "", "F", True, "table"),
         ],
@@ -845,9 +872,11 @@ def claude():
                      desc="From barograph's process metrics. node is where npx-launched MCP servers usually run."), 8, 7)
     L.add(timeseries("Memory footprint", [target('sum by (process) (barograph_process_footprint_bytes{process=~"claude|node"})', "{{process}}")],
                      unit="bytes", stack=True, legend_calcs=("mean", "max"), no_value=NO_PROCESSES), 8, 7)
-    L.add(stat_now("Energy used by Claude Code locally", 'sum(integrate(barograph_process_energy_watts{process=~"claude|node"}[$__range])) / 3600', "watth", decimals=1,
+    L.add(stat_now("Energy used by Claude Code locally", "sum(" + total('barograph_process_energy_watts{process=~"claude|node"}') + ") / 3600", "watth", decimals=1,
                    no_value=NO_PROCESSES,
-                 desc="The local share only: CPU work on this Mac. The model's own compute happens in the cloud and isn't counted."), 8, 7)
+                 desc="The local share only: CPU work on this Mac. The model's own compute happens in the cloud and isn't counted. "
+                      "Not exact if BAROGRAPH_INTERVAL changed in this range."), 8, 7)
+    L.panels[-1]["maxDataPoints"] = TOTAL_POINTS
 
     variables = [
         {"type": "query", "name": "model", "label": "Model", "datasource": DS, "query": {"query": f"label_values({CLAUDE_TOKENS}, model)", "refId": "m"},

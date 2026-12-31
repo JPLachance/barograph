@@ -16,6 +16,7 @@ run uses it.
 
 | Task | How often | What it does |
 |---|---|---|
+| [build](../../.claude/skills/improve/tasks/build.md) | When the maintainer labels an order | Builds what the order asks |
 | [targets](../../.claude/skills/improve/tasks/targets.md) | When the maintainer starts it | Keeps CI fast and barograph light |
 | [bugs](../../.claude/skills/improve/tasks/bugs.md) | Each week | Attacks one part with damaged input |
 | [docs](../../.claude/skills/improve/tasks/docs.md) | Each week | Finds sentences that are no longer true |
@@ -27,12 +28,28 @@ run uses it.
 
 [The rules for all tasks](../../.claude/skills/improve/SKILL.md) limit what they can do. They never use the maintainer's
 Mac, and they never open a pull request. While [the gate](#how-a-change-becomes-a-pull-request) is off, a conversation that
-the maintainer starts reads the change, tests it on the Mac after a yes, and opens it. If two of their changes wait for the maintainer, the tasks start nothing new.
+the maintainer starts reads the change, tests it on the Mac after a yes, and opens it. If two of their changes wait for the maintainer, the tasks
+start nothing new. A change to a file that judges changes does not count, because only such a conversation can publish it.
 
 No scheduled task has access to this repository on GitHub: each clones it like anybody. *targets* and *learn* need
 that access to read the checks and the reviews, so they have no schedule.
 
 You can also run one by hand. In Claude Code, write: *Use the improve skill to do the bugs task.*
+
+## Order a change
+
+An order is an issue in the private repository `barograph-upkeep`. Strangers cannot write there.
+
+1. Write the issue in three parts: *Result*, *Do not change* and *Proof*. [What each part contains](../../.claude/skills/improve/tasks/build.md).
+2. Add the label `build`. The label starts the scheduled *build* task, which takes one order at a time. Without that
+   schedule, start the task by hand, as above.
+3. Read its comment on the issue. If it asks a question, answer there, then add the label again.
+4. Review the pull request that the gate opens. After the merge, close the issue.
+
+The other tasks, except *next* and *security*, write an order too, when they find a second problem. It has no label, so nothing starts: add `build` if
+you want it, or close the issue. The prompt of each scheduled task must allow this one issue.
+
+A small order costs less and is easier to review. Split an order that needs more than 400 lines.
 
 ## How a change becomes a pull request
 
@@ -50,9 +67,11 @@ and press *Run workflow*.
 2. The gate reads the bundle as data. It never runs it.
 3. The gate moves the change onto the newest `main`. A change that conflicts with it waits for the task's next version.
 4. The gate opens a draft pull request, as a robot that cannot merge.
-5. CI tests the draft. If GitHub had no free Mac, the gate starts that job again, five times at most.
+5. CI tests the draft. For a fix of Python code from *bugs*, it also puts the old code back: the new test must then fail.
+   If GitHub had no free Mac, the gate starts that job again, five times at most.
 6. When each check is green, also the Swift scan if the change needs it, the gate ends the draft and asks the maintainer
-   for a review. If a check fails, it says so on the pull request, and asks too.
+   for a review. If a check fails, it says so on the pull request, and asks too. If CodeRabbit did not review the
+   change, it says that too: green checks are not a review.
 
 The gate refuses a change that:
 

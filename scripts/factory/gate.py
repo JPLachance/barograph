@@ -37,7 +37,7 @@ OWNER, PUBLIC, MAILBOX = "JPLachance", "barograph", "barograph-upkeep"
 API = "https://api.github.com"
 HERE = "/repos/%s/%s" % (OWNER, PUBLIC)
 # Not "security", whose fix would show the hole to everybody, and not "next", which changes nothing.
-TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn")
+TASKS = ("bugs", "docs", "simplify", "skills", "targets", "learn", "build")
 MAX_OPEN = 4
 MAX_ATTEMPTS = 6    # of a job that never got a Mac
 MAX_HOURS = 24      # without a result, a person looks
@@ -46,6 +46,7 @@ PAGE = 100
 GOOD = ("success", "neutral", "skipped")
 MARK = re.compile(r"^Factory-Change: ([0-9a-f]{64})$", re.M)
 BRANCH = re.compile(r"factory/([a-z]+)-[0-9a-f]{12}")   # the task, and the start of the change's ID
+REVIEWER = "coderabbitai[bot]"
 # swift-scan.yml scans only a change of these files, so its check exists only then.
 SWIFT_SCAN = "Swift scan (CodeQL)"
 SCANNED = ("exporter/**", "scripts/tests/sarif-check.sh", ".github/workflows/swift-scan.yml")
@@ -277,12 +278,24 @@ class Gate:
         if OWNER not in people + [(review["user"] or {}).get("login") for review in reviews]:
             self.robot("POST", "%s/pulls/%d/requested_reviewers" % (HERE, number), {"reviewers": [OWNER]})
 
-    def hand_over(self, pull, reason):
-        """Once for each commit: says why, and calls the maintainer. The pull request stays a draft."""
+    def say_once(self, pull, text):
         path = "%s/issues/%d/comments" % (HERE, pull["number"])
-        text = "The factory stopped at %s: %s. This one needs you." % (pull["head"]["sha"][:12], reason)
         if not any(c["body"] == text and (c["user"] or {}).get("login") == self.login for c in self.robot.pages(path)):
             self.robot("POST", path, {"body": text})
+
+    def say_if_not_reviewed(self, pull):
+        """Green checks look like a review. An AI wrote this change: say so if no other AI read this commit.
+
+        GitHub also counts CodeRabbit's answer in a thread as a review. That only hides this comment."""
+        number, sha = pull["number"], pull["head"]["sha"]
+        reviews = self.robot.pages("%s/pulls/%d/reviews" % (HERE, number))
+        if not any((review["user"] or {}).get("login") == REVIEWER and review["commit_id"] == sha for review in reviews):
+            self.say_once(pull, "When the checks became green, CodeRabbit had not reviewed %s. To ask for its review, write a "
+                                "comment with only `@coderabbitai review`." % sha[:12])
+
+    def hand_over(self, pull, reason):
+        """Once for each commit: says why, and calls the maintainer. The pull request stays a draft."""
+        self.say_once(pull, "The factory stopped at %s: %s. This one needs you." % (pull["head"]["sha"][:12], reason))
         self.ask_review(pull)
         return "needs you: " + reason
 
@@ -310,6 +323,7 @@ class Gate:
                 "variables": {"id": pull["node_id"]}})
             if answer.get("errors"):
                 raise Failure("GitHub did not take it out of draft")
+        self.say_if_not_reviewed(pull)   # also if the maintainer ended the draft first
         self.ask_review(pull)
         return "ready to review"
 

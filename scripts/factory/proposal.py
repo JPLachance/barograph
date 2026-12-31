@@ -33,7 +33,7 @@ JUDGES = ("agents.md", "agent.md", "claude.md", "gemini.md", "review.md", "*/age
           "scripts/install-hooks.sh", "scripts/sbom_audit.py", "sbom/reviewed.json", "*package.swift", "package.resolved",
           "*/package.resolved", "scripts/tests/*.sh", "scripts/tests/owner_text.py", "scripts/tests/owner-text-test.py",
           "scripts/tests/factory-test.py", "scripts/tests/docs-check.py", "scripts/tests/dashboard-check.py",
-          "scripts/tests/scorecard.py", "scripts/tests/docs-check-test.py", "scripts/tests/scorecard-test.py",
+          "scripts/tests/scorecard.py", "scripts/tests/proof.py", "scripts/tests/proof-test.py", "scripts/tests/docs-check-test.py", "scripts/tests/scorecard-test.py",
           "scripts/tests/sbom-audit-test.py", "scripts/tests/claude-settings-test.py", "*/securitytests.swift")
 
 

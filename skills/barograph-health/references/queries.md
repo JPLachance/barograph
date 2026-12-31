@@ -43,6 +43,7 @@ copy the netrc file.
 - Rank processes by totals, not `avg_over_time`, because short-lived processes inflate averages:
   `sum by (app) (sum_over_time(barograph_process_cpu_percent[48h])) * <interval> / 100 / 3600` = core-hours.
 - Rates already per second (`*_per_second`) total as `sum_over_time(...) * interval` bytes.
+  Not `integrate()`: it goes on with the last rate while the Mac sleeps or the program does not run.
 - Use subqueries for aggregate-over-time: `max_over_time((sum by (app) (x))[48h:1m])`.
 - The sampling interval may differ from 10 s (`BAROGRAPH_INTERVAL`): samples per hour = 3600 / interval.
 
