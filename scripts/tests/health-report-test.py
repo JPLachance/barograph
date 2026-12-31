@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests for the skill's health report: the hours that it says were not recorded, and
-what it says that barograph itself costs, and the time between two samples.
+what it says that barograph itself costs, which apps' memory grew, and the time between two samples.
 
 Run: python3 -I scripts/tests/health-report-test.py
 """
@@ -97,6 +97,63 @@ class OwnCost(unittest.TestCase):
         cost = report(24, {"count(barograph_exporter_info)": 1.0,
                            "%s / %s" % (total, samples): [({"app": "grafana"}, 250 * 400e6 / 1000)]})["barograph_cost"]
         self.assertEqual(cost["memory_mb_avg_by_app"], [{"name": "grafana", "value": 100.0}])
+
+
+class MemoryVM:
+    """Calculates the growth query from what the query says, over the samples of each process, one per minute.
+    It knows two forms: an average of each process that is then summed, and an average of the app's total. It
+    refuses any other one, so a mistake in the query cannot pass."""
+
+    FOOTPRINT = "barograph_process_footprint_bytes"
+    EACH_PROCESS = r"\(sum by \(app\) \(avg_over_time\(%s\[(\d+)h\]\)\) - sum by \(app\) \(avg_over_time\(%s\[(\d+)h\] offset (\d+)h\)\)\) > (\S+)"
+    TOTAL = (r"\(avg_over_time\(\(sum by \(app\) \(%s\)\)\[(\d+)h:1m\]\) - "
+             r"avg_over_time\(\(sum by \(app\) \(%s\)\)\[(\d+)h:1m\] offset (\d+)h\)\) > (\S+)")
+
+    def __init__(self, processes):
+        self.processes = processes   # one {minute before now: bytes} for each process of the app
+
+    def vector(self, query):
+        for form, average in ((self.EACH_PROCESS, self.each_process), (self.TOTAL, self.total)):
+            found = re.fullmatch(form % (self.FOOTPRINT, self.FOOTPRINT), query)
+            if found:
+                last, first, offset = (int(hours) * 60 for hours in found.groups()[:3])
+                growth = average(range(last)) - average(range(offset, offset + first))
+                return [({"app": "app"}, growth)] if growth > float(found[4]) else []
+        raise AssertionError("a query that this test does not know: " + query)
+
+    def each_process(self, minutes):
+        alive = [[p[m] for m in minutes if m in p] for p in self.processes]
+        return sum(sum(v) / len(v) for v in alive if v)
+
+    def total(self, minutes):
+        totals = [sum(p.get(m, 0) for p in self.processes) for m in minutes if any(m in p for p in self.processes)]
+        return sum(totals) / len(totals)
+
+
+class MemoryGrowth(unittest.TestCase):
+    def growth(self, *processes):
+        """What the report says, in GB, after 24 hours of these processes."""
+        recorded, asked = {"count(barograph_exporter_info)": 1.0}, []
+        with mock.patch.object(hr, "top", side_effect=lambda vm, q, *a, **k: asked.append(q) or []):
+            report(24, recorded)
+        query, = [q for q in asked if MemoryVM.FOOTPRINT in q and "offset" in q]
+        return report(24, {**recorded, query: MemoryVM(processes).vector(query)})["processes"]["memory_growth_gb"]
+
+    def grows_by(self, size):
+        """300 MB in the first 2 hours, then 300 MB and `size` in the last 2. The 2 GB between and before them must not count."""
+        return self.growth({m: 300e6 + size if m < 120 else 300e6 if 22 * 60 <= m < 24 * 60 else 2e9 for m in range(48 * 60)})
+
+    def test_short_processes_with_a_flat_total_are_no_growth(self):
+        # 300 MB all day: one process at first, then a new one each minute in the last 2 hours.
+        first = {m: 300e6 for m in range(120, 24 * 60)}
+        self.assertEqual(self.growth(first, *({m: 300e6} for m in range(120))), [])
+
+    def test_an_app_that_grows_is_still_reported(self):
+        self.assertEqual(self.grows_by(500e6), [{"name": "app", "value": 0.5}])
+
+    def test_only_a_growth_of_more_than_200_mb_is_reported(self):
+        self.assertEqual(self.grows_by(200e6), [])
+        self.assertEqual(self.grows_by(201e6), [{"name": "app", "value": 0.201}])
 
 
 class FanVM:

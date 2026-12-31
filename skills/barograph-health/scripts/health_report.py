@@ -372,9 +372,10 @@ def build(hours):
         "cpu_peak_pct_by_app": top(vm, "max_over_time((sum by (app) (%s))[%s:%s])" % (pc, W, sub), 6),
         "memory_gb_by_app_now": top(vm, "sum by (app) (%s)" % fp, 8, 1e-9),
         "memory_gb_by_app_peak": top(vm, "max_over_time((sum by (app) (%s))[%s:%s])" % (fp, W, sub), 8, 1e-9),
-        # Leak hint: average of the last 2 h minus the first 2 h of the window, > 200 MB.
-        "memory_growth_gb": top(vm, "(sum by (app) (avg_over_time(%s[2h])) - sum by (app) "
-                                    "(avg_over_time(%s[2h] offset %dh))) > 2e8" % (fp, fp, back), 6, 1e-9),
+        # Leak hint: the app's total, averaged over the last 2 h minus over the first 2 h, > 200 MB. The
+        # total first: a sum of each process's average counts each short-lived process as if it had stayed.
+        "memory_growth_gb": top(vm, "(avg_over_time((sum by (app) (%s))[2h:1m]) - "
+                                    "avg_over_time((sum by (app) (%s))[2h:1m] offset %dh)) > 2e8" % (fp, fp, back), 6, 1e-9),
         "wakeups_per_s_by_process": top(vm, "sum by (process) (sum_over_time(barograph_process_wakeups_per_second[%s])) / %s"
                                         % (W, n), 8, label="process"),
         "disk_write_gb_by_process": top(vm, "sum by (process) (sum_over_time(barograph_process_disk_write_bytes_per_second[%s])) * %s / 1e9"
