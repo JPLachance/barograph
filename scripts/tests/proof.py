@@ -30,14 +30,16 @@ TESTS = ("scripts/tests/", "exporter/Tests/")
 SECONDS = 300
 MISTAKE_SECONDS = 240   # for all the mistakes together: CI's job has 10 minutes
 SWAP = {"+": "-", "-": "+", "*": "/", "/": "*", "<": ">=", ">=": "<", ">": "<=", "<=": ">", "==": "!=", "!=": "==", "and": "or", "or": "and",
+        "in": "not in", "not in": "in",
         "+=": "-=", "-=": "+=", "*=": "/=", "/=": "*=", "//": "*", "%": "*", "**": "*", "//=": "*=", "%=": "*=", "**=": "*="}
 QUERY = re.compile(r"_over_time\(|\b(?:rate|increase)\(|\bby \(|\bbarograph_[a-z]")
-WORD = r"\b(?!(?:and|or|unless|by|without|on|ignoring|offset|bool|group_left|group_right)\b)[a-z_]+\b"
+WORD = r"\b(?!(?:and|or|unless|default|if|ifnot|by|without|on|ignoring|offset|bool|group_left|group_right)\b)[a-z_]+\b"
 PROSE = re.compile(WORD + " " + WORD)   # two words that no query has side by side
 IN_BRACES = re.compile(r"\{[^{}]*\}")   # labels, or a value of an f-string
-IN_QUERY = re.compile(r"[=!<>]=(?!~)|[+*/<>]|(?<![a-z])-|-(?![a-z])|\b(?:and|or)\b|(?<![\w.%])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
+IN_QUERY = re.compile(r"[=!<>]=(?!~)|[+*/%<>]|(?<![a-z])-|-(?![a-z])|\b(?:and|or)\b|(?<![\w.%])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
+PERCENT_FORMAT = re.compile(r"%(?:%|(?:\([^)]*\))?[#0 +\-]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?[diouxXeEfFgGcrsa])")
 F_STRING = re.compile(r"[rR]?[fF][rR]?[\"']")
-OPERATOR = re.compile(r"[-+*/%<>]|[=!]=|\b(?:and|or)\b")
+OPERATOR = re.compile(r"[-+*/%<>]|[=!]=|\b(?:and|or|in)\b")
 
 
 def git(root, *arguments):
@@ -120,6 +122,7 @@ def places(text):
         starts.append(starts[-1] + len(line) + 1)
     names = tokenize.tok_name
     before, first, strings, depth = None, "", [], 0   # strings: the pieces that Python joins to one text. depth: in an f-string
+    not_at = None
     for token in tokenize.generate_tokens(io.StringIO(text).readline):
         kind, at = names[token.type], starts[token.start[0] - 1] + token.start[1]
         if kind in ("COMMENT", "NL"):
@@ -131,23 +134,29 @@ def places(text):
             depth += (kind == "FSTRING_START") - (kind == "FSTRING_END")
         elif strings and not depth:
             if kind != "NEWLINE" or first not in ("NEWLINE", "INDENT", "DEDENT"):   # if not, it is a docstring
-                yield from places_in_query(strings)
+                yield from places_in_query(strings, token.string == "%")
             strings = []
         if kind == "NUMBER":
-            yield at, token.string, "1" + token.string
+            prefix = 2 if token.string[:2].lower() in ("0x", "0b", "0o") else 0
+            yield at, token.string, token.string[:prefix] + "1" + token.string[prefix:]
+        elif token.string == "in" and not_at is not None:
+            yield not_at, text[not_at:at + len(token.string)], SWAP["not in"]
         elif token.string == "%" and before and names[before.type] in ("STRING", "FSTRING_END"):
             pass   # it puts values in a text
         elif token.string in SWAP and kind in ("OP", "NAME") and ends_a_value(before, names):
             yield at, token.string, SWAP[token.string]
+        not_at = at if token.string == "not" and ends_a_value(before, names) else None
         before = token
 
 
-def places_in_query(strings):
+def places_in_query(strings, percent_format=False):
     hidden = [IN_BRACES.sub(lambda found: "_" * len(found[0]), string) for _, string in strings]
     # Without the quotes, as Python joins them.
     joined = "".join(re.sub(r"^[a-zA-Z]*[\"']+|[\"']+$", "", string) for string in hidden)
     if QUERY.search("".join(string for _, string in strings)) and not PROSE.search(joined):
         for (at, _), string in zip(strings, hidden):
+            if percent_format:
+                string = PERCENT_FORMAT.sub(lambda found: " " * len(found[0]), string)
             for found in IN_QUERY.finditer(string):
                 yield at + found.start(), found[0], SWAP.get(found[0], "1" + found[0])
 
@@ -172,7 +181,7 @@ def mistakes(text, lines):
                 compile(wrong, "x", "exec")
             except (SyntaxError, ValueError):
                 continue
-            found.append((line, old, new, wrong))
+            found.append((line, "not in" if new == "in" else old, new, wrong))
     return sorted(found, key=lambda mistake: mistake[1] not in SWAP)
 
 
@@ -213,13 +222,18 @@ def notice(root, base, branch):
 
         def noticed(file, text, test, seconds=SECONDS):
             """If the test fails with this text in the file. None: there was no time to know."""
+            if time.monotonic() >= end:
+                return None
             # What an earlier run left, also in __pycache__, must not decide this one.
             git(folder, "reset", "-q", "--hard", tip)
             git(folder, "clean", "-ffdxq")
             file.write_text(text, encoding="utf-8")
             # An empty home folder: a wrong program must not reach the files of the person who runs this.
             with tempfile.TemporaryDirectory() as home:
-                failed = fails(folder, test, max(0, min(seconds, end - time.monotonic())), home)
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    return None
+                failed = fails(folder, test, min(seconds, remaining), home)
             return None if time.monotonic() >= end else failed
 
         for path in paths:

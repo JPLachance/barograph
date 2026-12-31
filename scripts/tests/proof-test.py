@@ -4,6 +4,7 @@
 Usage: python3 -I scripts/tests/proof-test.py
 """
 import importlib.util
+import itertools
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,20 @@ class Notice(Repository):
     def test_a_stand_in_that_reads_the_query_is_enough(self):
         self.assertEqual(self.notice(BUILD, GROWTH, READS), (["proof: the tests notice 2 mistakes made on purpose in scripts/growth.py"], True))
 
+    def test_a_stand_in_that_ignores_query_arithmetic_is_stopped(self):
+        for operator, replacement in (("/", "*"), ("%", "*")):
+            with self.subTest(operator=operator):
+                code = 'def ask(vm):\n    return vm("sum(barograph_x) %s 5 > 0")\n' % operator
+                test = ASK + "assert ask(lambda query: '>' in query)\n"
+                said, well = self.notice(BUILD, code, test)
+                self.assertIn("proof: no test notices %s in place of %s: scripts/growth.py:2" % (replacement, operator), said)
+                self.assertFalse(well)
+
+    def test_loading_a_membership_function_does_not_notice_a_wrong_result(self):
+        said, well = self.notice(BUILD, "def ask(value, allowed):\n    return value in allowed\n", ASK)
+        self.assertIn("proof: no test notices not in in place of in: scripts/growth.py:2", said)
+        self.assertFalse(well)
+
     def test_only_bugs_and_build_are_stopped(self):
         self.assertFalse(self.notice(BUGS, GROWTH, BLIND)[1])
         for branch in (OTHER, "", "my-branch"):
@@ -144,6 +159,27 @@ class Notice(Repository):
             said, well = self.notice(BUILD, GROWTH, READS)
         self.assertIn("proof: could not try 2 of the 2 mistakes in scripts/growth.py", said)
         self.assertFalse(well, "a mistake that was not tried is not noticed")
+
+    def test_no_more_runs_or_resets_after_the_baseline_uses_the_budget(self):
+        after_baseline = None
+        with mock.patch.object(proof.time, "monotonic", return_value=0) as clock, \
+             mock.patch.object(proof, "git", wraps=proof.git) as git, \
+             mock.patch.object(proof, "fails") as fails:
+            def run(*args):
+                nonlocal after_baseline
+                if fails.call_count == 1:
+                    return True  # the test loads the file
+                if fails.call_count == 2:
+                    after_baseline = git.call_count
+                    clock.side_effect = itertools.chain([0], itertools.repeat(proof.MISTAKE_SECONDS))
+                return False
+
+            fails.side_effect = run
+            said, well = self.notice(BUILD, GROWTH, READS)
+        self.assertEqual(fails.call_count, 2)
+        self.assertEqual(git.call_count, after_baseline)
+        self.assertIn("proof: could not try 2 of the 2 mistakes in scripts/growth.py", said)
+        self.assertFalse(well)
 
     def test_a_test_that_only_names_the_file_does_not_count(self):
         said, well = self.notice(BUILD, GROWTH, "paths = ['scripts/growth.py']\n")
@@ -212,6 +248,21 @@ class Notice(Repository):
         self.assertEqual(self.swaps('x = "sum(barograph_x)/sum(barograph_y)>5"\n'), [("/", "*"), (">", "<="), ("5", "15")])
         self.assertEqual(self.swaps('x = ("sum by (app) (barograph_x) "\n     "- sum by (app) (barograph_y)")\n'), [("-", "+")])
         self.assertEqual(self.swaps('x = f"rate(barograph_x[{w}]) - rate(barograph_y[{w}]) > 5"\n'), [("-", "+"), (">", "<="), ("5", "15")])
+        for operator in ("default", "if", "ifnot"):
+            with self.subTest(operator=operator):
+                self.assertEqual(self.swaps('x = "barograph_x %s barograph_y>5"\n' % operator),
+                                 [(">", "<="), ("5", "15")])
+                self.assertEqual(self.swaps('x = "sum(barograph_x)/sum(barograph_y) %s barograph_z"\n' % operator),
+                                 [("/", "*")])
+
+    def test_membership_comparisons_swap_in_but_loops_do_not(self):
+        self.assertEqual(self.swaps("x = a not  in b\ny = [a for a in b if a in c]\n"),
+                         [("not in", "in"), ("in", "not in")])
+
+    def test_prefixed_numbers_change_value_and_keep_their_base(self):
+        for literal, replacement in (("0x10", "0x110"), ("0B_10", "0B1_10"), ("0o10", "0o110")):
+            with self.subTest(literal=literal):
+                self.assertEqual(self.swaps("x = " + literal + "\n"), [(literal, replacement)])
 
     def test_a_message_that_names_a_metric_is_no_query(self):
         for text in ("no barograph_ metrics yet - install it and wait", "barograph_cpu_percent is missing - run doctor or wait"):
