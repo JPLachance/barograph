@@ -6,6 +6,7 @@ Usage: python3 -I scripts/tests/proof-test.py
 import importlib.util
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -168,6 +169,30 @@ class Notice(Repository):
         time.sleep(0.5)
         self.assertEqual((self.root / "alive").stat().st_size, size)
 
+    def test_what_an_earlier_run_left_does_not_notice_a_mistake(self):
+        for left in ("'left'", "os.path.expanduser('~/left')"):
+            said, well = self.notice(BUILD, "x = 3 - 1\n", "import os, runpy\nrunpy.run_path('scripts/growth.py')\nopen(%s, 'x').close()\n" % left)
+            self.assertIn("proof: no test notices + in place of -: scripts/growth.py:1", said)
+            self.assertFalse(well)
+
+    def test_a_test_that_loads_the_file_through_another_counts(self):
+        self.commit({"scripts/growth.py": "x = 3 - 1\n", "scripts/entry.py": "import runpy\nx = runpy.run_path('scripts/growth.py')['x']\n"})
+        for check, enough in (("", False), ("['x'] == 2", True)):
+            self.commit({"scripts/tests/behavior-test.py": "import runpy\nassert runpy.run_path('scripts/entry.py')%s\n" % check})
+            self.assertEqual(proof.notice(self.root, self.base, BUILD)[1], enough)
+
+    def test_a_file_that_became_a_folder_has_no_lines_to_try(self):
+        self.base = self.commit({"scripts/growth.py": "x = 1\n"})
+        (self.root / "scripts/growth.py").unlink()
+        self.commit({"scripts/growth.py/child": "x"})
+        self.assertEqual(proof.notice(self.root, self.base, BUILD), ([], True))
+
+    def test_an_f_string_that_calculates_is_tried_or_said(self):
+        text = 'x = f"{3 - 1}"\ny = f"{x} - {x:>5}"\n'
+        tried, said = [old for old, _ in self.swaps(text)], proof.not_visible(text, {1})
+        self.assertEqual(("-" in tried, said), (True, []) if sys.version_info >= (3, 12) else (False, [1]))
+        self.assertEqual(proof.not_visible('y = f"{x} - 1"\n', {1}), [])
+
     def swaps(self, text):
         return [(old, new) for _, old, new, _ in proof.mistakes(text, set(range(1, 99)))]
 
@@ -177,6 +202,9 @@ class Notice(Repository):
 
     def test_each_kind_of_operator_becomes_another(self):
         self.assertEqual(self.swaps("x += a\nx /= b\n"), [("+=", "-="), ("/=", "*=")])
+        self.assertEqual(self.swaps("x = a // b % c ** d\nx //= a\n"), [("//", "*"), ("%", "*"), ("**", "*"), ("//=", "*=")])
+        self.assertEqual(self.swaps("x = 'a %s' % b\n"), [])
+        self.assertEqual(self.swaps('x = "rate(barograph_x[2h]) > 1e+6"\n'), [(">", "<="), ("2", "12"), ("1e+6", "11e+6")])
         self.assertEqual(self.swaps("x = a < b and c == d or None\n"), [("<", ">="), ("and", "or"), ("==", "!="), ("or", "and")])
         self.assertEqual(self.swaps('x = "rate(barograph_x[2h:1m]) / 5 > 2e8"\n'), [("/", "*"), (">", "<="), ("2", "12"), ("1", "11"), ("5", "15"), ("2e8", "12e8")])
 

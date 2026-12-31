@@ -9,14 +9,13 @@ Then it makes mistakes on purpose in the lines that the change adds, one at a ti
 also inside a query of VictoriaMetrics. A test with a stand-in that does not read the query passes with a wrong query too.
 For the factory's "bugs" and "build" tasks, an operator that no test notices is an error, and so is one that there was no time to try. A number is only information.
 
-Standard library and Git only.
+Standard library and Git only. Python 3.12 or newer also tries the operators in an f-string. An older one names the lines.
 Usage: python3 -I scripts/tests/proof.py BASE    (BASE: the commit before the change)
 """
 import io
 import keyword
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -31,12 +30,14 @@ TESTS = ("scripts/tests/", "exporter/Tests/")
 SECONDS = 300
 MISTAKE_SECONDS = 240   # for all the mistakes together: CI's job has 10 minutes
 SWAP = {"+": "-", "-": "+", "*": "/", "/": "*", "<": ">=", ">=": "<", ">": "<=", "<=": ">", "==": "!=", "!=": "==", "and": "or", "or": "and",
-        "+=": "-=", "-=": "+=", "*=": "/=", "/=": "*="}
+        "+=": "-=", "-=": "+=", "*=": "/=", "/=": "*=", "//": "*", "%": "*", "**": "*", "//=": "*=", "%=": "*=", "**=": "*="}
 QUERY = re.compile(r"_over_time\(|\b(?:rate|increase)\(|\bby \(|\bbarograph_[a-z]")
 WORD = r"\b(?!(?:and|or|unless|by|without|on|ignoring|offset|bool|group_left|group_right)\b)[a-z_]+\b"
 PROSE = re.compile(WORD + " " + WORD)   # two words that no query has side by side
 IN_BRACES = re.compile(r"\{[^{}]*\}")   # labels, or a value of an f-string
-IN_QUERY = re.compile(r"[=!<>]=(?!~)|[+*/<>]|(?<![a-z])-|-(?![a-z])|\b(?:and|or)\b|(?<![\w.%])\d+(?:\.\d+)?(?:e-?\d+)?")
+IN_QUERY = re.compile(r"[=!<>]=(?!~)|[+*/<>]|(?<![a-z])-|-(?![a-z])|\b(?:and|or)\b|(?<![\w.%])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
+F_STRING = re.compile(r"[rR]?[fF][rR]?[\"']")
+OPERATOR = re.compile(r"[-+*/%<>]|[=!]=|\b(?:and|or)\b")
 
 
 def git(root, *arguments):
@@ -82,7 +83,7 @@ def fails(folder, test, seconds=SECONDS, home=None):
 def prove(root, base, branch):
     """(what to say, True if the change may continue)"""
     paths = changed(root, base)
-    tests = [path for path in paths if path.startswith("scripts/tests/") and path.endswith("-test.py") and Path(root, path).exists()]
+    tests = [path for path in paths if is_test(path) and Path(root, path).is_file()]
     if not any(path.endswith(".py") and not path.startswith(TESTS) for path in paths):
         return ["proof: no Python code changed, so there is nothing to prove here"], True
     old, new = git(root, "rev-parse", base, "HEAD").decode().split()
@@ -134,6 +135,8 @@ def places(text):
             strings = []
         if kind == "NUMBER":
             yield at, token.string, "1" + token.string
+        elif token.string == "%" and before and names[before.type] in ("STRING", "FSTRING_END"):
+            pass   # it puts values in a text
         elif token.string in SWAP and kind in ("OP", "NAME") and ends_a_value(before, names):
             yield at, token.string, SWAP[token.string]
         before = token
@@ -173,38 +176,65 @@ def mistakes(text, lines):
     return sorted(found, key=lambda mistake: mistake[1] not in SWAP)
 
 
+def not_visible(text, lines):
+    """The lines with an f-string that calculates, if this Python is older than 3.12: it does not split an f-string."""
+    return [token.start[0] for token in tokenize.generate_tokens(io.StringIO(text).readline)
+            if token.type == tokenize.STRING and F_STRING.match(token.string) and lines.intersection(range(token.start[0], token.end[0] + 1))
+            and any(OPERATOR.search(value) for value in IN_BRACES.findall(token.string))]
+
+
+def is_test(name):
+    return name.startswith("scripts/tests/") and name.endswith("-test.py")
+
+
+def tests_of(folder, path):
+    """(the tests that name this file, the tests that only name a file that leads to it)"""
+    texts = {name: Path(folder, name).read_text(encoding="utf-8", errors="replace")
+             for name in git(folder, "ls-files", "-z", "--", "*.py").decode().split("\0")[:-1] if Path(folder, name).is_file()}
+    found, new, direct = {path}, {path}, None
+    while new:
+        words = re.compile(r"\b(?:%s)\b" % "|".join(re.escape(Path(name).stem) for name in sorted(new)))
+        new = {name for name, text in texts.items() if name not in found and words.search(text)}
+        found |= new
+        new = {name for name in new if not name.endswith("-test.py")}
+        if direct is None:
+            direct = {name for name in found if is_test(name)}
+    return direct, {name for name in found if is_test(name)} - direct
+
+
 def notice(root, base, branch):
     """(what to say, True if the change may continue)"""
     said, well, end = [], True, time.monotonic() + MISTAKE_SECONDS
     touched = changed(root, base)
-    paths = [path for path in touched if path.endswith(".py") and not path.endswith("-test.py") and Path(root, path).exists()]
-    # An empty home folder: a wrong program must not reach the files of the person who runs this.
-    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as home:
-        copy(root, folder, git(root, "rev-parse", "HEAD").decode().strip())
+    paths = [path for path in touched if path.endswith(".py") and not path.endswith("-test.py") and Path(root, path).is_file() and not Path(root, path).is_symlink()]
+    tip = git(root, "rev-parse", "HEAD").decode().strip()
+    with tempfile.TemporaryDirectory() as folder:
+        copy(root, folder, tip)
 
         def noticed(file, text, test, seconds=SECONDS):
             """If the test fails with this text in the file. None: there was no time to know."""
-            right = file.read_bytes()
+            # What an earlier run left, also in __pycache__, must not decide this one.
+            git(folder, "reset", "-q", "--hard", tip)
+            git(folder, "clean", "-ffdxq")
             file.write_text(text, encoding="utf-8")
-            # Python takes its copy for the same file if the size and the second are the same.
-            shutil.rmtree(file.parent / "__pycache__", ignore_errors=True)
-            try:
+            # An empty home folder: a wrong program must not reach the files of the person who runs this.
+            with tempfile.TemporaryDirectory() as home:
                 failed = fails(folder, test, max(0, min(seconds, end - time.monotonic())), home)
-                return None if time.monotonic() >= end else failed
-            finally:
-                file.write_bytes(right)
-                shutil.rmtree(file.parent / "__pycache__", ignore_errors=True)
+            return None if time.monotonic() >= end else failed
 
         for path in paths:
             file = Path(folder, path)
-            text = file.read_text(encoding="utf-8")
-            wrong = mistakes(text, added_lines(root, base, path))
+            git(folder, "reset", "-q", "--hard", tip)
+            text, lines = file.read_text(encoding="utf-8"), added_lines(root, base, path)
+            said += ["proof: this Python cannot try the operators in the f-string at %s:%d. Python 3.12 or newer can" % (path, line) for line in not_visible(text, lines)]
+            wrong = mistakes(text, lines)
             if not wrong:
                 continue
             tests, broken = [], False
-            candidates = [test.relative_to(folder).as_posix() for test in Path(folder, "scripts/tests").glob("*-test.py")
-                          if re.search(r"\b%s\b" % re.escape(file.stem), test.read_text(encoding="utf-8"))]
-            for test in sorted(candidates, key=lambda test: (test not in touched, test)):
+            direct, indirect = tests_of(folder, path)
+            for test in sorted(direct | indirect, key=lambda test: (test in indirect, test not in touched, test)):
+                if test in indirect and (tests or broken):
+                    break   # the time is for the tests of the file itself
                 # A name can be only data. A test that uses the file fails when the file only stops.
                 if noticed(file, "raise SystemExit('broken on purpose')\n", test) is False:
                     continue
