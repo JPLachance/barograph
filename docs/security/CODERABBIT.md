@@ -8,7 +8,7 @@ rest on, and the settings outside this repository that make that true.
 1. A branch never supplies the policy that decides whether it is approved.
 2. No pull request merges before the required checks pass on its latest commit, whatever
    CodeRabbit said and whoever merges.
-3. An approval from CodeRabbit is never enough to merge.
+3. An approval from CodeRabbit is never enough to merge what others wrote, or what judges a change.
 
 `.coderabbit.yaml` can't do this alone. By default CodeRabbit reviews a branch of this
 repository with that branch's copy of the file, and it doesn't wait for GitHub Actions
@@ -20,12 +20,17 @@ risk is moderate or lower and the error-mode checks in `.coderabbit.yaml` pass. 
 approves a change to the paths in the YAML below, and authors can't tell it to approve
 their own pull request.
 
+GitHub counts the code owner's review as given when the owner opened the pull request. Claude's sessions
+open theirs in the maintainer's name. So there, CodeRabbit's approval meets the review rule: GitHub shows
+"approved" although no person read the change.
+
 | Layer | Where | Holds | If it is lost |
 |---|---|---|---|
 | Pinned configuration | CodeRabbit, web | 1 | the next layer still withholds approval from any branch that edits the policy |
 | Global overrides | CodeRabbit, web | 1 | the pin still holds |
 | Ruleset "main checks" | GitHub | 2 | the `main` ruleset still asks for the checks, but an admin can bypass it |
-| Code owner review | GitHub, `main` ruleset | 3 | don't remove it |
+| Code owner review | GitHub, `main` ruleset | 3, for pull requests by others | don't remove it |
+| Paths without approval | the YAML below | 3, for the maintainer's own pull requests | read such a pull request before you merge it |
 
 ## Set up, in this order
 
@@ -78,17 +83,26 @@ reviews:
             - CONTRIBUTING.md
             - SECURITY.md
             - docs/security/**
+            - "**/*Package.swift"
+            - "**/Package@*.swift"
+            - "**/Package.resolved"
+            - "**/*SecurityTests.swift"
+            - scripts/factory/**
             - scripts/install-hooks.sh
             - scripts/sbom_audit.py
-            - scripts/tests/common-test.sh
-            - scripts/tests/e2e-stack.sh
-            - scripts/tests/local-ci.sh
-            - scripts/tests/mutation-test.sh
+            - "scripts/tests/**/*.sh"
+            - scripts/tests/claude-settings-test.py
+            - scripts/tests/dashboard-check.py
+            - scripts/tests/docs-check.py
+            - scripts/tests/docs-check-test.py
+            - scripts/tests/factory-test.py
             - scripts/tests/owner-text-test.py
             - scripts/tests/owner_text.py
-            - scripts/tests/sarif-check.sh
-            - scripts/tests/security-invariants.sh
-            - scripts/tests/semgrep.sh
+            - scripts/tests/proof.py
+            - scripts/tests/proof-test.py
+            - scripts/tests/sbom-audit-test.py
+            - scripts/tests/scorecard.py
+            - scripts/tests/scorecard-test.py
             - sbom/reviewed.json
 ```
 

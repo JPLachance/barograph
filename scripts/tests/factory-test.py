@@ -104,10 +104,21 @@ class Proposals(Workshop):
             with self.subTest(name):
                 self.refused("judges" if "@" not in name else "unusual", self.propose({name: HOSTILE}))
 
-    def test_every_path_that_coderabbit_may_not_approve_is_refused(self):
+    def never_approved(self):
         paths = re.findall(r"^            - \"?([^\"\n]+)", (ROOT / "docs/security/CODERABBIT.md").read_text(), re.M)
         self.assertGreater(len(paths), 20)
-        for path in paths:
+        return paths
+
+    def test_coderabbit_may_not_approve_what_the_gate_refuses(self):
+        signs = {"**/": "(.*/)?", "**": ".*", "*": "[^/]*"}
+        rules = [re.sub(r"\*\*/|\*\*|\*|[^*]+", lambda part: signs.get(part[0]) or re.escape(part[0]), path.lower()) for path in self.never_approved()]
+        for judge in proposal.JUDGES:
+            for name in (judge.replace("*", "x"), judge.replace("*", "x/y")):
+                with self.subTest(name):
+                    self.assertTrue(any(re.fullmatch(rule, name) for rule in rules))
+
+    def test_every_path_that_coderabbit_may_not_approve_is_refused(self):
+        for path in self.never_approved():
             path = path.replace("**/", "").replace("**", "x").replace("*", "x")
             with self.subTest(path):
                 self.assertTrue(proposal.is_judge(path) or not proposal.SAFE_PATH.fullmatch(path))
