@@ -82,6 +82,9 @@ an issue there, and the tasks *next* and *security* write no orders.
 - Keep it small: one topic that a person can review in ten minutes. If it needs more, write the
   plan in your report, and stop.
 - Add a test that fails without the fix. Use the pages in `AGENTS.md` for your type of change.
+- After your commit, run `python3 -I scripts/tests/proof.py origin/main`. It makes mistakes in your Python lines on purpose. Correct
+  the test until it notices each operator that the output names. CI stops a *bugs* or *build* change that has one left. For a
+  number in the output, decide if a wrong one would matter, and if so, test it.
 - Put that test in a file outside `JUDGES` if CI runs one that fits. If not, the gate refuses the change: say in the
   first line of your report that only a conversation can publish it.
 - Prove it with the [verify](../verify/SKILL.md) skill, and measure again.

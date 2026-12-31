@@ -22,6 +22,11 @@ home folder.
 | Installation, Grafana or VictoriaMetrics settings | `(cd exporter && swift build -c release) && scripts/tests/e2e-stack.sh`, which starts the real programs. On Linux with Docker, only `scripts/tests/e2e-stack.sh`, and not as root. |
 | A shell script or Python, without a Mac | `scripts/tests/bash-3.2.sh bash scripts/tests/common-test.sh`, or `scripts/tests/python-3.9.sh` |
 
+A stand-in for a program, such as a made-up VictoriaMetrics, must calculate its answer from the query that it gets, or refuse the
+query. If it knows the answer by itself, the test also passes with a wrong query. To see which mistakes your Python tests do not
+notice, commit, then run `python3 -I scripts/tests/proof.py origin/main`: it changes the operators and numbers in your lines, one
+at a time.
+
 Before you push, run everything:
 
 ```bash
