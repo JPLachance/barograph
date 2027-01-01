@@ -89,6 +89,7 @@ gate, because a public fix also shows the problem.
 At most four of these pull requests are open, one for each task. The gate never changes a pull request after it opened it. A
 newer proposal of that task waits until the pull request is merged or closed. To see what the gate did, read its last run on
 the *Actions* page.
+To count what it delivered in each month, run `python3 -I scripts/tests/factory-results.py`.
 
 ### Set up the gate
 
