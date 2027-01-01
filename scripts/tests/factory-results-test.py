@@ -14,7 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("results", ROOT / "scripts/tests/factory-results.py")
 results = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(results)
+with unittest.mock.patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("asked GitHub")):
+    spec.loader.exec_module(results)   # a test never counts real pull requests
 
 
 def pull(task, created, merged=None, closed=None, user="Bot", repository="JPLachance/barograph", branch=None):
@@ -93,6 +94,7 @@ class Reading(unittest.TestCase):
         request = asked.call_args[0][0]
         self.assertEqual(request.full_url, "https://api.github.com/repos/x")
         self.assertIsNone(request.get_header("Authorization"))
+        self.assertEqual(asked.call_args[1]["timeout"], 30)
 
     def test_a_refusal_ends_with_one_sentence(self):
         for error, said in ((urllib.error.HTTPError("u", 403, "SECRET", {}, None), "GitHub answered 403"),
