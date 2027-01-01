@@ -49,6 +49,10 @@ At the top of *macOS Process Explorer*:
 ## Change a dashboard
 
 You can edit a dashboard in Grafana, but an update of barograph replaces your changes. To keep
-them, use *Save as* and give the copy a new name.
+them, save a copy:
+
+1. Select *Edit*, and make your changes.
+2. Open the menu beside *Save*, and select *Save as copy*.
+3. Give the copy a new name, and select *Save*.
 
 For your own questions, see [Query the data](query-data.md).
