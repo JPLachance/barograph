@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the skill's health report: the hours that it says were not recorded, and
-what it says that barograph itself costs, which apps' memory grew, and the time between two samples.
+what it says that barograph itself costs, which apps' memory grew, the time between two samples,
+and its findings.
 
 Run: python3 -I scripts/tests/health-report-test.py
 """
@@ -244,6 +245,81 @@ class SamplingInterval(unittest.TestCase):
     def test_the_setting_counts_before_two_samples(self):
         self.assertEqual(self.coverage([0], 1, "30")[0], 30)
         self.assertEqual(self.coverage([0], None, None)[0], 10)
+
+
+class Flags(unittest.TestCase):
+    """Each finding, on both sides of its limit."""
+
+    def flags(self, **changes):
+        """The findings of a healthy Mac after these changes, as "severity: finding"."""
+        r = {"memory": {}, "disk": {}, "thermal": {}, "sleep": {"settings": {}}, "processes": {"memory_growth_gb": []},
+             "barograph_cost": {"cpu_pct_of_one_core_by_app": []}, "exporter": {}}
+        r.update(changes)
+        return ["%(severity)s: %(finding)s" % f for f in hr.flags(r)]
+
+    def limit(self, section, key, at, above, finding):
+        self.assertEqual(self.flags(**{section: {key: at}}), [])
+        self.assertEqual(self.flags(**{section: {key: above}}), [finding])
+
+    def test_nothing_recorded_is_no_finding(self):
+        self.assertEqual(self.flags(), [])
+        self.assertEqual(self.flags(battery={"charge_pct": 40.0}), [])
+
+    def test_memory_pressure_by_time_and_by_level(self):
+        def pressure(time_pct, level):
+            return self.flags(memory={"pressure_time_pct": time_pct, "pressure_max": level})
+
+        self.assertEqual(pressure(5.0, 1.0), [])
+        self.assertEqual(pressure(5.5, 1.0), ["high: Memory pressure elevated 6% of the time (max level 1.0)"])
+        self.assertEqual(pressure(None, 2.0), ["high: Memory pressure elevated 0% of the time (max level 2.0)"])
+
+    def test_swap(self):
+        self.limit("memory", "swap_used_gb_max", 2.0, 2.5, "medium: Swap reached 2.5 GB")
+
+    def test_thermal_state(self):
+        self.limit("thermal", "serious_or_worse_time_pct", 0.5, 0.6, "medium: Thermal state serious or worse 0.6% of the time")
+
+    def test_startup_disk(self):
+        self.limit("disk", "data_volume_used_pct", 85.0, 85.6, "high: Startup disk 86% full")
+
+    def test_disk_errors(self):
+        self.limit("disk", "io_errors", 0.0, 3.0, "high: 3 disk I/O errors")
+
+    def test_battery_health_below_80_percent(self):
+        self.assertEqual(self.flags(battery={"health_pct": 80.0, "cycles": 900.0}), [])
+        self.assertEqual(self.flags(battery={"health_pct": 79.5, "cycles": 900.0}),
+                         ["medium: Battery health 79.5% after 900 cycles (below 80%)"])
+
+    def test_battery_held_full(self):
+        self.limit("battery", "at_100_on_ac_time_pct", 50.0, 50.5, "low: Battery held at ~100% on AC 50% of the time")
+
+    def test_a_display_that_never_sleeps(self):
+        settings = {"AC Power": {"displaysleep": "0"}, "Battery Power": {"displaysleep": "1"}}
+        self.assertEqual(self.flags(sleep={"settings": settings}),
+                         ["medium: Display never sleeps on AC Power; while the display is on the Mac never idle-sleeps"])
+
+    def test_memory_growth(self):
+        self.assertEqual(self.flags(processes={"memory_growth_gb": [{"name": "app", "value": 0.5}]}),
+                         ["low: app memory grew 0.50 GB across the window (check its chart before calling it a leak)"])
+
+    def test_the_cpu_of_all_of_barograph(self):
+        def cpu(*values):
+            return self.flags(barograph_cost={"cpu_pct_of_one_core_by_app": [{"name": "a", "value": v} for v in values]})
+
+        self.assertEqual(cpu(2.0, 3.0), [])
+        self.assertEqual(cpu(2.5, 3.0), ["medium: barograph uses more than 5% of one core"])
+
+    def test_slow_collections(self):
+        self.limit("exporter", "collect_s_p99", 2.0, 2.5, "medium: Exporter collections are slow (p99 > 2 s)")
+
+    def test_an_exporter_without_root(self):
+        self.assertEqual(self.flags(exporter={"running_as_root": 1.0}), [])
+        self.assertEqual(self.flags(exporter={"running_as_root": 0.0}), [
+            "info: Root exporter not installed: per-process data covers only this user's processes, no CPU/GPU power"])
+
+    def test_folded_processes(self):
+        self.limit("exporter", "process_keys_folded_max", 0.0, 1.0,
+                   "info: Exporter hit its process cap; some processes are folded into one 'other' entry")
 
 
 if __name__ == "__main__":
