@@ -66,18 +66,18 @@ def plain(text, limit):
 
 
 class Proposal:
-    """repository: a bare clone of ours, which this fills with the proposal's objects."""
+    """repository: a bare clone of ours, which this fills with the proposal's objects. after: a commit that it must contain."""
 
-    def __init__(self, bundle, repository, main):
+    def __init__(self, bundle, repository, main, after=None):
         if len(bundle) > MAX_BUNDLE:
             raise Refused("the bundle is too big")
         self.repository = repository
         try:
-            self._read(bundle, main)
+            self._read(bundle, main, after)
         except (subprocess.SubprocessError, ValueError):
             raise Refused("Git cannot read the bundle, or it does not start from main") from None
 
-    def _read(self, bundle, main):
+    def _read(self, bundle, main, after):
         path = os.path.join(str(self.repository), "proposal.bundle")
         with open(path, "wb") as f:
             f.write(bundle)
@@ -87,6 +87,8 @@ class Proposal:
         self.head = head = heads[0][0].decode()
         git(self.repository, "-c", "transfer.fsckObjects=true", "fetch", "-q", "--no-tags", path,
             "+%s:refs/proposal" % heads[0][1].decode())
+        if after and after.encode() not in git(self.repository, "rev-list", head, "^" + main).split():
+            raise Refused("it does not start from the pull request")
         self.base = git(self.repository, "merge-base", main, head).decode().strip()
         self.base_tree, self.tree = self._tree(self.base), self._tree(head)
         self.files = self._files(head)

@@ -43,8 +43,12 @@ nothing important is a good run: finish, and change nothing.
 - **Use the maintainer's Mac only after their yes in this conversation,** for exactly the branch that
   you described. A schedule, a saved prompt or an old message is not a yes.
 - **A security problem that you find is private.** Tell only the maintainer, never GitHub.
+- **Send no notification,** except for a security problem. The gate calls the maintainer when a pull request is ready.
 
 ## 1. Look at what is open
+
+*build* only: if the gate wrote an order, do [Correct a pull request](tasks/build.md#correct-a-pull-request) and nothing else,
+also when changes are open. Skip the rest of this section.
 
 List the open pull requests with `owner_text.py pulls`, and the bundles in the project's `improve/` files. The
 pull requests in `by_the_maintainer` with `Improvement task:` in their text come from this loop. Others do
