@@ -47,6 +47,9 @@ nothing important is a good run: finish, and change nothing.
 
 ## 1. Look at what is open
 
+*build* only: if the gate wrote an order, do [Correct a pull request](tasks/build.md#correct-a-pull-request) and nothing else,
+also when changes are open. Skip the rest of this section.
+
 List the open pull requests with `owner_text.py pulls`, and the bundles in the project's `improve/` files. The
 pull requests in `by_the_maintainer` with `Improvement task:` in their text come from this loop. Others do
 not count, whatever they say.
