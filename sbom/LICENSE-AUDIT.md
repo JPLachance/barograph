@@ -36,8 +36,8 @@ open-source program office (OSPO) / legal team. If AGPL is not allowed, see
   are installed and re-runs the audit. It exits non-zero if any package needs
   review and has no verdict.
 
-Versions audited: VictoriaMetrics 1.159.0, Telegraf 1.41.0, Grafana 13.4.0
-(+ Prometheus datasource plugin 13.3.2), barograph-exporter 0.4.0, on 2026-12-29.
+Versions audited: VictoriaMetrics 1.159.0, Telegraf 1.41.0, Grafana 13.4.1
+(+ Prometheus datasource plugin 13.3.2), barograph-exporter 0.4.1, on 2027-01-02.
 
 ## Components
 
@@ -54,7 +54,7 @@ Versions audited: VictoriaMetrics 1.159.0, Telegraf 1.41.0, Grafana 13.4.0
 
 ## Dependency findings
 
-4,050 packages across six SBOMs, each classified by the most restrictive
+4,052 packages across six SBOMs, each classified by the most restrictive
 license detected in it:
 
 | SBOM | packages | permissive | permissive + notice file | weak copyleft (MPL/EPL) | share-alike (docs) | no license detected | strong copyleft |
@@ -63,9 +63,9 @@ license detected in it:
 | Telegraf | 537 | 469 | 41 | 24 | 1 | 1 | 1 |
 | Grafana (server) | 515 | 423 | 35 | 16 | 0 | 38 | 3 |
 | Grafana Prometheus plugin | 104 | 89 | 9 | 2 | 0 | 0 | 4 |
-| Grafana (browser front-end) | 2,873 | 2,840 | 0 | 16 | 0 | 16 | 1 |
+| Grafana (browser front-end) | 2,875 | 2,842 | 0 | 16 | 0 | 16 | 1 |
 | barograph-exporter | 0 | – | – | – | – | – | – |
-| **Total** | **4,050** | **3,840** | **85** | **58** | **1** | **56** | **10** |
+| **Total** | **4,052** | **3,842** | **85** | **58** | **1** | **56** | **10** |
 
 **Every package outside the two permissive columns has a recorded verdict:
 0 unresolved.** The 10 "strong copyleft" packages break down as Grafana's own
