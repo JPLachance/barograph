@@ -86,8 +86,8 @@ failed check, and the place and title of each open comment of CodeRabbit. If a s
 contains no titles, because CodeRabbit can repeat their words.
 
 The correction is a commit on top of the branch, and the gate checks the complete change again. It only adds: a branch that
-a person changed is theirs. The gate asks two times at most for each pull request, for one pull request at a time.
-If a check still fails, it writes the reason and closes the pull request without a call. To see these, [filter the closed
+a person changed is theirs. The gate asks once for each problem of a commit, for one pull request at a time, and adds
+two corrections at most. If a check still fails, it writes the reason and closes the pull request without a call. To see these, [filter the closed
 ones](https://github.com/JPLachance/barograph/pulls?q=is%3Apr+is%3Aunmerged+is%3Aclosed+author%3Aapp%2Fbarograph-factory). If you open
 one again, it stays open. If only comments of CodeRabbit stay open, the gate says so and asks you for the review.
 
