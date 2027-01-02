@@ -43,8 +43,8 @@ An order is an issue in the private repository `barograph-upkeep`. Strangers can
 1. Write the issue in three parts: *Result*, *Do not change* and *Proof*. [What each part contains](../../.claude/skills/improve/tasks/build.md).
 2. Add the label `build`. The label starts the scheduled *build* task, which takes one order at a time. Without that
    schedule, start the task by hand, as above.
-3. Read its comment on the issue. If it asks a question, answer there, then add the label again.
-4. Review the pull request that the gate opens. After the merge, close the issue.
+3. If it has a question, it writes a comment on the issue. Answer there, then add the label again.
+4. Review the pull request when the gate asks you. After the merge, close the issue.
 
 The other tasks, except *next* and *security*, write an order too, when they find a second problem. It has no label, so nothing starts: add `build` if
 you want it, or close the issue. The prompt of each scheduled task must allow this one issue.
@@ -70,9 +70,26 @@ and press *Run workflow*.
 5. CI tests the draft. For a fix of Python code from *bugs*, it also puts the old code back: the new test must then fail.
    For *bugs* and *build*, it also makes each operator in the changed Python lines wrong, one at a time: a test must notice.
    If GitHub had no free Mac, the gate starts that job again, five times at most.
-6. When each check is green, also the Swift scan if the change needs it, the gate ends the draft and asks the maintainer
-   for a review. If a check fails, it says so on the pull request, and asks too. If CodeRabbit did not review the
-   change, it says that too: green checks are not a review.
+6. If a check fails, CodeRabbit has comments or the change conflicts with `main`, the gate sends it back: see below.
+7. When each check is green, also the Swift scan if the change needs it, and CodeRabbit has no open comment, the gate ends the
+   draft and asks the maintainer for a review. This is the only time that it calls the maintainer. If CodeRabbit did not review
+   the change after two hours, the pull request says so: green checks are not a review.
+
+### How the factory corrects its own pull request
+
+```text
+a problem ──▶ the gate writes an order ──▶ the build task adds a commit ──▶ the gate checks it ──▶ CI tests it again
+```
+
+The order is an issue in `barograph-upkeep` with the label `build`, which starts the task. It contains the last lines of the
+failed check, and the place and title of each open comment of CodeRabbit. If a stranger wrote on the pull request, it
+contains no titles, because CodeRabbit can repeat their words.
+
+The correction is a commit on top of the branch, and the gate checks the complete change again. It only adds: a branch that
+a person changed is theirs. The gate asks two times at most for each pull request, for one pull request at a time.
+If a check still fails, it writes the reason and closes the pull request without a call. To see these, [filter the closed
+ones](https://github.com/JPLachance/barograph/pulls?q=is%3Apr+is%3Aunmerged+is%3Aclosed+author%3Aapp%2Fbarograph-factory). If you open
+one again, it stays open. If only comments of CodeRabbit stay open, the gate says so and asks you for the review.
 
 The gate refuses a change that:
 
@@ -86,7 +103,7 @@ The gate refuses a change that:
 A refused change waits in the mailbox for a conversation, as in section 4 of the skill. The *security* task never uses the
 gate, because a public fix also shows the problem.
 
-At most four of these pull requests are open, one for each task. The gate never changes a pull request after it opened it. A
+At most four of these pull requests are open, one for each task. A
 newer proposal of that task waits until the pull request is merged or closed. To see what the gate did, read its last run on
 the *Actions* page.
 To count what it delivered in each month, run `python3 -I scripts/tests/factory-results.py`.
@@ -102,7 +119,8 @@ Do these steps in this order. The switch is last, because GitHub creates a missi
 2. In [Rules](https://github.com/JPLachance/barograph/settings/rules), import
    [all-tags.json](../../.github/rulesets/all-tags.json) and [other-branches.json](../../.github/rulesets/other-branches.json).
    They keep the robot away from tags and from other branches. Dependabot and CodeRabbit can pass over the second one.
-3. Create a private GitHub App with two repository permissions: *Contents* and *Pull requests*, both *Read and write*. Turn off
+3. Create a private GitHub App with three repository permissions: *Contents*, *Issues* and *Pull requests*, each *Read and write*.
+   The gate uses *Issues* only in the mailbox. Turn off
    its webhook. Install it only on this repository and on the mailbox.
 4. In [Environments](https://github.com/JPLachance/barograph/settings/environments), create `factory`. Under *Deployment
    branches and tags*, allow only the branch `main`.
