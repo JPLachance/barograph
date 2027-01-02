@@ -509,7 +509,7 @@ class Factory(Workshop):
         self.github.checks[0].update(id=1, app={"slug": "github-actions"})
         self.assertEqual(self.tick()["docs"], "goes back: a check failed")
         order, = self.github.orders
-        self.assertEqual((order["title"], order["labels"]), ("Correct %s at %s" % (pull["head"]["ref"], pull["head"]["sha"][:12]), [{"name": "build"}]))
+        self.assertEqual((order["title"], order["labels"]), ("Correct %s at %s: a check failed" % (pull["head"]["ref"], pull["head"]["sha"][:12]), [{"name": "build"}]))
         self.assertIn("Check that failed: Lint\na\nA test did not notice >= in place of <\n\nCheck", order["body"])
         self.assertNotIn("cleanup", order["body"])
         self.assertEqual((self.tick()["docs"], self.github.wrote()), ("is being corrected", []))
@@ -541,7 +541,7 @@ class Factory(Workshop):
         self.assertEqual(self.tick(NOW + timedelta(hours=gate.CORRECT_HOURS))["docs"], "no correction came")
 
     def test_two_corrections_at_most(self):
-        for made, said in ((gate.MAX_CORRECTIONS - 1, "goes back: a check failed"), (gate.MAX_CORRECTIONS, "stopped: a check failed")):
+        for made, said in ((1, "goes back: a check failed"), (2, "stopped: a check failed")):
             with self.subTest(made):
                 self.setUp()
                 self.publish()
@@ -584,6 +584,50 @@ class Factory(Workshop):
                 return real(method, path, body)
             with unittest.mock.patch.object(self.github, "store", store):
                 self.assertEqual(self.tick(well=code == 422)["docs"], said)
+        self.assertIn(said, self.github.comments[0]["body"])   # the pull request shows why, not only the log
+
+    def test_a_close_that_failed_is_tried_again(self):
+        pull = self.publish()
+        self.github.corrections = gate.MAX_CORRECTIONS
+        self.github.check(conclusion="failure")
+        real = self.github.pull
+        def fake(method, path, body):
+            if method == "PATCH":
+                raise gate.Failure("GitHub answered 502", 502)
+            return real(method, path, body)
+        with unittest.mock.patch.object(self.github, "pull", fake):
+            self.tick(well=False)
+        self.assertEqual(pull["state"], "open")
+        self.assertEqual((self.tick()["docs"], pull["state"]), ("stopped: a check failed", "closed"))
+
+    def test_a_check_that_a_person_started_again_closes_nothing(self):
+        self.publish()["draft"] = False
+        self.github.check(status="in_progress", conclusion=None)
+        self.assertEqual(self.tick(NOW + timedelta(hours=30))["docs"], "waits for its checks")
+
+    def test_another_problem_of_the_same_commit_gets_its_own_order(self):
+        pull = self.publish()
+        self.github.check()
+        self.github.find()
+        self.tick()
+        pull["mergeable"] = False   # while the task works on the first order
+        self.assertEqual(self.tick()["docs"], "is being corrected")
+        self.github.orders[0]["labels"] = []
+        self.assertEqual([self.tick()["docs"] for _ in range(2)], ["no correction came", "goes back: it conflicts with main"])
+
+    def test_a_conflict_can_keep_the_same_change(self):
+        pull = self.publish()
+        self.robots_branch(pull)
+        pull["mergeable"], first = False, pull["head"]["sha"]
+        self.tick()
+        _, self.main = self.advance({"docs/page.md": "one\nother\n"})
+        self.git("checkout", "-q", "-B", "fix", "robot")
+        self.git("-c", "user.name=t", "merge", "-q", "--no-edit", "-X", "ours", "main")
+        self.git("bundle", "create", "-q", str(self.work / ".git/out"), "main..fix")
+        self.github.bundles["correction"] = (self.work / ".git/out").read_bytes()
+        self.github.tree = self.git("rev-parse", "fix^{tree}")
+        self.github.orders[-1]["labels"] = []
+        self.assertEqual((self.tick()["docs"], self.github.parents), ("corrected", [first, self.main]))
 
     def test_one_correction_at_a_time(self):
         self.publish()
